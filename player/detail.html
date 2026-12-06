@@ -116,6 +116,7 @@
           <label>対象月: <span id="bulk-month-label"></span></label>
         </div>
 
+        <p class="u-muted bulk-input-hint">タップで - → ○ → △ → × と切り替わります。- は未入力です。</p>
         <div class="bulk-header-row">
           <div class="bulk-date">日付</div>
           <div class="bulk-slot">昼</div>
@@ -144,7 +145,15 @@
           </div>
           <div class="form-group" style="margin: 0;">
             <label>システム</label>
-            <input type="text" name="external_system" class="form-control" placeholder="任意" maxlength="100">
+            <select name="external_system" id="external-system-select" class="form-control">
+              <option value="">任意</option>
+              <option value="CoC6">クトゥルフ神話TRPG(6版)</option>
+              <option value="CoC7">新クトゥルフ神話TRPG(7版)</option>
+              <option value="エモクロアTRPG">エモクロアTRPG</option>
+              <option value="ガイアケアTRPG">ガイアケアTRPG</option>
+              <option value="SW2.5">ソード・ワールド2.5</option>
+              <option value="MMG">マーダーミステリー</option>
+            </select>
           </div>
           <div class="form-group" style="margin: 0;">
             <label>メモ</label>

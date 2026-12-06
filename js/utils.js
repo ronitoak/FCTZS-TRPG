@@ -161,7 +161,8 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     return u;
   }
 
-  // 保存値（CoC6 / SW2.5 等）を変えずに、画面上のシステム名だけ揃える。
+  // 保存値（CoC6 / SW2.5 / MMG 等）を変えずに、画面上のシステム名だけ揃える。
+  // 新規登録・編集のプルダウンは fillSystemSelect → SYSTEM_SELECT_OPTIONS が正本。
   const SYSTEM_DISPLAY_NAMES = Object.freeze({
     CoC6: "クトゥルフ神話TRPG",
     CoC7: "新クトゥルフ神話TRPG",
@@ -171,7 +172,9 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     ガイアケアTRPG: "ガイアケアTRPG",
     "SW2.5": "ソード・ワールド2.5",
     "ソードワールド2.5": "ソード・ワールド2.5",
-    "ソード・ワールド2.5": "ソード・ワールド2.5"
+    "ソード・ワールド2.5": "ソード・ワールド2.5",
+    MMG: "マーダーミステリー",
+    マーダーミステリー: "マーダーミステリー"
   });
 
   function systemDisplayName(system) {
@@ -185,7 +188,8 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     { value: "CoC7", label: "新クトゥルフ神話TRPG(7版)" },
     { value: "エモクロアTRPG", label: "エモクロアTRPG" },
     { value: "ガイアケアTRPG", label: "ガイアケアTRPG" },
-    { value: "SW2.5", label: "ソード・ワールド2.5" }
+    { value: "SW2.5", label: "ソード・ワールド2.5" },
+    { value: "MMG", label: "マーダーミステリー" }
   ]);
 
   function fillSystemSelect(selectEl, {

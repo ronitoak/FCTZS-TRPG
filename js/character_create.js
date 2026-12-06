@@ -13,6 +13,8 @@ Utils.domReady(async () => {
 
     if (!form || !systemSelect || !dynamicContainer) return;
 
+    Utils.fillSystemSelect(systemSelect, { includeEmpty: true, emptyLabel: "選択してください" });
+
     await Utils.initAuthAndHeader('common-nav', '../');
 
     // 画像プレビュー表示
@@ -54,7 +56,14 @@ Utils.domReady(async () => {
             Utils.apiGet(`system_attributes?system=${encodeURIComponent(system)}`),
             Utils.apiGet(`system_skill_bases?system=${encodeURIComponent(system)}`)
         ]);
-        renderDynamicFields(attrDefs, skillBases);
+        const attrs = Array.isArray(attrDefs) ? attrDefs : [];
+        const skills = Array.isArray(skillBases) ? skillBases : [];
+        if (attrs.length === 0 && skills.length === 0) {
+            dynamicContainer.innerHTML = '<p class="u-muted">このシステムの能力値・技能マスタは未登録です。プロフィールを保存できます。</p>';
+            if (customSkillActions) customSkillActions.style.display = "none";
+            return;
+        }
+        renderDynamicFields(attrs, skills);
     }
 
     systemSelect.addEventListener("change", () => {

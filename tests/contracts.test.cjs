@@ -463,6 +463,27 @@ test("キャラクターとシナリオの新規登録にソード・ワール�
   assert.match(characterCreateJs, /Utils\.fillSystemSelect\(/);
 });
 
+test("新規登録のシステム選択肢にマーダーミステリー（MMG）がある", () => {
+  const characterCreate = readFileSync(join(root, "character", "create.html"), "utf8");
+  const scenarioCreate = readFileSync(join(root, "scenarios", "create.html"), "utf8");
+  const scenarioDetail = readFileSync(join(root, "scenarios", "detail.html"), "utf8");
+  const playerDetail = readFileSync(join(root, "player", "detail.html"), "utf8");
+  const characterDetail = readFileSync(join(root, "character", "detail.html"), "utf8");
+  const utilsSource = readFileSync(join(root, "js", "utils.js"), "utf8");
+  const scenarioCreateJs = readFileSync(join(root, "js", "scenario_create.js"), "utf8");
+  const characterCreateJs = readFileSync(join(root, "js", "character_create.js"), "utf8");
+  // プルダウンの正本は SYSTEM_SELECT_OPTIONS（fillSystemSelect が HTML を上書きする）
+  assert.match(utilsSource, /value: "MMG", label: "マーダーミステリー"/);
+  assert.match(utilsSource, /MMG: "マーダーミステリー"/);
+  assert.match(characterCreateJs, /Utils\.fillSystemSelect\(/);
+  assert.match(scenarioCreateJs, /Utils\.fillSystemSelect\(/);
+  assert.match(characterCreate, /<option value="MMG">マーダーミステリー<\/option>/);
+  assert.match(scenarioCreate, /<option value="MMG">マーダーミステリー<\/option>/);
+  assert.match(scenarioDetail, /<option value="MMG">マーダーミステリー<\/option>/);
+  assert.match(playerDetail, /<option value="MMG">マーダーミステリー<\/option>/);
+  assert.match(characterDetail, /<option value="MMG">マーダーミステリー<\/option>/);
+});
+
 test("一覧のシステム絞り込みはキャラクターと同じ表示名を使う", () => {
   const utilsSource = readFileSync(join(root, "js", "utils.js"), "utf8");
   const characterSource = readFileSync(join(root, "js", "character.js"), "utf8");
@@ -476,6 +497,7 @@ test("一覧のシステム絞り込みはキャラクターと同じ表示名�
   assert.match(utilsSource, /CoC6: "クトゥルフ神話TRPG"/);
   assert.match(utilsSource, /CoC7: "新クトゥルフ神話TRPG"/);
   assert.match(utilsSource, /"SW2\.5": "ソード・ワールド2\.5"/);
+  assert.match(utilsSource, /MMG: "マーダーミステリー"/);
   assert.match(characterSource, /Utils\.systemDisplayName\(sys\)/);
   assert.match(characterSource, /Utils\.systemDisplayName\(c\.system\)/);
   assert.match(scenarioSource, /Utils\.systemDisplayName\(sys\)/);

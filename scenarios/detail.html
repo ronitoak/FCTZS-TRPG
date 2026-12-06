@@ -28,7 +28,15 @@
                 </div>
                 <div class="form-group">
                     <label>システム</label>
-                    <input type="text" name="system" class="form-control">
+                    <select name="system" id="edit-scenario-system" class="form-control">
+                        <option value="">選択してください</option>
+                        <option value="CoC6">クトゥルフ神話TRPG(6版)</option>
+                        <option value="CoC7">新クトゥルフ神話TRPG(7版)</option>
+                        <option value="エモクロアTRPG">エモクロアTRPG</option>
+                        <option value="ガイアケアTRPG">ガイアケアTRPG</option>
+                        <option value="SW2.5">ソード・ワールド2.5</option>
+                        <option value="MMG">マーダーミステリー</option>
+                    </select>
                 </div>
                 <div class="form-group">
                     <label>作者</label>
@@ -101,7 +109,7 @@
                 </form>
             </div>
         </dialog>
-        <!-- 感想：impressions.js（参加者限定） -->
+        <!-- 感想：impressions.js（閲覧は公開） -->
         <div id="impressions-root"></div>
         <!-- コメント欄：comments.js の描画先 -->
         <div id="comments-root"></div>

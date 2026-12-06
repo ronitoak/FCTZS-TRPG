@@ -7,6 +7,11 @@ Utils.domReady(async () => {
     const form = document.getElementById("scenario-form");
     if (!form) return;
 
+    Utils.fillSystemSelect(document.getElementById("system-select"), {
+      includeEmpty: true,
+      emptyLabel: "選択してください"
+    });
+
     await Utils.initAuthAndHeader('common-nav', '../');
 
     const imageFileInput = document.getElementById("image-file");

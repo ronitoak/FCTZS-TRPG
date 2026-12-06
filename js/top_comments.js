@@ -28,7 +28,7 @@
     }
   }
 
-  async function fetchRecent(limit = 10) {
+  async function fetchRecent(limit = 5) {
     return Utils.apiGet("comments/recent", `limit=${encodeURIComponent(limit)}`);
   }
 
@@ -98,10 +98,10 @@ async function fetchNameMaps() {
 
     try {
       const items = await Utils.apiGetWithFallback(
-        "comments/recent_with_names?limit=10",
+        "comments/recent_with_names?limit=5",
         async () => {
           const [legacyItems, maps] = await Promise.all([
-            fetchRecent(10),
+            fetchRecent(5),
             fetchNameMaps()
           ]);
           return (Array.isArray(legacyItems) ? legacyItems : []).map(comment => ({

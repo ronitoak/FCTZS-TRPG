@@ -62,7 +62,9 @@ const SUPABASE_TABLES = Object.freeze({
   recentCommentsWithNames: "recent_comments_with_names",
   posts: "posts",
   systemAttributes: "system_attributes",
-  systemSkillBases: "system_skill_bases"
+  systemSkillBases: "system_skill_bases",
+  voteBallots: "vote_ballots",
+  voteQuotes: "vote_quotes"
 });
 
 const R2_ALLOWED_TYPES = Object.freeze(["character", "scenario", "run", "general"]);
@@ -727,6 +729,74 @@ async function fetchPlayerDisplayName(env, playerId) {
   return Array.isArray(rows) && rows[0]?.player_name ? String(rows[0].player_name) : null;
 }
 
+const DEFAULT_VOTE_START = "2026-12-01T12:00:00+09:00";
+const DEFAULT_VOTE_END = "2026-12-31T12:00:00+09:00";
+const DEFAULT_VOTE_YEAR = 2026;
+const VOTE_ID_COUNT = 3;
+const VOTE_QUOTE_MAX_LENGTH = 2000;
+const VOTE_NPC_MAX_LENGTH = 200;
+
+function parseOptionalVoteText(value, label, max = VOTE_NPC_MAX_LENGTH) {
+  const text = String(value ?? "").trim();
+  if (text.length > max) {
+    return { error: `${label} must be at most ${max} characters` };
+  }
+  return { value: text };
+}
+
+function resolveVoteWindow(env, nowMs = Date.now()) {
+  const startsAt = env?.VOTE_START || DEFAULT_VOTE_START;
+  const endsAt = env?.VOTE_END || DEFAULT_VOTE_END;
+  const startMs = Date.parse(startsAt);
+  const endMs = Date.parse(endsAt);
+  const year = Number.parseInt(env?.VOTE_YEAR || String(DEFAULT_VOTE_YEAR), 10) || DEFAULT_VOTE_YEAR;
+  const forceOpen = env?.VOTE_FORCE_OPEN === "true" || env?.VOTE_FORCE_OPEN === "1";
+  const enforceWindow = env?.VOTE_ENFORCE_WINDOW === "true" || env?.VOTE_ENFORCE_WINDOW === "1";
+  const inWindow = Number.isFinite(startMs)
+    && Number.isFinite(endMs)
+    && nowMs >= startMs
+    && nowMs <= endMs;
+  // ナビ非公開のあいだは期間外でも受け付ける。公開時に VOTE_ENFORCE_WINDOW=true。
+  const open = forceOpen || !enforceWindow || inWindow;
+  return { year, startsAt, endsAt, open, forceOpen, enforceWindow };
+}
+
+function parseVoteIdList(value, label) {
+  const ids = (Array.isArray(value) ? value : [])
+    .map(item => String(item || "").trim())
+    .filter(Boolean);
+  const unique = [...new Set(ids)];
+  if (ids.length !== unique.length) {
+    return { error: `${label} must not contain duplicates` };
+  }
+  if (unique.length > VOTE_ID_COUNT) {
+    return { error: `${label} must contain at most ${VOTE_ID_COUNT} distinct ids` };
+  }
+  return { ids: unique };
+}
+
+async function assertVoteIdsExist(env, table, ids) {
+  if (!ids.length) return { ok: true };
+  const encoded = ids.map(encodeURIComponent).join(",");
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${table}?select=id&id=in.(${encoded})`
+  );
+  if (!res.ok) return { ok: false, status: res.status, detail: text };
+  let rows;
+  try {
+    rows = JSON.parse(text);
+  } catch {
+    return { ok: false, status: 502, detail: "failed to parse id lookup" };
+  }
+  const found = new Set((Array.isArray(rows) ? rows : []).map(row => String(row.id)));
+  const missing = ids.filter(id => !found.has(id));
+  if (missing.length > 0) {
+    return { ok: false, status: 400, detail: `unknown ids: ${missing.join(",")}` };
+  }
+  return { ok: true };
+}
+
 /**
  * 気になる初回ON時: GM可能登録者へ DM（テスト時は Webhook プレビューのみ）。
  */
@@ -919,6 +989,57 @@ export default {
 async function runScheduledTasks(env) {
   await notifyScheduledSessions(env);
   await closeExpiredRecruitments(env);
+  await deleteOldPlayerAvailability(env);
+}
+
+/** Asia/Tokyo の暦日を YYYY-MM-DD と年・月・日に分解する。 */
+function tokyoCalendarParts(now = new Date()) {
+  const ymd = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  const [year, month, day] = ymd.split("-").map(Number);
+  return { ymd, year, month, day };
+}
+
+/**
+ * 空き予定の削除上限日。実行月の2か月前の月末（その日以前を消す）。
+ * 例: 11月1日 → 9月30日、1月1日 → 前年11月30日。
+ */
+function playerAvailabilityRetentionCutoffYmd(now = new Date()) {
+  const { year, month } = tokyoCalendarParts(now);
+  const cutoff = new Date(Date.UTC(year, month - 2, 0));
+  const y = cutoff.getUTCFullYear();
+  const m = String(cutoff.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(cutoff.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+async function deleteOldPlayerAvailability(env) {
+  // 月次: 日本時間の1日だけ実行する。カットオフは2か月前の月末なので、同月の再実行も同じ範囲になる。
+  try {
+    const { day } = tokyoCalendarParts();
+    if (day !== 1) return;
+
+    const cutoff = playerAvailabilityRetentionCutoffYmd();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cutoff)) {
+      console.warn("空き予定の削除上限日が不正です:", cutoff);
+      return;
+    }
+
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${SUPABASE_TABLES.playerAvailability}?target_date=lte.${cutoff}`,
+      {
+        method: "DELETE",
+        headers: { Prefer: "return=minimal" }
+      }
+    );
+    if (!res.ok) {
+      console.warn("過去の空き予定の削除に失敗:", cutoff, text);
+      return;
+    }
+    console.log(`target_date<=${cutoff} の空き予定を削除しました。`);
+  } catch (err) {
+    console.error("過去の空き予定の削除エラー:", err);
+  }
 }
 
 async function notifyScheduledSessions(env) {
@@ -1734,12 +1855,9 @@ async function handleGet(request, env, url) {
       return proxyJson(res, text);
     }
 
-    // ---- Impressions（参加者限定閲覧） ----
+    // ---- Impressions（閲覧は公開。ネタバレは画面側でワンクッション） ----
     if (request.method === "GET" && url.pathname === "/api/impressions") {
       const callerPlayerId = await resolveCallerPlayerId(request, env);
-      if (!callerPlayerId) {
-        return jsonErr("Player mapping required", 403);
-      }
 
       const runId = url.searchParams.get("run_id");
       const scenarioId = url.searchParams.get("scenario_id");
@@ -1760,22 +1878,10 @@ async function handleGet(request, env, url) {
         );
         if (!res.ok) return jsonErr("Impressions lookup failed", res.status, { detail: text });
         const rows = JSON.parse(text) || [];
-        const isParticipant = await isRunParticipant(env, callerPlayerId, run);
-        const passedScenario = await hasPassedScenario(env, callerPlayerId, run.scenario_id, {
-          hasAnyRunParticipation: isParticipant
-        });
-        const canViewAll = isParticipant || passedScenario;
-        const visible = [];
-        for (const row of rows) {
-          if (await canViewImpressions(env, callerPlayerId, run, row, passedScenario)) {
-            visible.push(row);
-          }
-        }
         return jsonOk({
-          items: visible,
-          can_view_all: canViewAll,
-          passed_scenario: passedScenario,
-          can_post: true,
+          items: Array.isArray(rows) ? rows : [],
+          can_view_all: true,
+          can_post: Boolean(callerPlayerId),
           run: { id: run.id, title: run.title, scenario_id: run.scenario_id, status: run.status }
         });
       }
@@ -1799,61 +1905,32 @@ async function handleGet(request, env, url) {
       const rows = JSON.parse(text) || [];
 
       const participantRunIds = [];
-      for (const run of runs) {
-        if (await isRunParticipant(env, callerPlayerId, run)) {
-          participantRunIds.push(String(run.id));
+      if (callerPlayerId) {
+        for (const run of runs) {
+          if (await isRunParticipant(env, callerPlayerId, run)) {
+            participantRunIds.push(String(run.id));
+          }
         }
       }
       const participantSet = new Set(participantRunIds);
-      const hasAnyRunParticipation = participantSet.size > 0;
-      const externalRows = await fetchExternalPassedScenarios(env, callerPlayerId);
-      const passedScenario = await hasPassedScenario(env, callerPlayerId, scenarioId, {
-        runs,
-        hasAnyRunParticipation,
-        scenario,
-        externalRows
-      });
 
-      const visible = [];
-      for (const row of rows) {
+      const items = (Array.isArray(rows) ? rows : []).map(row => {
         const rowRunId = row.run_id != null && String(row.run_id).trim() !== ""
           ? String(row.run_id)
           : null;
-
         if (!rowRunId) {
-          if (await canViewScenarioOnlyImpression(
-            env,
-            callerPlayerId,
-            scenarioId,
-            passedScenario,
-            row
-          )) {
-            visible.push({
-              ...row,
-              run_title: null,
-              scope: "scenario"
-            });
-          }
-          continue;
+          return { ...row, run_title: null, scope: "scenario" };
         }
-
         const run = runMap.get(rowRunId);
-        if (!run) continue;
-        if (
-          passedScenario
-          || participantSet.has(rowRunId)
-          || String(row.author_player_id) === String(callerPlayerId)
-        ) {
-          visible.push({
-            ...row,
-            run_title: run.title || run.id,
-            scope: "run"
-          });
-        }
-      }
+        return {
+          ...row,
+          run_title: run?.title || rowRunId,
+          scope: "run"
+        };
+      });
 
       return jsonOk({
-        items: visible,
+        items,
         participant_run_ids: participantRunIds,
         runs: runs.map(r => ({
           id: r.id,
@@ -1861,28 +1938,23 @@ async function handleGet(request, env, url) {
           status: r.status,
           is_participant: participantSet.has(String(r.id))
         })),
-        can_post: true,
-        can_view_scenario_only: passedScenario,
-        passed_scenario: passedScenario
+        can_post: Boolean(callerPlayerId),
+        can_view_all: true
       });
     }
 
-    // 感想フィード（一覧ページ用）。閲覧可能な投稿だけを返す。
+    // 感想フィード（一覧ページ用）。閲覧は公開。
     if (request.method === "GET" && url.pathname === "/api/impressions/feed") {
       const callerPlayerId = await resolveCallerPlayerId(request, env);
-      if (!callerPlayerId) {
-        return jsonErr("Player mapping required", 403);
-      }
 
       const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "50", 10) || 50, 1), 100);
-      const fetchLimit = Math.min(limit * 4, 200);
       const filterScenarioId = url.searchParams.get("scenario_id");
       const filterAuthorId = url.searchParams.get("author_player_id");
 
       const queryParts = [
         "select=*",
         "order=created_at.desc",
-        `limit=${fetchLimit}`
+        `limit=${limit}`
       ];
       if (filterScenarioId) {
         queryParts.push(`scenario_id=eq.${encodeURIComponent(filterScenarioId)}`);
@@ -1929,75 +2001,168 @@ async function handleGet(request, env, url) {
         }
       }
 
-      const externalRows = await fetchExternalPassedScenarios(env, callerPlayerId);
-      const passedCache = new Map();
-
-      async function isPassed(scenarioId) {
-        const key = String(scenarioId || "");
-        if (!key) return false;
-        if (passedCache.has(key)) return passedCache.get(key);
-        const value = await hasPassedScenario(env, callerPlayerId, key, {
-          scenario: scenarioTitleMap.has(key)
-            ? { id: key, title: scenarioTitleMap.get(key) }
-            : null,
-          externalRows
-        });
-        passedCache.set(key, value);
-        return value;
-      }
-
-      const visible = [];
-      for (const row of rows) {
-        if (visible.length >= limit) break;
-
+      const items = (Array.isArray(rows) ? rows : []).map(row => {
         const rowRunId = row.run_id != null && String(row.run_id).trim() !== ""
           ? String(row.run_id)
           : null;
         const scenarioId = String(row.scenario_id || "");
-        const isOwn = String(row.author_player_id || "") === String(callerPlayerId);
-
         if (rowRunId) {
           const run = runMap.get(rowRunId);
-          if (!run && !isOwn) continue;
-          const passed = scenarioId ? await isPassed(scenarioId) : false;
-          if (!isOwn && !(await canViewImpressions(env, callerPlayerId, run, row, passed))) {
-            continue;
-          }
-          visible.push({
+          return {
             ...row,
             scenario_title: scenarioTitleMap.get(scenarioId) || scenarioId || null,
             run_title: run?.title || rowRunId,
             scope: "run"
-          });
-          continue;
+          };
         }
-
-        const passed = scenarioId ? await isPassed(scenarioId) : false;
-        if (!isOwn && !(await canViewScenarioOnlyImpression(
-          env,
-          callerPlayerId,
-          scenarioId,
-          passed,
-          row
-        ))) {
-          continue;
-        }
-        visible.push({
+        return {
           ...row,
           scenario_title: scenarioTitleMap.get(scenarioId) || scenarioId || null,
           run_title: null,
           scope: "scenario"
-        });
-      }
+        };
+      });
 
       return jsonOk({
-        items: visible,
-        can_post: true,
+        items,
+        can_post: Boolean(callerPlayerId),
+        can_view_all: true,
         limit,
         filters: {
           scenario_id: filterScenarioId || null,
           author_player_id: filterAuthorId || null
         }
+      });
+    }
+
+    // トップ向け新着感想（ゲスト可）。ネタバレ本文は返さない。
+    if (request.method === "GET" && url.pathname === "/api/impressions/recent") {
+      const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "5", 10) || 5, 1), 20);
+      const { res, text } = await sbServiceFetch(
+        env,
+        `/rest/v1/${SUPABASE_TABLES.impressions}?select=id,created_at,author,author_player_id,scenario_id,run_id,is_spoiler,body&order=created_at.desc&limit=${limit}`
+      );
+      if (!res.ok) return jsonErr("Impressions lookup failed", res.status, { detail: text });
+
+      let rows;
+      try {
+        rows = JSON.parse(text);
+      } catch {
+        return jsonErr("failed to parse impressions/recent payload", 502);
+      }
+      if (!Array.isArray(rows)) {
+        return jsonErr("unexpected impressions/recent payload", 502);
+      }
+
+      const scenarioIds = [...new Set(rows.map(row => row.scenario_id).filter(Boolean).map(String))];
+      const runIds = [...new Set(rows.map(row => row.run_id).filter(Boolean).map(String))];
+      const scenarioTitleMap = new Map();
+      const runTitleMap = new Map();
+
+      if (scenarioIds.length > 0) {
+        const encoded = scenarioIds.map(encodeURIComponent).join(",");
+        const { res: scRes, text: scText } = await sbServiceFetch(
+          env,
+          `/rest/v1/${SUPABASE_TABLES.scenarios}?select=id,title&id=in.(${encoded})`
+        );
+        if (scRes.ok) {
+          try {
+            for (const scenario of JSON.parse(scText) || []) {
+              scenarioTitleMap.set(String(scenario.id), scenario.title || scenario.id);
+            }
+          } catch {
+            return jsonErr("failed to parse impressions/recent scenarios", 502);
+          }
+        }
+      }
+
+      if (runIds.length > 0) {
+        const encoded = runIds.map(encodeURIComponent).join(",");
+        const { res: runRes, text: runText } = await sbServiceFetch(
+          env,
+          `/rest/v1/${SUPABASE_TABLES.runs}?select=id,title&id=in.(${encoded})`
+        );
+        if (runRes.ok) {
+          try {
+            for (const run of JSON.parse(runText) || []) {
+              runTitleMap.set(String(run.id), run.title || run.id);
+            }
+          } catch {
+            return jsonErr("failed to parse impressions/recent runs", 502);
+          }
+        }
+      }
+
+      const items = rows.map(row => {
+        const isSpoiler = row?.is_spoiler !== false && row?.is_spoiler !== "false";
+        const scenarioId = row?.scenario_id ? String(row.scenario_id) : null;
+        const runId = row?.run_id != null && String(row.run_id).trim() !== ""
+          ? String(row.run_id)
+          : null;
+        return {
+          id: row?.id || null,
+          created_at: row?.created_at || null,
+          author: row?.author || "",
+          author_player_id: row?.author_player_id || null,
+          scenario_id: scenarioId,
+          scenario_title: (scenarioId && scenarioTitleMap.get(scenarioId)) || scenarioId,
+          run_id: runId,
+          run_title: (runId && runTitleMap.get(runId)) || runId,
+          is_spoiler: isSpoiler,
+          body: isSpoiler ? null : (row?.body ?? null)
+        };
+      });
+
+      return jsonOk({ items, limit });
+    }
+
+    // 年末投票の受付状態（ゲスト可）
+    if (request.method === "GET" && url.pathname === "/api/vote") {
+      const window = resolveVoteWindow(env);
+      return jsonOk({
+        year: window.year,
+        starts_at: window.startsAt,
+        ends_at: window.endsAt,
+        open: window.open,
+        force_open: window.forceOpen,
+        enforce_window: window.enforceWindow,
+        character_votes: VOTE_ID_COUNT,
+        scenario_votes: VOTE_ID_COUNT
+      });
+    }
+
+    // 自分の投票とセリフ投稿
+    if (request.method === "GET" && url.pathname === "/api/vote/me") {
+      const callerPlayerId = await resolveCallerPlayerId(request, env);
+      if (!callerPlayerId) {
+        return jsonErr("Player mapping required", 403);
+      }
+      const window = resolveVoteWindow(env);
+      const ballotPath = `/rest/v1/${SUPABASE_TABLES.voteBallots}?select=year,player_id,character_ids,scenario_ids,npc_scenario,npc_name,updated_at&year=eq.${window.year}&player_id=eq.${encodeURIComponent(callerPlayerId)}&limit=1`;
+      const quotesPath = `/rest/v1/${SUPABASE_TABLES.voteQuotes}?select=id,body,created_at&year=eq.${window.year}&player_id=eq.${encodeURIComponent(callerPlayerId)}&order=created_at.desc&limit=100`;
+      const [ballotRes, quotesRes] = await Promise.all([
+        sbServiceFetch(env, ballotPath),
+        sbServiceFetch(env, quotesPath)
+      ]);
+      if (!ballotRes.res.ok) return jsonErr("Vote ballot lookup failed", ballotRes.res.status, { detail: ballotRes.text });
+      if (!quotesRes.res.ok) return jsonErr("Vote quotes lookup failed", quotesRes.res.status, { detail: quotesRes.text });
+
+      let ballots;
+      let quotes;
+      try {
+        ballots = JSON.parse(ballotRes.text);
+        quotes = JSON.parse(quotesRes.text);
+      } catch {
+        return jsonErr("failed to parse vote/me payload", 502);
+      }
+
+      return jsonOk({
+        year: window.year,
+        open: window.open,
+        starts_at: window.startsAt,
+        ends_at: window.endsAt,
+        ballot: Array.isArray(ballots) && ballots[0] ? ballots[0] : null,
+        quotes: Array.isArray(quotes) ? quotes : []
       });
     }
 
@@ -2130,16 +2295,17 @@ async function handleGet(request, env, url) {
           const key = `${dateString}_${slot}`;
           const pList = Object.values(grouped[key] || {});
           const statuses = pList.map(p => p.status);
-          const missingCount = playerIds.length - pList.length;
+          const entered = statuses.filter(status => status === "ok" || status === "maybe" || status === "ng");
+          const unsetCount = playerIds.length - entered.length;
 
-          if (statuses.includes("ng") || statuses.includes("none")) {
+          if (entered.includes("ng")) {
             results[key] = { color: "red", symbol: "×", label: "不可あり" };
-          } else if (missingCount > 0) {
-            results[key] = { color: "yellow", symbol: "△", label: `未入力: ${missingCount}人` };
-          } else if (statuses.includes("maybe")) {
+          } else if (unsetCount > 0) {
+            results[key] = { color: "yellow", symbol: "△", label: `未入力: ${unsetCount}人` };
+          } else if (entered.includes("maybe")) {
             const maybeNames = pList.filter(p => p.status === "maybe").map(p => p.name);
             results[key] = { color: "yellow", symbol: "△", label: `△: ${maybeNames.join(", ")}`, maybe_players: maybeNames };
-          } else if (statuses.length === playerIds.length && statuses.every(status => status === "ok")) {
+          } else if (entered.length === playerIds.length && entered.every(status => status === "ok")) {
             results[key] = { color: "green", symbol: "○", label: "全員空き" };
           } else {
             results[key] = { color: "red", symbol: "×", label: "不可" };
@@ -2148,6 +2314,199 @@ async function handleGet(request, env, url) {
       }
 
       return new Response(JSON.stringify(results), { status: 200, headers: jsonHeaders });
+    }
+
+    // 特定日に空いている人（名簿全員 × 昼/夜）
+    if (request.method === "GET" && url.pathname === "/api/schedule_free") {
+      const date = url.searchParams.get("date");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) {
+        return jsonErr("valid date required", 400);
+      }
+
+      const playersPath = `/rest/v1/${SUPABASE_TABLES.players}?select=player_id,player_name&order=player_name.asc&limit=1000`;
+      const availabilityPath = `/rest/v1/${SUPABASE_TABLES.playerAvailability}?select=player_id,time_slot,status,players(player_name)&target_date=eq.${encodeURIComponent(date)}&limit=2000`;
+      const [playersRes, availabilityRes] = await Promise.all([
+        sbFetch(env, request, playersPath),
+        sbFetch(env, request, availabilityPath)
+      ]);
+      if (!playersRes.res.ok) return proxyJson(playersRes.res, playersRes.text);
+      if (!availabilityRes.res.ok) return proxyJson(availabilityRes.res, availabilityRes.text);
+
+      let players;
+      let rows;
+      try {
+        players = JSON.parse(playersRes.text);
+        rows = JSON.parse(availabilityRes.text);
+      } catch {
+        return jsonErr("failed to parse schedule_free payload", 502);
+      }
+      if (!Array.isArray(players) || !Array.isArray(rows)) {
+        return jsonErr("unexpected schedule_free payload", 502);
+      }
+
+      const byPlayerSlot = {};
+      for (const row of rows) {
+        const playerId = String(row?.player_id || "");
+        const slot = row?.time_slot;
+        if (!playerId || (slot !== "afternoon" && slot !== "night")) continue;
+        if (!byPlayerSlot[playerId]) byPlayerSlot[playerId] = {};
+        byPlayerSlot[playerId][slot] = row.status;
+      }
+
+      const sortByName = (a, b) => String(a.player_name || "").localeCompare(String(b.player_name || ""), "ja");
+      const classify = (status) => {
+        if (status === "ok") return "ok";
+        if (status === "maybe") return "maybe";
+        if (status === "ng") return "ng";
+        return "unset";
+      };
+      const roster = players
+        .filter(player => player?.player_id)
+        .map(player => ({
+          player_id: String(player.player_id),
+          player_name: player.player_name || String(player.player_id)
+        }));
+
+      const buildSlot = (slot) => {
+        const groups = { ok: [], maybe: [], ng: [], unset: [] };
+        for (const player of roster) {
+          groups[classify(byPlayerSlot[player.player_id]?.[slot])].push(player);
+        }
+        groups.ok.sort(sortByName);
+        groups.maybe.sort(sortByName);
+        groups.ng.sort(sortByName);
+        groups.unset.sort(sortByName);
+        return groups;
+      };
+
+      const afternoon = buildSlot("afternoon");
+      const night = buildSlot("night");
+      const nightOkIds = new Set(night.ok.map(player => player.player_id));
+      return jsonOk({
+        date,
+        afternoon,
+        night,
+        both_ok: afternoon.ok.filter(player => nightOkIds.has(player.player_id))
+      });
+    }
+
+    // 表示月の入力状況（未入力／入力済／入力完了）
+    if (request.method === "GET" && url.pathname === "/api/schedule_input_status") {
+      const startDate = url.searchParams.get("start_date");
+      const endDate = url.searchParams.get("end_date");
+      const playerIdsStr = url.searchParams.get("player_ids");
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(startDate || "")
+        || !/^\d{4}-\d{2}-\d{2}$/.test(endDate || "")
+      ) {
+        return jsonErr("valid start_date and end_date required", 400);
+      }
+      if (startDate > endDate) {
+        return jsonErr("start_date must be on or before end_date", 400);
+      }
+
+      let filterIds = null;
+      if (playerIdsStr != null && String(playerIdsStr).trim() !== "") {
+        filterIds = playerIdsStr.split(",").map(value => value.trim()).filter(Boolean);
+        if (filterIds.length === 0 || filterIds.length > 100) {
+          return jsonErr("player_ids must contain 1 to 100 values", 400);
+        }
+      }
+
+      const startParts = startDate.split("-").map(Number);
+      const endParts = endDate.split("-").map(Number);
+      if (startParts[0] !== endParts[0] || startParts[1] !== endParts[1]) {
+        return jsonErr("start_date and end_date must be in the same month", 400);
+      }
+
+      const year = startParts[0];
+      const monthIndex = startParts[1] - 1;
+      const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+      if (startParts[2] !== 1 || endParts[2] !== lastDay) {
+        return jsonErr("start_date and end_date must cover the whole month", 400);
+      }
+
+      const dates = [];
+      for (let day = 1; day <= lastDay; day++) {
+        dates.push(`${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
+      }
+
+      const playersPath = `/rest/v1/${SUPABASE_TABLES.players}?select=player_id,player_name&order=player_name.asc&limit=1000`;
+      const availabilityPath = `/rest/v1/${SUPABASE_TABLES.playerAvailability}?select=player_id,target_date,time_slot,status&target_date=gte.${encodeURIComponent(startDate)}&target_date=lte.${encodeURIComponent(endDate)}&limit=5000`;
+      const [playersRes, availabilityRes] = await Promise.all([
+        sbFetch(env, request, playersPath),
+        sbFetch(env, request, availabilityPath)
+      ]);
+      if (!playersRes.res.ok) return proxyJson(playersRes.res, playersRes.text);
+      if (!availabilityRes.res.ok) return proxyJson(availabilityRes.res, availabilityRes.text);
+
+      let players;
+      let rows;
+      try {
+        players = JSON.parse(playersRes.text);
+        rows = JSON.parse(availabilityRes.text);
+      } catch {
+        return jsonErr("failed to parse schedule_input_status payload", 502);
+      }
+      if (!Array.isArray(players) || !Array.isArray(rows)) {
+        return jsonErr("unexpected schedule_input_status payload", 502);
+      }
+
+      const filterSet = filterIds ? new Set(filterIds.map(String)) : null;
+      const roster = players
+        .filter(player => player?.player_id)
+        .map(player => ({
+          player_id: String(player.player_id),
+          player_name: player.player_name || String(player.player_id)
+        }))
+        .filter(player => !filterSet || filterSet.has(player.player_id));
+
+      const entered = (status) => status === "ok" || status === "maybe" || status === "ng";
+      const byPlayerDate = {};
+      for (const row of rows) {
+        const playerId = String(row?.player_id || "");
+        const date = String(row?.target_date || "");
+        const slot = row?.time_slot;
+        if (!playerId || !date || (slot !== "afternoon" && slot !== "night")) continue;
+        if (filterSet && !filterSet.has(playerId)) continue;
+        if (!byPlayerDate[playerId]) byPlayerDate[playerId] = {};
+        if (!byPlayerDate[playerId][date]) byPlayerDate[playerId][date] = {};
+        byPlayerDate[playerId][date][slot] = row.status;
+      }
+
+      const rank = { unset: 0, partial: 1, complete: 2 };
+      const classified = roster.map(player => {
+        let anyEntered = false;
+        let hasEmptyDay = false;
+        const days = byPlayerDate[player.player_id] || {};
+        for (const date of dates) {
+          const slots = days[date] || {};
+          const dayEntered = entered(slots.afternoon) || entered(slots.night);
+          if (dayEntered) anyEntered = true;
+          else hasEmptyDay = true;
+        }
+        let status = "unset";
+        if (anyEntered && hasEmptyDay) status = "partial";
+        else if (anyEntered) status = "complete";
+        return { ...player, status };
+      });
+      classified.sort((a, b) => {
+        const byStatus = rank[a.status] - rank[b.status];
+        if (byStatus) return byStatus;
+        return String(a.player_name || "").localeCompare(String(b.player_name || ""), "ja");
+      });
+      const counts = { unset: 0, partial: 0, complete: 0 };
+      classified.forEach(player => {
+        counts[player.status] += 1;
+      });
+
+      return jsonOk({
+        start_date: startDate,
+        end_date: endDate,
+        day_count: dates.length,
+        players: classified,
+        counts
+      });
     }
 
         // ---- Scenarios  ----
@@ -2743,6 +3102,107 @@ async function handlePost(request, env, ctx, url) {
       }
       const { res, text } = await sbFetch(env, request, `/rest/v1/${SUPABASE_TABLES.comments}`, { method: "POST", headers: { "Prefer": "return=representation" }, body: [commentBody] });
       return proxyJson(res, text);
+    }
+
+    // ---- 年末投票 ----
+    if (url.pathname === "/api/vote") {
+      const authUser = await getAuthenticatedUser(request, env);
+      if (!authUser?.id || !callerPlayerId) {
+        return jsonErr("Player mapping required", 403);
+      }
+      const window = resolveVoteWindow(env);
+      if (!window.open) {
+        return jsonErr("vote is closed", 403, {
+          starts_at: window.startsAt,
+          ends_at: window.endsAt
+        });
+      }
+
+      const characters = parseVoteIdList(body?.character_ids, "character_ids");
+      if (characters.error) return jsonErr(characters.error, 400);
+      const scenarios = parseVoteIdList(body?.scenario_ids, "scenario_ids");
+      if (scenarios.error) return jsonErr(scenarios.error, 400);
+      const npcScenario = parseOptionalVoteText(body?.npc_scenario, "npc_scenario");
+      if (npcScenario.error) return jsonErr(npcScenario.error, 400);
+      const npcName = parseOptionalVoteText(body?.npc_name, "npc_name");
+      if (npcName.error) return jsonErr(npcName.error, 400);
+      if (characters.ids.length === 0 && scenarios.ids.length === 0) {
+        return jsonErr("character_ids or scenario_ids required", 400);
+      }
+
+      const [charCheck, scenarioCheck] = await Promise.all([
+        assertVoteIdsExist(env, SUPABASE_TABLES.characters, characters.ids),
+        assertVoteIdsExist(env, SUPABASE_TABLES.scenarios, scenarios.ids)
+      ]);
+      if (!charCheck.ok) {
+        return jsonErr("invalid character_ids", charCheck.status || 400, { detail: charCheck.detail });
+      }
+      if (!scenarioCheck.ok) {
+        return jsonErr("invalid scenario_ids", scenarioCheck.status || 400, { detail: scenarioCheck.detail });
+      }
+
+      const row = {
+        year: window.year,
+        player_id: callerPlayerId,
+        user_id: authUser.id,
+        character_ids: characters.ids,
+        scenario_ids: scenarios.ids,
+        npc_scenario: npcScenario.value,
+        npc_name: npcName.value,
+        updated_at: new Date().toISOString()
+      };
+      const { res, text } = await sbServiceFetch(
+        env,
+        `/rest/v1/${SUPABASE_TABLES.voteBallots}?on_conflict=year,player_id`,
+        {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+          body: [row]
+        }
+      );
+      if (!res.ok) return jsonErr("Vote ballot save failed", res.status, { detail: text });
+      const savedRows = JSON.parse(text);
+      const saved = Array.isArray(savedRows) ? savedRows[0] : savedRows;
+      return jsonOk({ ballot: saved });
+    }
+
+    if (url.pathname === "/api/vote/quotes") {
+      const authUser = await getAuthenticatedUser(request, env);
+      if (!authUser?.id || !callerPlayerId) {
+        return jsonErr("Player mapping required", 403);
+      }
+      const window = resolveVoteWindow(env);
+      if (!window.open) {
+        return jsonErr("vote is closed", 403, {
+          starts_at: window.startsAt,
+          ends_at: window.endsAt
+        });
+      }
+      const trimmedBody = String(body?.body || "").trim();
+      if (!trimmedBody) return jsonErr("body required", 400);
+      if (trimmedBody.length > VOTE_QUOTE_MAX_LENGTH) return jsonErr("body too long", 400);
+
+      const authorName = (await fetchPlayerDisplayName(env, callerPlayerId)) || callerPlayerId;
+      const row = {
+        year: window.year,
+        player_id: callerPlayerId,
+        user_id: authUser.id,
+        author: authorName,
+        body: trimmedBody
+      };
+      const { res, text } = await sbServiceFetch(
+        env,
+        `/rest/v1/${SUPABASE_TABLES.voteQuotes}`,
+        {
+          method: "POST",
+          headers: { Prefer: "return=representation" },
+          body: [row]
+        }
+      );
+      if (!res.ok) return jsonErr("Vote quote save failed", res.status, { detail: text });
+      const createdRows = JSON.parse(text);
+      const created = Array.isArray(createdRows) ? createdRows[0] : createdRows;
+      return jsonOk(created, 201);
     }
 
     // ---- Impressions ----

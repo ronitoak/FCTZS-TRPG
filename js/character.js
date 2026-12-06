@@ -2,14 +2,6 @@
 
 // キャラクター一覧の検索条件をAPIクエリへ変換し、最終参加履歴を加味したカード表示を担う。
 (() => {
-// 保存値を変えずに利用者向け表記だけを統一するためのシステム名辞書。
-const SYSTEM_DISPLAY_NAMES = {
-  "CoC6": "クトゥルフ神話TRPG",
-  "CoC7": "新クトゥルフ神話TRPG",
-  "エモクロアTRPG": "エモクロアTRPG",
-  "ガイアケアTRPG": "ガイアケアTRPG"
-};
-
 /** Postgres / ISO の日時文字列をミリ秒へ（失敗時は NaN）。 */
 function parseSessionTime(value) {
   if (value == null || value === "") return NaN;
@@ -100,7 +92,7 @@ function renderCharacters(root, characters, lastByCharId) {
     const name = Utils.escapeHtml(c.name ?? c.id ?? "（無名）");
     const job = Utils.escapeHtml(c.job ?? "");
     const player = Utils.escapeHtml(c.players?.player_name ?? "");
-    const system = Utils.escapeHtml(c.system ?? "");
+    const system = Utils.escapeHtml(Utils.systemDisplayName(c.system));
     const state = typeof c.state === "string" ? c.state : "";
     const imagePath = Utils.sanitizeUrlForAttr(Utils.getCharacterImagePath(c.id, c.image_url))
       || Utils.DEFAULT_CHARACTER_IMAGE;
@@ -155,7 +147,7 @@ async function initFilterOptions() {
         option.value = sys; 
         // 画面の表示は辞書から引いた綺麗な名前（例: "クトゥルフ神話TRPG"）にする
         // 辞書にないシステムが追加された場合は、とりあえずそのまま表示する
-        option.textContent = SYSTEM_DISPLAY_NAMES[sys] || sys; 
+        option.textContent = Utils.systemDisplayName(sys); 
         systemSelect.appendChild(option);
       });
     }
@@ -199,6 +191,14 @@ async function main() {
   // 初回検索にも同じ選択値を使えるよう、検索イベント登録前に候補を構築する。
   await initFilterOptions();
 
+  function debounce(fn, ms) {
+    let timer = 0;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), ms);
+    };
+  }
+
   // 検索を実行する関数
   async function fetchAndRender() {
     try {
@@ -232,18 +232,11 @@ async function main() {
   // 初回読み込み時の実行
   await fetchAndRender();
 
-  // イベントリスナーの登録
-  const searchBtn = document.getElementById("search-button");
-  if (searchBtn) {
-    searchBtn.addEventListener("click", fetchAndRender);
-  }
-  
-  const keywordInput = document.getElementById("filter-keyword");
-  if (keywordInput) {
-    keywordInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") fetchAndRender();
-    });
-  }
+  const runKeywordFilter = debounce(fetchAndRender, 200);
+  ["filter-system", "filter-player", "filter-scenario", "filter-state"].forEach(id => {
+    document.getElementById(id)?.addEventListener("change", fetchAndRender);
+  });
+  document.getElementById("filter-keyword")?.addEventListener("input", runKeywordFilter);
 }
 
 main();

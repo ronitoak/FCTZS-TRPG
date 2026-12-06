@@ -168,6 +168,7 @@ a { color: inherit; text-decoration: none; }
     border-radius: 4px;
     cursor: pointer;
     padding: 4px 8px;
+    font-size: 0.8rem;
     flex-shrink: 0;
     transition: all 0.2s;
 }
@@ -950,7 +951,107 @@ dialog.modal::backdrop {
 /* ---- カレンダーUI ---- */
 .calendar-wrapper {
   max-width: 1000px;
+  width: 100%;
   margin: 0 auto;
+}
+
+/* 入力状況表はカレンダーカードの右余白へ出す。カレンダーの位置・幅は変えない。 */
+.schedule-page {
+  overflow: visible;
+}
+
+.schedule-board {
+  position: relative;
+}
+
+.schedule-input-status {
+  box-sizing: border-box;
+  position: absolute;
+  top: 0;
+  left: calc(100% + 12px);
+  z-index: 6;
+  width: 240px;
+  max-height: min(70vh, 720px);
+  overflow: auto;
+  padding: 12px;
+  background: var(--container-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.schedule-input-status[hidden] {
+  display: none !important;
+}
+
+.schedule-input-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.schedule-input-status-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.schedule-input-status-close {
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.schedule-input-status-scope,
+.schedule-input-status-counts {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  color: #4a5568;
+}
+
+.schedule-input-status-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.schedule-input-status-table-wrap th,
+.schedule-input-status-table-wrap td {
+  padding: 4px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.schedule-input-status-table-wrap th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.schedule-input-status-status--unset {
+  color: #718096;
+}
+
+.schedule-input-status-status--partial {
+  color: #c05621;
+}
+
+.schedule-input-status-status--complete {
+  color: #2f855a;
+}
+
+@media (max-width: 1540px) {
+  .schedule-board.is-status-open .schedule-input-status:not([hidden]) {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    margin-top: 16px;
+    max-height: none;
+  }
 }
 
 .calendar-header {
@@ -1062,6 +1163,59 @@ dialog.modal::backdrop {
   outline: 3px solid rgba(49, 130, 206, 0.45);
   outline-offset: -3px;
 }
+
+.schedule-free-hint {
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+}
+
+.schedule-free-content {
+  max-width: 40rem;
+}
+
+.schedule-free-all-day {
+  margin: 0 0 0.85rem;
+  font-weight: 600;
+}
+
+.schedule-free-result {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  max-height: 50vh;
+  overflow: auto;
+  margin-bottom: 0.5rem;
+}
+
+.schedule-free-slot h4 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.schedule-free-group {
+  margin-bottom: 0.75rem;
+}
+
+.schedule-free-group h5 {
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.schedule-free-group ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.schedule-free-group--muted {
+  color: var(--text-muted, #6c757d);
+}
+
+@media (max-width: 640px) {
+  .schedule-free-result {
+    grid-template-columns: 1fr;
+  }
+}
+
 .calendar-cell.date-needs-input {
   background-color: #fff5f5;
   box-shadow: inset 0 0 0 1px #feb2b2;
@@ -1128,6 +1282,7 @@ dialog.modal::backdrop {
   line-height: 1.2;
 }
 
+.calendar-availability-badge.status-none { background: #f7fafc; color: #718096; }
 .calendar-availability-badge.status-ok { background: #f0fff4; color: #2f855a; }
 .calendar-availability-badge.status-maybe { background: #fffff0; color: #b7791f; }
 .calendar-availability-badge.status-ng { background: #fff5f5; color: #c53030; }
@@ -1194,6 +1349,11 @@ dialog.modal::backdrop {
   margin-bottom: 16px;
   border: 1px solid #ccc;
   border-radius: 4px;
+}
+
+.bulk-input-hint {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
 }
 
 .bulk-header-row, .bulk-row {
@@ -1281,6 +1441,7 @@ dialog.modal::backdrop {
 }
 
 /* ステータスごとの色設定（既存のselect-ok等に合わせる） */
+.bulk-slot-toggle.select-none { background-color: #f7fafc; color: #718096; border-color: #cbd5e0; }
 .bulk-slot-toggle.select-ok { background-color: #e3f2fd; color: #1565c0; border-color: #1565c0; }
 .bulk-slot-toggle.select-maybe { background-color: #fff3e0; color: #ef6c00; border-color: #ef6c00; }
 .bulk-slot-toggle.select-ng { background-color: #ffeae1; color: #c62828; border-color: #c62828; }
@@ -1694,6 +1855,128 @@ dialog.modal::backdrop {
     color: #4a5568;
     line-height: 1.6;
     word-break: break-word;
+}
+.top-impressions-body--spoiler {
+    font-weight: 600;
+}
+.top-impressions-spoiler-link {
+    color: var(--primary-color);
+    text-decoration: none;
+}
+.top-impressions-spoiler-link:hover {
+    text-decoration: underline;
+}
+
+.vote-window {
+    font-weight: 600;
+}
+.vote-gate {
+    margin: 1rem 0 1.5rem;
+}
+.vote-section {
+    margin: 1.5rem 0;
+}
+.vote-count {
+    font-size: 0.95rem;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+.vote-search-label {
+    display: block;
+    margin: 0.5rem 0 0.25rem;
+    font-weight: 600;
+}
+.vote-selected {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    min-height: 2rem;
+    margin-bottom: 0.5rem;
+}
+.vote-chip {
+    border: 1px solid var(--primary-color);
+    background: #ebf8ff;
+    color: var(--primary-color);
+    border-radius: 999px;
+    padding: 0.2rem 0.7rem;
+    cursor: pointer;
+}
+.vote-npc-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 0.5rem;
+}
+.vote-option-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 0.6rem;
+    max-height: 28rem;
+    overflow: auto;
+    padding: 0.2rem;
+}
+.vote-option {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    text-align: left;
+    border: 1px solid var(--border-color);
+    background: #fff;
+    border-radius: 8px;
+    padding: 0.45rem;
+    cursor: pointer;
+}
+.vote-option.is-selected {
+    border-color: var(--primary-color);
+    box-shadow: inset 0 0 0 1px var(--primary-color);
+}
+.vote-option img {
+    width: 48px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+.vote-option-label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.vote-option-label strong,
+.vote-option-label small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.vote-actions {
+    margin: 1rem 0 2rem;
+}
+.vote-msg {
+    margin: 0.5rem 0 0;
+}
+.vote-msg--error {
+    color: #c53030;
+}
+.vote-quote-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 40rem;
+}
+.vote-quote-list {
+    list-style: none;
+    padding: 0;
+    margin: 1rem 0 0;
+}
+.vote-quote-list li {
+    border-top: 1px solid var(--border-color);
+    padding: 0.6rem 0;
+}
+.vote-quote-list time {
+    display: block;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    margin-bottom: 0.25rem;
 }
 
 /* ==========================================
@@ -2795,6 +3078,27 @@ dialog.modal::backdrop {
 .dashboard-status--fulfilled { background: #ebf8ff; color: #2b6cb0; }
 .dashboard-status--closed { background: #edf2f7; color: #718096; }
 
+@media (max-width: 800px) {
+  .schedule-page .calendar-day-header {
+    padding: 4px 0;
+    font-size: 0.7rem;
+  }
+
+  .schedule-page .calendar-cell {
+    min-height: 56px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .schedule-page .calendar-session-badge {
+    font-size: 0.65rem;
+  }
+
+  .vote-npc-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 760px) {
   .dashboard-grid,
   .dashboard-primary,
@@ -3438,6 +3742,58 @@ dialog.modal::backdrop {
 .tools-actions-start {
   justify-content: flex-start;
   margin-top: 0.25rem;
+}
+
+.map-maker-container {
+  max-width: 1180px;
+}
+
+.map-maker-layout {
+  grid-template-columns: minmax(220px, 280px) 1fr;
+}
+
+.map-maker-size-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.map-maker-tool-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 0.4rem;
+}
+
+.map-maker-tool {
+  margin: 0;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.map-maker-tool.is-active {
+  background: var(--primary-color, #3182ce);
+  color: #fff;
+  border-color: var(--primary-color, #3182ce);
+}
+
+.map-maker-preview {
+  align-items: stretch;
+}
+
+.map-maker-canvas-wrap {
+  overflow: auto;
+  max-width: 100%;
+}
+
+.map-maker-preview canvas {
+  background: #ffffff;
+  touch-action: none;
+  display: block;
 }
 
 /* 試作品警告（部屋zip等） */

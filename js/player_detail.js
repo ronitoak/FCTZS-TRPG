@@ -4,12 +4,21 @@
 (() => {
 
 const availabilityRequestToken = Utils.createLatestRequestToken();
+let playerDetailAuthDone = false;
+let playerDetailStaticBound = false;
+let playerDetailCommentsMounted = false;
+let playerRootClickHandler = null;
+let refreshPlayerDetail = async () => {};
+let refreshMonthlyAvailabilityRef = null;
 
 async function main() {
   const root = document.getElementById("player-detail-root");
   if (!root) return;
 
-  await Utils.initAuthAndHeader('common-nav', '../');
+  if (!playerDetailAuthDone) {
+    await Utils.initAuthAndHeader('common-nav', '../');
+    playerDetailAuthDone = true;
+  }
 
   const playerId = Utils.getQueryParam("id");
   if (!playerId) {
@@ -282,13 +291,16 @@ async function main() {
             <li class="player-list-row player-list-row--bordered">
               <button type="button" class="btn-gmable-scenario" data-id="${Utils.escapeHtml(String(s.id))}">GM可</button>
               <span class="player-scenario-link-title">${Utils.escapeHtml(s.title || s.id)}</span>
-              ${s.system ? `<span class="player-system-tag">${Utils.escapeHtml(s.system)}</span>` : ""}
+              ${s.system ? `<span class="player-system-tag">${Utils.escapeHtml(Utils.systemDisplayName(s.system))}</span>` : ""}
             </li>
           `).join("")}</ul>`
         : `<p class="u-muted">追加候補はありません。通過済・GM経験があるか、シナリオ詳細で登録してください。</p>`;
     }
 
-    root.addEventListener("click", async (e) => {
+    if (playerRootClickHandler) {
+      root.removeEventListener("click", playerRootClickHandler);
+    }
+    playerRootClickHandler = async (e) => {
       if (e.target.closest("#btn-prev-month")) {
         currentMonth--;
         if (currentMonth < 0) { currentMonth = 11; currentYear--; }
@@ -364,6 +376,10 @@ async function main() {
       }
 
       if (e.target.closest("#btn-open-external-passed-modal")) {
+        Utils.fillSystemSelect(document.getElementById("external-system-select"), {
+          includeEmpty: true,
+          emptyLabel: "任意"
+        });
         document.getElementById("external-passed-modal")?.showModal();
       }
       if (e.target.closest("#btn-open-gmable-modal")) {
@@ -380,12 +396,14 @@ async function main() {
         refreshExternalPassedList();
         updateExternalPassedSilent();
       }
-    });
+    };
+    root.addEventListener("click", playerRootClickHandler);
 
     const externalForm = document.getElementById("external-passed-form");
     const externalModal = document.getElementById("external-passed-modal");
     const gmableModal = document.getElementById("gmable-register-modal");
 
+    if (!playerDetailStaticBound) {
     document.getElementById("close-external-passed-modal")?.addEventListener("click", () => {
       externalModal?.close();
     });
@@ -451,12 +469,59 @@ async function main() {
       externalModal?.close();
     });
 
+    const closeBtn = document.getElementById("close-profile-modal");
+    const form = document.getElementById("edit-profile-form");
+    const editModal = document.getElementById("edit-profile-modal");
+    closeBtn?.addEventListener("click", () => editModal?.close());
+
+    form?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = form.querySelector("button[type='submit']");
+      if (submitBtn) submitBtn.disabled = true;
+
+      const payload = {
+        player_id: playerId,
+        icon_url: form.icon_url.value || null,
+        tier_list_first: form.tier_list_first.value.trim(),
+        tier_list_second: form.tier_list_second.value.trim(),
+        tier_list_third: form.tier_list_third.value.trim(),
+        desire_avatar: parseInt(form.desire_avatar.value, 10),
+        desire_active: parseInt(form.desire_active.value, 10),
+        desire_chaos: parseInt(form.desire_chaos.value, 10),
+        desire_story: parseInt(form.desire_story.value, 10),
+        desire_harmony: parseInt(form.desire_harmony.value, 10),
+        desire_clear: parseInt(form.desire_clear.value, 10)
+      };
+
+      try {
+        if (hasProfileRecord) {
+          await Utils.apiPatch("player_profiles", payload, `player_id=eq.${playerId}`);
+        } else {
+          await Utils.apiPost("player_profiles", payload);
+        }
+        Utils.showToast("プロフィールを更新しました！", "success");
+        Utils.closeOpenDialogs();
+        if (submitBtn) submitBtn.disabled = false;
+        await refreshPlayerDetail();
+      } catch (err) {
+        console.error(err);
+        Utils.showToast("更新に失敗しました: " + err.message, "error");
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    document.getElementById("save-availability-btn")?.addEventListener("click", saveBulkAvailability);
+    document.getElementById("close-modal-btn")?.addEventListener("click", () => {
+      document.getElementById("availability-modal")?.close();
+    });
+    playerDetailStaticBound = true;
+    }
+
     Utils.renderRadarChart(player, "desire-radar-chart");
 
     const charSelect = document.getElementById('icon-character-select');
     const editBtn = document.getElementById("btn-edit-profile");
     const editModal = document.getElementById("edit-profile-modal");
-    const closeBtn = document.getElementById("close-profile-modal");
     const form = document.getElementById("edit-profile-form");
 
     if (charSelect) {
@@ -468,67 +533,32 @@ async function main() {
       ).join('');
     }
 
-    if (editBtn && editModal) {
+    if (editBtn && editModal && form) {
       editBtn.addEventListener("click", () => {
         form.tier_list_first.value = player.tier_list_first || "";
         form.tier_list_second.value = player.tier_list_second || "";
         form.tier_list_third.value = player.tier_list_third || "";
-        charSelect.value = player.icon_url || "";
+        if (charSelect) charSelect.value = player.icon_url || "";
         form.desire_avatar.value = player.desire_avatar || 3;
         form.desire_active.value = player.desire_active || 3;
         form.desire_chaos.value = player.desire_chaos || 3;
         form.desire_story.value = player.desire_story || 3;
         form.desire_harmony.value = player.desire_harmony || 3;
         form.desire_clear.value = player.desire_clear || 3;
-
         editModal.showModal();
       });
-
-      closeBtn.addEventListener("click", () => editModal.close());
-
-      form.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const submitBtn = form.querySelector("button[type='submit']");
-        submitBtn.disabled = true;
-
-        const payload = {
-          player_id: playerId,
-          icon_url: form.icon_url.value || null,
-          tier_list_first: form.tier_list_first.value.trim(),
-          tier_list_second: form.tier_list_second.value.trim(),
-          tier_list_third: form.tier_list_third.value.trim(),
-          desire_avatar: parseInt(form.desire_avatar.value, 10),
-          desire_active: parseInt(form.desire_active.value, 10),
-          desire_chaos: parseInt(form.desire_chaos.value, 10),
-          desire_story: parseInt(form.desire_story.value, 10),
-          desire_harmony: parseInt(form.desire_harmony.value, 10),
-          desire_clear: parseInt(form.desire_clear.value, 10)
-        };
-
-        try {
-          if (hasProfileRecord) {
-            await Utils.apiPatch("player_profiles", payload, `player_id=eq.${playerId}`);
-          } else {
-            await Utils.apiPost("player_profiles", payload);
-          }
-          Utils.showToast("プロフィールを更新しました！", "success");
-          location.reload();
-        } catch (err) {
-          console.error(err);
-          Utils.showToast("更新に失敗しました: " + err.message, "error");
-          submitBtn.disabled = false;
-        }
-      });
     }
 
-    document.getElementById("save-availability-btn")?.addEventListener("click", saveBulkAvailability);
-    document.getElementById("close-modal-btn")?.addEventListener("click", () => {
-      document.getElementById("availability-modal")?.close();
-    });
-
-    if (window.Comments && typeof window.Comments.mount === "function") {
+    if (!playerDetailCommentsMounted && window.Comments && typeof window.Comments.mount === "function") {
       window.Comments.mount("comments-root", "player", playerId);
+      playerDetailCommentsMounted = true;
     }
+
+    refreshMonthlyAvailabilityRef = refreshMonthlyAvailability;
+    refreshPlayerDetail = async () => {
+      Utils.closeOpenDialogs();
+      await main();
+    };
 
   } catch (err) {
     console.error(err);
@@ -553,7 +583,7 @@ function buildPlayerProfileHtml(player) {
         <canvas id="desire-radar-chart"></canvas>
       </div>
 
-      <button id="btn-edit-profile" class="btn-edit-profile-floating">📝</button>
+      <button id="btn-edit-profile" class="btn-edit-profile-floating">編集</button>
     </section>
   `;
 }
@@ -623,7 +653,7 @@ function buildMyCharactersHtml(characters, favoriteIds = []) {
             <img src="${Utils.getCharacterImagePath(c.id, c.image_url)}" onerror="this.onerror=null; this.src='${Utils.DEFAULT_CHARACTER_IMAGE}';" class="player-char-thumb">
             <span class="player-char-name">${Utils.escapeHtml(c.name)}</span>
             <span class="player-char-job">${Utils.escapeHtml(c.job || '')}</span>
-            <span class="player-char-system-tag">${Utils.escapeHtml(c.system || '')}</span>
+            <span class="player-char-system-tag">${Utils.escapeHtml(Utils.systemDisplayName(c.system))}</span>
           </a>
         </div>
       `}).join("")
@@ -651,6 +681,7 @@ function buildScheduleShellHtml(year, month) {
           <button id="btn-next-month" type="button" aria-label="翌月">▶</button>
         </div>
       </h2>
+      <p class="u-muted">昼・夜は -（未入力）／○／△／× で表示されます。</p>
       <div id="player-schedule-calendar" class="calendar-grid"></div>
     </section>
   `;
@@ -663,7 +694,7 @@ function buildExternalPassedListHtml(externalList, canEdit) {
   }
   return `<ul class="player-list-plain">${items.map(item => {
     const systemTag = item.system
-      ? `<span class="player-system-tag">${Utils.escapeHtml(item.system)}</span>`
+      ? `<span class="player-system-tag">${Utils.escapeHtml(Utils.systemDisplayName(item.system))}</span>`
       : "";
     const noteHtml = item.note
       ? `<small class="u-muted player-external-passed-note">${Utils.escapeHtml(item.note)}</small>`
@@ -734,7 +765,7 @@ function buildScenariosHtml(title, scenariosList, favoriteIds = [], fallbackText
     scenariosList.forEach(s => {
       const isFav = favoriteIds.includes(String(s.id));
       const isGmable = gmableIds.includes(String(s.id));
-      const systemTag = s.system ? `<span class="player-system-tag player-system-tag--spaced">${Utils.escapeHtml(s.system)}</span>` : "";
+      const systemTag = s.system ? `<span class="player-system-tag player-system-tag--spaced">${Utils.escapeHtml(Utils.systemDisplayName(s.system))}</span>` : "";
       const gmableBtn = showGmableToggle
         ? `<button type="button" class="btn-gmable-scenario ${isGmable ? "is-active" : ""}" data-id="${Utils.escapeHtml(String(s.id))}" title="このシナリオをGM可能にする">${isGmable ? "GM可✓" : "GM可"}</button>`
         : (isGmable ? `<span class="gmable-badge">GM可</span>` : "");
@@ -774,7 +805,7 @@ function buildGmableScenariosHtml(registeredRows, candidateRows, isOwner) {
           ? `<button type="button" class="btn-gmable-scenario is-active" data-id="${Utils.escapeHtml(String(s.id))}">GM可✓</button>`
           : `<span class="gmable-badge">GM可</span>`}
         <a href="../scenarios/detail.html?id=${encodeURIComponent(s.id)}">${Utils.escapeHtml(s.title || s.id)}</a>
-        ${s.system ? `<span class="player-system-tag">${Utils.escapeHtml(s.system)}</span>` : ""}
+        ${s.system ? `<span class="player-system-tag">${Utils.escapeHtml(Utils.systemDisplayName(s.system))}</span>` : ""}
       </li>
     `).join("")}</ul></div>`;
   } else {
@@ -813,7 +844,11 @@ async function saveBulkAvailability() {
       return;
     }
     modal?.close();
-    location.reload();
+    if (refreshMonthlyAvailabilityRef) {
+      await refreshMonthlyAvailabilityRef();
+    } else {
+      await refreshPlayerDetail();
+    }
   } catch (err) {
     console.error("一括保存エラー:", err);
     Utils.showToast("保存に失敗しました: " + err.message, "error");

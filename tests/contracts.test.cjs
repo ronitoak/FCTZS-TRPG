@@ -43,6 +43,8 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/me",
     "/api/player_availability",
     "/api/schedule_match",
+    "/api/schedule_free",
+    "/api/schedule_input_status",
     "/api/scenarios",
     "/api/character_scenarios",
     "/api/runs",
@@ -58,6 +60,10 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/posts",
     "/api/impressions",
     "/api/impressions/feed",
+    "/api/impressions/recent",
+    "/api/vote",
+    "/api/vote/me",
+    "/api/vote/quotes",
     "/api/upload",
     "/api/character_full",
     "/api/player_availability/session_block"
@@ -312,6 +318,124 @@ test("予定比較は最新リクエストだけを画面状態へ反映する",
   assert.ok(guardIndex >= 0 && guardIndex < assignmentIndex, "古い応答の破棄は状態更新より前である必要があります");
 });
 
+test("空き予定は日本時間の毎月1日に2か月前の月末以前を削除する", () => {
+  assert.match(workerSource, /async function deleteOldPlayerAvailability\(/);
+  assert.match(workerSource, /await deleteOldPlayerAvailability\(env\)/);
+  assert.match(workerSource, /function playerAvailabilityRetentionCutoffYmd\(/);
+  assert.match(workerSource, /if \(day !== 1\) return;/);
+  assert.match(workerSource, /target_date=lte\.\$\{cutoff\}/);
+  assert.match(workerSource, /Date\.UTC\(year, month - 2, 0\)/);
+
+  const cutoffFromTokyo = iso => {
+    const ymd = new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+    const [year, month] = ymd.split("-").map(Number);
+    const cutoff = new Date(Date.UTC(year, month - 2, 0));
+    const y = cutoff.getUTCFullYear();
+    const m = String(cutoff.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(cutoff.getUTCDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+  assert.equal(cutoffFromTokyo("2026-11-01T03:00:00.000Z"), "2026-09-30");
+  assert.equal(cutoffFromTokyo("2026-01-01T03:00:00.000Z"), "2025-11-30");
+});
+
+test("入力状況は表示月の未入力／入力済／入力完了を集計する", () => {
+  const utilsSource = readFileSync(join(root, "js", "utils.js"), "utf8");
+  const scheduleHtml = readFileSync(join(root, "schedule", "index.html"), "utf8");
+  assert.match(workerSource, /url\.pathname === "\/api\/schedule_input_status"/);
+  assert.match(workerSource, /start_date and end_date must cover the whole month/);
+  assert.match(workerSource, /player_ids must contain 1 to 100 values/);
+  assert.match(utilsSource, /function aggregateScheduleInputStatus\(/);
+  assert.match(utilsSource, /status = "partial"/);
+  assert.match(utilsSource, /status = "complete"/);
+  assert.match(scheduleSource, /schedule_input_status\?start_date=/);
+  assert.match(scheduleSource, /INPUT_STATUS_LABELS/);
+  assert.match(scheduleHtml, /id="input-status-btn"/);
+  assert.match(scheduleHtml, /id="schedule-input-status"/);
+});
+
+test("予定照合は none を不可ではなく未入力として扱う", () => {
+  assert.doesNotMatch(workerSource, /statuses\.includes\("ng"\) \|\| statuses\.includes\("none"\)/);
+  assert.match(workerSource, /const entered = statuses\.filter\(status => status === "ok" \|\| status === "maybe" \|\| status === "ng"\)/);
+  assert.match(workerSource, /const unsetCount = playerIds\.length - entered\.length/);
+});
+
+
+test("特定日の空き一覧はゲストGETと最新リクエストだけを画面へ反映する", () => {
+  assert.match(workerSource, /url\.pathname === "\/api\/schedule_free"/);
+  assert.match(workerSource, /valid date required/);
+  assert.match(workerSource, /both_ok: afternoon\.ok\.filter/);
+  assert.match(scheduleSource, /const freePlayersRequestToken = Utils\.createLatestRequestToken\(\)/);
+  assert.match(scheduleSource, /schedule_free\?date=/);
+  assert.match(scheduleSource, /Utils\.aggregateScheduleFree/);
+  const guardIndex = scheduleSource.indexOf("if (!freePlayersRequestToken.isLatest(requestToken)) return false;");
+  const renderIndex = scheduleSource.indexOf("renderFreePlayersResult(data);");
+  assert.ok(guardIndex >= 0 && guardIndex < renderIndex, "古い空き一覧応答の破棄は描画より前である必要があります");
+});
+
+test("年末投票ページはナビからリンクせず、トップの赤帯からリンクする", () => {
+  const headerSource = readFileSync(join(root, "js", "utils.js"), "utf8");
+  const headerStart = headerSource.indexOf("const links = [");
+  const headerEnd = headerSource.indexOf("];", headerStart);
+  const headerLinks = headerSource.slice(headerStart, headerEnd);
+  assert.doesNotMatch(headerLinks, /vote/);
+  const home = readFileSync(join(root, "index.html"), "utf8");
+  assert.match(home, /href=["'][^"']*vote\//);
+  assert.match(readFileSync(join(root, "scripts", "prepare-pages.mjs"), "utf8"), /["']vote["']/);
+  assert.match(workerSource, /url\.pathname === "\/api\/vote"/);
+  assert.match(workerSource, /url\.pathname === "\/api\/vote\/me"/);
+  assert.match(workerSource, /url\.pathname === "\/api\/vote\/quotes"/);
+  assert.match(workerSource, /must contain at most \$\{VOTE_ID_COUNT\} distinct ids/);
+  assert.match(readFileSync(join(root, "js", "vote.js"), "utf8"), /キャラクターかシナリオを1つ以上選んでください/);
+  assert.doesNotMatch(readFileSync(join(root, "vote", "index.html"), "utf8"), /それぞれ3つ選び/);
+});
+
+test("感想のGETはゲスト閲覧可能で通過者フィルタしない", () => {
+  const getImpressionsStart = workerSource.indexOf('url.pathname === "/api/impressions"');
+  const getFeedStart = workerSource.indexOf('url.pathname === "/api/impressions/feed"');
+  const getRecentStart = workerSource.indexOf('url.pathname === "/api/impressions/recent"');
+  const getImpressions = workerSource.slice(getImpressionsStart, getFeedStart);
+  const getFeed = workerSource.slice(getFeedStart, getRecentStart);
+  assert.doesNotMatch(getImpressions, /Player mapping required/);
+  assert.doesNotMatch(getFeed, /Player mapping required/);
+  assert.match(getImpressions, /can_view_all: true/);
+  assert.match(getFeed, /can_view_all: true/);
+  const impressionsJs = readFileSync(join(root, "js", "impressions.js"), "utf8");
+  const impressionsPage = readFileSync(join(root, "js", "impressions-page.js"), "utf8");
+  assert.match(impressionsJs, /閲覧は公開です/);
+  assert.doesNotMatch(impressionsPage, /未通過シナリオの他者投稿は見えません/);
+});
+
+test("マップ作成ツールがToolsから開ける", () => {
+  const hub = readFileSync(join(root, "tools", "index.html"), "utf8");
+  assert.match(hub, /map-maker\.html/);
+  const html = readFileSync(join(root, "tools", "map-maker.html"), "utf8");
+  assert.match(html, /id="map-canvas"/);
+  assert.match(html, /tools-map-maker\.js/);
+  const source = readFileSync(join(root, "js", "tools-map-maker.js"), "utf8");
+  assert.match(source, /downloadCanvasPng/);
+  assert.match(source, /chair/);
+  assert.match(source, /desk/);
+  assert.match(source, /shelf/);
+  assert.match(source, /bed/);
+  assert.match(html, /data-tool="wall-thin"/);
+  assert.match(html, /id="map-text-input"/);
+  assert.match(source, /wall-thin/);
+  assert.match(source, /type === "text"/);
+});
+
+test("トップ新着感想はネタバレ本文を返さず当該ページへ誘導する", () => {
+  assert.match(workerSource, /url\.pathname === "\/api\/impressions\/recent"/);
+  assert.match(workerSource, /body: isSpoiler \? null :/);
+  const source = readFileSync(join(root, "js", "top_impressions.js"), "utf8");
+  assert.match(source, /ネタバレを含む感想です/);
+  assert.match(source, /impressions\/recent/);
+  assert.doesNotMatch(source, /impressions\/feed/);
+  const html = readFileSync(join(root, "index.html"), "utf8");
+  assert.match(html, /id="top-impressions-root"/);
+  assert.match(html, /TopImpressions\.mount\("top-impressions-root"\)/);
+});
+
 test("募集削除は応募行を直接削除せずFK CASCADEへ任せる", () => {
   const source = readFileSync(join(root, "js", "recruit_detail.js"), "utf8");
   const deleteHandlerStart = source.indexOf('// 募集の削除ボタン');
@@ -321,20 +445,156 @@ test("募集削除は応募行を直接削除せずFK CASCADEへ任せる", () =
   assert.doesNotMatch(deleteHandler, /apiDelete\("recruitment_applicants"/);
 });
 
+test("キャラクターとシナリオの新規登録にソード・ワールド2.5がある", () => {
+  const characterCreate = readFileSync(join(root, "character", "create.html"), "utf8");
+  const scenarioCreate = readFileSync(join(root, "scenarios", "create.html"), "utf8");
+  const scenarioDetail = readFileSync(join(root, "scenarios", "detail.html"), "utf8");
+  const playerDetail = readFileSync(join(root, "player", "detail.html"), "utf8");
+  const utilsSource = readFileSync(join(root, "js", "utils.js"), "utf8");
+  const scenarioCreateJs = readFileSync(join(root, "js", "scenario_create.js"), "utf8");
+  const characterCreateJs = readFileSync(join(root, "js", "character_create.js"), "utf8");
+  assert.match(characterCreate, /<option value="SW2\.5">ソード・ワールド2\.5<\/option>/);
+  assert.match(scenarioCreate, /<option value="SW2\.5">ソード・ワールド2\.5<\/option>/);
+  assert.match(scenarioDetail, /<option value="SW2\.5">ソード・ワールド2\.5<\/option>/);
+  assert.match(playerDetail, /<option value="SW2\.5">ソード・ワールド2\.5<\/option>/);
+  assert.match(utilsSource, /value: "SW2\.5", label: "ソード・ワールド2\.5"/);
+  assert.match(utilsSource, /function fillSystemSelect\(/);
+  assert.match(scenarioCreateJs, /Utils\.fillSystemSelect\(/);
+  assert.match(characterCreateJs, /Utils\.fillSystemSelect\(/);
+});
+
+test("一覧のシステム絞り込みはキャラクターと同じ表示名を使う", () => {
+  const utilsSource = readFileSync(join(root, "js", "utils.js"), "utf8");
+  const characterSource = readFileSync(join(root, "js", "character.js"), "utf8");
+  const scenarioSource = readFileSync(join(root, "js", "scenarios.js"), "utf8");
+  const sessionSource = readFileSync(join(root, "js", "sessions.js"), "utf8");
+  const characterDetailSource = readFileSync(join(root, "js", "character_detail.js"), "utf8");
+  const scenarioDetailSource = readFileSync(join(root, "js", "scenario_detail.js"), "utf8");
+  const playerDetailSource = readFileSync(join(root, "js", "player_detail.js"), "utf8");
+  const voteSource = readFileSync(join(root, "js", "vote.js"), "utf8");
+  assert.match(utilsSource, /function systemDisplayName\(/);
+  assert.match(utilsSource, /CoC6: "クトゥルフ神話TRPG"/);
+  assert.match(utilsSource, /CoC7: "新クトゥルフ神話TRPG"/);
+  assert.match(utilsSource, /"SW2\.5": "ソード・ワールド2\.5"/);
+  assert.match(characterSource, /Utils\.systemDisplayName\(sys\)/);
+  assert.match(characterSource, /Utils\.systemDisplayName\(c\.system\)/);
+  assert.match(scenarioSource, /Utils\.systemDisplayName\(sys\)/);
+  assert.match(scenarioSource, /Utils\.systemDisplayName\(s\.system\)/);
+  assert.match(sessionSource, /Utils\.systemDisplayName\(sys\)/);
+  assert.match(characterDetailSource, /Utils\.systemDisplayName\(c\.system\)/);
+  assert.match(scenarioDetailSource, /Utils\.systemDisplayName\(scenario\.system\)/);
+  assert.match(playerDetailSource, /Utils\.systemDisplayName\(c\.system\)/);
+  assert.match(voteSource, /Utils\.systemDisplayName\(item\.system\)/);
+});
+
+test("セッション履歴の編集は配信URLの現在値をフォームへ入れる", () => {
+  const sessionDetailSource = readFileSync(join(root, "js", "session_detail.js"), "utf8");
+  assert.match(sessionDetailSource, /currentRunSessions/);
+  assert.match(sessionDetailSource, /form\.stream_url\.value = session\?\.stream_url/);
+  assert.doesNotMatch(
+    sessionDetailSource,
+    /form\.stream_url\.value = btn\.dataset\.stream_url/
+  );
+});
+
 test("主要画面のDOM描画先は維持される", () => {
   const contracts = {
-    "index.html": ["guest-dashboard", "member-dashboard", "home-calendar-grid", "my-style-matches", "site-menu"],
+    "index.html": ["guest-dashboard", "member-dashboard", "home-calendar-grid", "my-style-matches", "site-menu", "top-comments-root", "top-impressions-root"],
     "character/detail.html": ["character-detail", "comments-root"],
     "scenarios/detail.html": ["scenario-detail", "comments-root"],
     "sessions/detail.html": ["session-detail", "comments-root"],
     "recruit/index.html": ["recruit-list-container"],
     "impressions/index.html": ["impressions-list", "impressions-form-root"],
+    "vote/index.html": ["vote-main", "vote-character-list", "vote-scenario-list", "vote-quote-form", "vote-npc-scenario", "vote-npc-name"],
     "player/detail.html": ["player-detail-root", "availability-modal"],
-    "schedule/index.html": ["calendar-grid", "compare-modal"]
+    "schedule/index.html": ["calendar-grid", "compare-modal", "free-players-modal", "free-players-btn", "free-players-date", "free-players-result", "compare-btn"],
+    "recruit/detail.html": ["recruit-detail-root", "edit-recruit-modal", "edit-recruit-form"],
+    "sessions/create.html": ["character-search", "extra-player-select", "btn-add-extra-player"]
   };
 
   Object.entries(contracts).forEach(([path, ids]) => {
     const html = readFileSync(join(root, path), "utf8");
     ids.forEach(id => assert.ok(html.includes(`id="${id}"`), `${path} #${id}`));
   });
+});
+
+test("ログインは同じ画面へ戻り、保存後は全画面再読込しない", () => {
+  const utilsSource = readFileSync(join(root, "js", "utils.js"), "utf8");
+  assert.match(utilsSource, /fctzs_auth_return_path/);
+  assert.match(utilsSource, /function rememberAuthReturnPath/);
+  assert.match(utilsSource, /function redirectIfAuthReturn/);
+  assert.match(utilsSource, /rememberAuthReturnPath\(\)/);
+  [
+    "js/session_detail.js",
+    "js/character_detail.js",
+    "js/scenario_detail.js",
+    "js/player_detail.js",
+    "js/recruit_detail.js"
+  ].forEach(path => {
+    assert.doesNotMatch(readFileSync(join(root, path), "utf8"), /location\.reload\(/);
+  });
+});
+
+test("編集ボタンは絵文字ではなく編集と表示する", () => {
+  assert.match(readFileSync(join(root, "js", "session_detail.js"), "utf8"), />編集<\/button>/);
+  assert.match(readFileSync(join(root, "js", "character_detail.js"), "utf8"), />編集<\/button>/);
+  assert.match(readFileSync(join(root, "js", "scenario_detail.js"), "utf8"), />編集<\/button>/);
+  assert.match(readFileSync(join(root, "js", "player_detail.js"), "utf8"), />編集<\/button>/);
+});
+
+test("投票は検索先行でNPC自由欄を保存できる", () => {
+  const voteSource = readFileSync(join(root, "js", "vote.js"), "utf8");
+  const voteHtml = readFileSync(join(root, "vote", "index.html"), "utf8");
+  assert.match(voteSource, /名前を入力すると候補が出ます/);
+  assert.match(voteSource, /npc_scenario/);
+  assert.match(voteSource, /npc_name/);
+  assert.match(voteHtml, /任意です。空のままでも投票を保存できます/);
+  assert.match(workerSource, /npc_scenario: npcScenario\.value/);
+  assert.match(workerSource, /function parseOptionalVoteText/);
+});
+
+test("スケジュール前面操作は比較まで出しカレンダーは幅に合わせて縮む", () => {
+  const scheduleHtml = readFileSync(join(root, "schedule", "index.html"), "utf8");
+  const primaryStart = scheduleHtml.indexOf("calendar-toolbar-primary");
+  const primaryEnd = scheduleHtml.indexOf("</div>", primaryStart);
+  const primary = scheduleHtml.slice(primaryStart, primaryEnd);
+  assert.match(primary, /compare-btn/);
+  assert.doesNotMatch(primary, /input-status-btn/);
+  assert.doesNotMatch(primary, /btn-add-session/);
+  const more = scheduleHtml.slice(scheduleHtml.indexOf("calendar-toolbar-more"));
+  assert.match(more, /input-status-btn/);
+  const css = readFileSync(join(root, "css", "style.css"), "utf8");
+  assert.match(css, /\.calendar-wrapper \{[\s\S]*width: 100%/);
+  assert.match(css, /\.schedule-page \.calendar-cell/);
+});
+
+test("卓作成はキャラ検索先行で追加PLはタグ追加できる", () => {
+  const createHtml = readFileSync(join(root, "sessions", "create.html"), "utf8");
+  const createJs = readFileSync(join(root, "js", "session_create.js"), "utf8");
+  assert.match(createHtml, /character-search/);
+  assert.doesNotMatch(createHtml, /Ctrl\+クリック/);
+  assert.match(createJs, /selectedCharIds/);
+  assert.match(createJs, /extraPlayerIds/);
+  assert.match(createJs, /名前を入力すると候補が出ます/);
+});
+
+test("キャラ一覧は入力のたびに絞り、詳細でシステムを変えられる", () => {
+  const listHtml = readFileSync(join(root, "character", "index.html"), "utf8");
+  const listJs = readFileSync(join(root, "js", "character.js"), "utf8");
+  const detailHtml = readFileSync(join(root, "character", "detail.html"), "utf8");
+  const detailJs = readFileSync(join(root, "js", "character_detail.js"), "utf8");
+  assert.doesNotMatch(listHtml, /search-button/);
+  assert.match(listJs, /addEventListener\("input", runKeywordFilter\)/);
+  assert.match(detailHtml, /edit-character-system/);
+  assert.match(detailJs, /system: fd\.get\("system"\)/);
+});
+
+test("募集は公開後も編集でき、なりチャはPL名とキャラ名で選ぶ", () => {
+  const recruitJs = readFileSync(join(root, "js", "recruit_detail.js"), "utf8");
+  const bbsHtml = readFileSync(join(root, "bbs", "index.html"), "utf8");
+  const bbsJs = readFileSync(join(root, "js", "bbs.js"), "utf8");
+  assert.match(recruitJs, /btn-edit-recruit/);
+  assert.match(recruitJs, /募集内容を更新しました/);
+  assert.doesNotMatch(bbsHtml, /bbs-player/);
+  assert.match(bbsJs, /PL名 \/ キャラ名/);
 });

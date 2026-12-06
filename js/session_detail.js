@@ -5,9 +5,23 @@
 
 // モーダル間で同じ卓と一時参加者を参照するため、画面スコープで状態を共有する。
 let currentRunData = null;
+let currentRunSessions = [];
 let tempPlayers = [];
 let tempCharacters = [];
 let allPlayers = [];
+let sessionDetailAuthDone = false;
+let sessionDetailCommentsMounted = false;
+
+async function refreshSessionDetail() {
+  Utils.closeOpenDialogs();
+  const subForm = document.getElementById("sub-session-form");
+  subForm?.reset();
+  const subSubmit = subForm?.querySelector("button[type=submit]");
+  if (subSubmit) subSubmit.disabled = false;
+  const runSubmit = document.querySelector("#edit-run-form button[type=submit]");
+  if (runSubmit) runSubmit.disabled = false;
+  await main();
+}
 
 async function fetchSessionDetailData(runId) {
   const runs = await Utils.apiGet(`runs?id=${encodeURIComponent(runId)}`);
@@ -28,7 +42,10 @@ async function main() {
   const root = document.getElementById("session-detail");
   if (!root) return;
 
-  await Utils.initAuthAndHeader('common-nav', '../');
+  if (!sessionDetailAuthDone) {
+    await Utils.initAuthAndHeader('common-nav', '../');
+    sessionDetailAuthDone = true;
+  }
 
   const run_id = Utils.getQueryParam("id");
   if (!run_id) {
@@ -62,6 +79,7 @@ async function main() {
       .map(s => ({ ...s, _start: Utils.toDate(s.start) }))
       .filter(s => s._start) // start不正は除外
       .sort((a, b) => a._start.getTime() - b._start.getTime());
+    currentRunSessions = runSessions;
 
     const now = new Date();
     const upcoming = runSessions.filter(s => s.status === "scheduled" && s._start > now);
@@ -100,8 +118,11 @@ async function main() {
 
     setFormInitialValues();
 
-    Comments.mount("comments-root", "session", run_id);
-    Impressions.mountForRun("impressions-root", run_id);
+    if (!sessionDetailCommentsMounted) {
+      Comments.mount("comments-root", "session", run_id);
+      Impressions.mountForRun("impressions-root", run_id);
+      sessionDetailCommentsMounted = true;
+    }
     if (location.hash === "#impressions-root") {
       requestAnimationFrame(() => {
         document.getElementById("impressions-root")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -150,7 +171,7 @@ function renderCompletionGuide(allSessions, run) {
                 await Utils.apiPatch("runs", { status: 'done' }, `id=eq.${run.id}`);
                 Utils.showToast("物語が完結しました。感想欄に残してみてください。", "success");
                 location.hash = "impressions-root";
-                location.reload();
+                await refreshSessionDetail();
             } catch (e) {
                 console.error(e);
                 Utils.showToast("更新に失敗しました: " + e.message, "error");
@@ -273,9 +294,10 @@ function registerSessionDetailEvents() {
       const form = document.getElementById('edit-session-form');
 
       // データのセット
+      const session = currentRunSessions.find(row => String(row.id) === String(btn.dataset.id));
       form.session_id.value = btn.dataset.id;
       form.title.value = btn.dataset.title;
-      form.stream_url.value = btn.dataset.stream_url || "";
+      form.stream_url.value = session?.stream_url || "";
       // 日時の変換処理 (ISO -> local datetime)
       if (btn.dataset.start) {
         const d = new Date(btn.dataset.start);
@@ -391,7 +413,7 @@ function registerSessionDetailEvents() {
       try {
           await Utils.apiPatch("runs", payload, `id=eq.${currentRunData.id}`);
           Utils.showToast("卓情報を更新しました", "success");
-          location.reload();
+          await refreshSessionDetail();
       } catch (err) {
           console.error(err);
           Utils.showToast("更新に失敗しました: " + err.message, "error");
@@ -415,7 +437,7 @@ function registerSessionDetailEvents() {
       try {
           await Utils.apiPatch("sessions", payload, `id=eq.${sessionId}`);
           Utils.showToast("セッション情報を更新しました", "success");
-          location.reload();
+          await refreshSessionDetail();
       } catch (err) {
           console.error(err);
           Utils.showToast("更新に失敗しました: " + err.message, "error");
@@ -474,7 +496,8 @@ function registerSessionDetailEvents() {
               await Utils.syncSchedulesForFullDay(startTimestamp, syncPlayerIds, currentRunData.id);
           }
 
-          location.reload();
+          Utils.showToast("セッションを追加しました", "success");
+          await refreshSessionDetail();
       } catch (err) {
           console.error(err);
           Utils.showToast("保存失敗: " + err.message, "error");
@@ -581,7 +604,7 @@ function registerSessionDetailEvents() {
         Utils.showToast("観戦希望を登録しました！");
       }
 
-      location.reload();
+      await refreshSessionDetail();
     } catch (err) {
       console.error(err);
       Utils.showToast("処理に失敗しました: " + err.message, "error");
@@ -663,7 +686,7 @@ function buildSessionLogHtml(runSessions, currentUserDiscordId) {
               <span class="session-item-title">${Utils.escapeHtml(s.title ?? "")}</span>
               <span class="session-item-links">${linksHtml}</span>
               ${viewerBtnHtml}
-              <button class="btn-edit-session" data-id="${s.id}" data-title="${Utils.escapeHtml(s.title ?? "")}" data-start="${s.start}" data-status="${s.status}">📝</button>
+              <button class="btn-edit-session" data-id="${s.id}" data-title="${Utils.escapeHtml(s.title ?? "")}" data-start="${s.start}" data-status="${s.status}">編集</button>
             </div>
           </li>`;
       }).join("")}</ul>` : `<p class="session-detail-muted">この卓のセッションがありません</p>`}

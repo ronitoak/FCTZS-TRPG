@@ -5,12 +5,23 @@
 
 let currentScenarioId = null;
 let currentScenarioImageUrl = null;
+let currentScenario = null;
+let scenarioDetailAuthDone = false;
+let scenarioStaticBound = false;
+
+async function refreshScenarioDetail() {
+  Utils.closeOpenDialogs();
+  await main();
+}
 
 async function main() {
   const root = document.getElementById("scenario-detail");
   if (!root) return;
 
-  await Utils.initAuthAndHeader('common-nav', '../');
+  if (!scenarioDetailAuthDone) {
+    await Utils.initAuthAndHeader('common-nav', '../');
+    scenarioDetailAuthDone = true;
+  }
 
   const id = Utils.getQueryParam("id");
   if (!id) {
@@ -44,7 +55,7 @@ async function main() {
         });
     }
 
-    const editBtn = `<button id="btn-open-scenario-edit" class="btn-secondary btn-edit-small">📝</button>`;
+    const editBtn = `<button id="btn-open-scenario-edit" class="btn-secondary btn-edit-small">編集</button>`;
     // 厳密な型比較(===)による不一致を防ぐため、文字列にキャストして比較
     const scenario = (Array.isArray(scenarios) ? scenarios : []).find(s => String(s.id) === String(id));
     if (!scenario) {
@@ -53,6 +64,7 @@ async function main() {
     }
 
     currentScenarioId = scenario.id;
+    currentScenario = scenario;
     currentScenarioImageUrl = scenario.image_url || null;
 
     const coverPath = Utils.getScenarioCoverPath(scenario.id, scenario.image_url);
@@ -60,7 +72,7 @@ async function main() {
 
     const infoRows = [
       ["タイトル", scenario.title],
-      ["システム", scenario.system],
+      ["システム", Utils.systemDisplayName(scenario.system)],
       ["作者", scenario.author],
       ["基本情報", scenario.notes],
     ].filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "");
@@ -186,7 +198,7 @@ async function main() {
           <h2 class="scenario-detail-h2">シナリオ情報${editBtn}</h2>
           <div class="scenario-info-meta">
             ${scenario.title ? `<div><strong>タイトル:</strong> ${Utils.escapeHtml(scenario.title)}</div>` : ""}
-            ${scenario.system ? `<div><strong>システム:</strong> ${Utils.escapeHtml(scenario.system)}</div>` : ""}
+            ${scenario.system ? `<div><strong>システム:</strong> ${Utils.escapeHtml(Utils.systemDisplayName(scenario.system))}</div>` : ""}
             ${scenario.author ? `<div><strong>作者:</strong> ${Utils.escapeHtml(scenario.author)}</div>` : ""}
             <div><strong>プレイ人数:</strong> ${scenario.min_players ?? 1} 〜 ${scenario.max_players ?? 4}人</div>
             <div><strong>プレイ時間:</strong> ${scenario.play_time_minutes ?? 180}分 (約 ${Math.round((scenario.play_time_minutes ?? 180) / 60 * 10) / 10}時間)</div>
@@ -337,44 +349,53 @@ async function main() {
       }
     });
 
-    document.addEventListener('click', (e) => {
-      if (e.target && e.target.id === 'btn-open-scenario-edit') {
-        const modal = document.getElementById('edit-scenario-modal');
-        const form = document.getElementById('edit-scenario-form');
+    if (!scenarioStaticBound) {
+      scenarioStaticBound = true;
+      document.addEventListener('click', (e) => {
+        if (e.target && e.target.id === 'btn-open-scenario-edit') {
+          const modal = document.getElementById('edit-scenario-modal');
+          const form = document.getElementById('edit-scenario-form');
+          const scenario = currentScenario;
 
-        if (!modal || !form) return;
+          if (!modal || !form || !scenario) return;
 
-        form.title.value = scenario.title || "";
-        form.system.value = scenario.system || "";
-        form.author.value = scenario.author || "";
-        form.description.value = scenario.description || "";
-        form.notes.value = scenario.notes || "";
-        form.min_players.value = scenario.min_players !== undefined ? scenario.min_players : 1;
-        form.max_players.value = scenario.max_players !== undefined ? scenario.max_players : 4;
-        form.play_time_minutes.value = scenario.play_time_minutes !== undefined ? scenario.play_time_minutes : 180;
-        form.lost_rate.value = scenario.lost_rate || "low";
-
-        const setRadioValue = (name, val) => {
-          const radios = form.querySelectorAll(`input[name="${name}"]`);
-          radios.forEach(r => {
-            r.checked = (r.value === (val || ""));
+          form.title.value = scenario.title || "";
+          Utils.fillSystemSelect(form.system, {
+            includeEmpty: true,
+            emptyLabel: "選択してください",
+            selectedValue: scenario.system || "",
+            extraValue: scenario.system || ""
           });
-        };
-        setRadioValue("trend_story_chaos", scenario.trend_story_chaos);
-        setRadioValue("trend_avatar_clear", scenario.trend_avatar_clear);
-        setRadioValue("trend_harmony_active", scenario.trend_harmony_active);
+          form.author.value = scenario.author || "";
+          form.description.value = scenario.description || "";
+          form.notes.value = scenario.notes || "";
+          form.min_players.value = scenario.min_players !== undefined ? scenario.min_players : 1;
+          form.max_players.value = scenario.max_players !== undefined ? scenario.max_players : 4;
+          form.play_time_minutes.value = scenario.play_time_minutes !== undefined ? scenario.play_time_minutes : 180;
+          form.lost_rate.value = scenario.lost_rate || "low";
 
-        modal?.showModal();
-      }
+          const setRadioValue = (name, val) => {
+            const radios = form.querySelectorAll(`input[name="${name}"]`);
+            radios.forEach(r => {
+              r.checked = (r.value === (val || ""));
+            });
+          };
+          setRadioValue("trend_story_chaos", scenario.trend_story_chaos);
+          setRadioValue("trend_avatar_clear", scenario.trend_avatar_clear);
+          setRadioValue("trend_harmony_active", scenario.trend_harmony_active);
 
-      if (e.target && e.target.id === 'btn-close-scenario-edit') {
-        document.getElementById('edit-scenario-modal')?.close();
-      }
-      const modal = document.getElementById('edit-scenario-modal');
-      if (e.target === modal) {
-        modal?.close();
-      }
-    });
+          modal?.showModal();
+        }
+
+        if (e.target && e.target.id === 'btn-close-scenario-edit') {
+          document.getElementById('edit-scenario-modal')?.close();
+        }
+        const modal = document.getElementById('edit-scenario-modal');
+        if (e.target === modal) {
+          modal?.close();
+        }
+      });
+    }
 
   } catch (e) {
     console.error(e);
@@ -417,7 +438,7 @@ document.getElementById('edit-scenario-form')?.addEventListener('submit', async 
     try {
         await Utils.apiPatch("scenarios", payload, `id=eq.${currentScenarioId}`);
         Utils.showToast("シナリオ情報を更新しました", "success");
-        location.reload();
+        await refreshScenarioDetail();
     } catch (err) {
         console.error(err);
         Utils.showToast("更新に失敗しました: " + err.message, "error");

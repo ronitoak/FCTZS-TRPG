@@ -8,9 +8,27 @@ let allPlayers = [];
 let allScenarios = [];
 let currentApplicants = [];
 let currentUserPlayer = null;
+let recruitDetailAuthDone = false;
+let recruitDetailCommentsMounted = false;
+let recruitEditBound = false;
+
+async function refreshRecruitDetail() {
+    Utils.closeOpenDialogs();
+    await main();
+}
+
+function toLocalDateTimeValue(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 
 async function main() {
-    await Utils.initAuthAndHeader('common-nav', '../');
+    if (!recruitDetailAuthDone) {
+        await Utils.initAuthAndHeader('common-nav', '../');
+        recruitDetailAuthDone = true;
+    }
 
     const recruitId = Utils.getQueryParam("id");
     if (!recruitId) {
@@ -39,8 +57,9 @@ async function main() {
         renderDetail();
         setupActionForms();
 
-        if (window.Comments && typeof window.Comments.mount === "function") {
+        if (!recruitDetailCommentsMounted && window.Comments && typeof window.Comments.mount === "function") {
             window.Comments.mount("comments-root", "recruitment", recruitId);
+            recruitDetailCommentsMounted = true;
         }
 
     } catch (err) {
@@ -158,6 +177,7 @@ function renderDetail() {
                 ※募集を完全に中止・削除する場合は「削除する」を押してください。
             </p>
             <div style="display: flex; gap: 15px; flex-wrap: wrap; margin-bottom: 12px;">
+                <button type="button" id="btn-edit-recruit" class="btn-secondary" style="padding: 6px 12px; font-size: 0.95em;" hidden>募集内容を編集</button>
                 <button type="button" id="btn-close-recruit" class="btn-secondary" style="padding: 6px 12px; font-size: 0.95em;">募集を締め切る</button>
                 <button type="button" id="btn-draw-lottery" class="btn-primary" style="padding: 6px 12px; font-size: 0.95em;" ${needsLottery ? "" : "disabled"}>抽選する</button>
                 <button type="button" id="btn-extend-recruit" class="btn-primary btn-join" style="padding: 6px 12px; font-size: 0.95em;">締切を延長する</button>
@@ -197,6 +217,78 @@ async function setupActionForms() {
     }
     if (applyBtn && !canApply) applyBtn.disabled = true;
 
+    const isOwner = !!(me && String(me.player_id) === String(currentRecruit.owner_player_id));
+    const editBtn = document.getElementById("btn-edit-recruit");
+    if (editBtn) editBtn.hidden = !isOwner;
+    editBtn?.addEventListener("click", () => {
+        const modal = document.getElementById("edit-recruit-modal");
+        const form = document.getElementById("edit-recruit-form");
+        if (!modal || !form) return;
+        form.recruit_role.value = currentRecruit.recruit_role || "PL";
+        form.min_count.value = currentRecruit.min_count || 1;
+        form.target_count.value = currentRecruit.target_count || 1;
+        form.selection_mode.value = currentRecruit.selection_mode || "first_come";
+        form.deadline.value = toLocalDateTimeValue(currentRecruit.deadline);
+        form.memo.value = currentRecruit.memo || "";
+        const scenarioSelect = document.getElementById("edit-recruit-scenario");
+        if (scenarioSelect) {
+            scenarioSelect.innerHTML = '<option value="">未定・オリジナル</option>' +
+                allScenarios
+                    .slice()
+                    .sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "ja"))
+                    .map(s => `<option value="${Utils.escapeHtml(String(s.id))}">${Utils.escapeHtml(s.title || s.id)}</option>`)
+                    .join("");
+            scenarioSelect.value = currentRecruit.scenario_id ? String(currentRecruit.scenario_id) : "";
+        }
+        modal.showModal();
+    });
+
+    if (!recruitEditBound) {
+        recruitEditBound = true;
+        document.getElementById("btn-close-recruit-edit")?.addEventListener("click", () => {
+            document.getElementById("edit-recruit-modal")?.close();
+        });
+        document.getElementById("edit-recruit-form")?.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const form = e.target;
+            const minCount = parseInt(form.min_count.value, 10);
+            const targetCount = parseInt(form.target_count.value, 10);
+            const deadlineLocal = String(form.deadline.value || "").trim();
+            if (!Number.isFinite(minCount) || !Number.isFinite(targetCount) || minCount < 1 || targetCount < 1) {
+                Utils.showToast("募集人数を確認してください", "error");
+                return;
+            }
+            if (minCount > targetCount) {
+                Utils.showToast("下限は上限以下にしてください", "error");
+                return;
+            }
+            if (!deadlineLocal) {
+                Utils.showToast("応募締切を指定してください", "error");
+                return;
+            }
+            const deadlineIso = new Date(deadlineLocal).toISOString();
+            const submitBtn = form.querySelector("button[type=submit]");
+            if (submitBtn) submitBtn.disabled = true;
+            try {
+                await Utils.apiPatch("recruitments", {
+                    recruit_role: form.recruit_role.value,
+                    scenario_id: form.scenario_id.value || null,
+                    min_count: minCount,
+                    target_count: targetCount,
+                    selection_mode: form.selection_mode.value,
+                    deadline: deadlineIso,
+                    memo: form.memo.value
+                }, `id=eq.${currentRecruit.id}`);
+                Utils.showToast("募集内容を更新しました", "success");
+                await refreshRecruitDetail();
+            } catch (err) {
+                console.error(err);
+                Utils.showToast("更新に失敗しました: " + (err.message || err), "error");
+                if (submitBtn) submitBtn.disabled = false;
+            }
+        });
+    }
+
     const extendInput = document.getElementById("extend-deadline");
     if (extendInput) {
         const base = currentRecruit.deadline ? new Date(currentRecruit.deadline) : new Date();
@@ -226,7 +318,7 @@ async function setupActionForms() {
                 recruitment_id: currentRecruit.id
             }]);
             Utils.showToast("応募しました！", "success");
-            location.reload();
+            await refreshRecruitDetail();
         } catch (err) {
             console.error(err);
             Utils.showToast("応募に失敗しました: " + (err.message || "特設サイト関連に報告してください。"), "error");
@@ -254,7 +346,7 @@ async function setupActionForms() {
               `recruitment_id=eq.${currentRecruit.id}&player_id=eq.${encodeURIComponent(me.player_id)}`
             );
             Utils.showToast("参加を取り消しました。", "success");
-            location.reload();
+            await refreshRecruitDetail();
         } catch (err) {
             console.error(err);
             Utils.showToast("取り消しに失敗しました: " + (err.message || "特設サイト関連に報告してください。"), "error");
@@ -285,7 +377,7 @@ async function setupActionForms() {
         try {
             await Utils.apiPatch("recruitments", { status: "closed" }, `id=eq.${currentRecruit.id}`);
             Utils.showToast("募集を締め切りました。", "success");
-            location.reload();
+            await refreshRecruitDetail();
         } catch (err) {
             console.error(err);
             Utils.showToast("締め切りに失敗しました: " + err.message, "error");
@@ -299,7 +391,7 @@ async function setupActionForms() {
         try {
             await Utils.apiPost("recruitments/draw", { recruitment_id: currentRecruit.id });
             Utils.showToast("抽選が完了しました。", "success");
-            location.reload();
+            await refreshRecruitDetail();
         } catch (err) {
             console.error(err);
             Utils.showToast("抽選に失敗しました: " + err.message, "error");
@@ -331,7 +423,7 @@ async function setupActionForms() {
             }
             await Utils.apiPatch("recruitments", patch, `id=eq.${currentRecruit.id}`);
             Utils.showToast("締切を延長しました！", "success");
-            location.reload();
+            await refreshRecruitDetail();
         } catch (err) {
             console.error(err);
             Utils.showToast("延長に失敗しました。", "error");

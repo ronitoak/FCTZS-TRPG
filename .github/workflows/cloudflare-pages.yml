@@ -44,11 +44,17 @@ jobs:
           FCTZS_API_BASE: ${{ vars.FCTZS_API_BASE }}
           FCTZS_SUPABASE_PROJECT_ID: ${{ vars.FCTZS_SUPABASE_PROJECT_ID }}
           FCTZS_R2_PUBLIC_URL: ${{ vars.FCTZS_R2_PUBLIC_URL }}
+          # GITHUB_SHA は Actions 既定。prepare-pages が JS/CSS の ?v= に使う。
         run: node scripts/prepare-pages.mjs
 
       - name: Verify dist exists
         run: |
           test -f dist/index.html || { echo "::error::dist/index.html がありません"; exit 1; }
+          # デプロイ前に成果物へ MMG が入っていることを確認（本番ずれの早期検知）
+          grep -q 'value: "MMG"' dist/js/utils.js \
+            || { echo "::error::dist/js/utils.js に SYSTEM_SELECT_OPTIONS の MMG がありません"; exit 1; }
+          grep -q 'value="MMG"' dist/character/create.html dist/scenarios/create.html \
+            || { echo "::error::create HTML に MMG option がありません"; exit 1; }
           ls -la dist | head -n 30
 
       # 公開URLが *.workers.dev のため Pages ではなく Worker 静的アセットでデプロイする。
@@ -59,3 +65,40 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.24.3"
           command: deploy --config wrangler.frontend.toml
+
+      # Actions 成功でもエッジが旧版のまま残ることがあるため、公開後に正本を確認する。
+      - name: Verify live MMG after deploy
+        run: |
+          set -euo pipefail
+          SITE="${FCTZS_SITE_URL:-https://fctzs.daruji.workers.dev}"
+          SITE="${SITE%/}"
+          ok=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            echo "attempt $i: fetch $SITE/js/utils.js"
+            body="$(mktemp)"
+            code="$(curl -sS -o "$body" -w '%{http_code}' -H 'Cache-Control: no-cache' "$SITE/js/utils.js?v=${GITHUB_SHA}")"
+            if [ "$code" = "200" ] && grep -q 'value: "MMG"' "$body" && grep -q 'マーダーミステリー' "$body"; then
+              echo "live utils.js に MMG を確認しました"
+              ok=1
+              rm -f "$body"
+              break
+            fi
+            echo "not ready yet (http=$code); sleeping 15s"
+            rm -f "$body"
+            sleep 15
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::デプロイ後も $SITE/js/utils.js に MMG がありません。Workers Builds の競合やロールバックを疑ってください。"
+            exit 1
+          fi
+          # create 画面（拡張子なしが本番パス）の HTML フォールバックも確認
+          for path in character/create scenarios/create; do
+            html="$(mktemp)"
+            curl -sS -L -o "$html" -H 'Cache-Control: no-cache' "$SITE/$path"
+            grep -q 'value="MMG"' "$html" \
+              || { echo "::error::$SITE/$path に MMG option がありません"; rm -f "$html"; exit 1; }
+            rm -f "$html"
+          done
+          echo "live create ページの MMG option も確認しました"
+        env:
+          FCTZS_SITE_URL: ${{ vars.FCTZS_SITE_URL }}

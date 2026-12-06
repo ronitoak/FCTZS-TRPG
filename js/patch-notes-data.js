@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-06",
+    type: "improvement",
+    title: "フロント資産のキャッシュずれを防ぐ",
+    detail: "デプロイごとに JS/CSS の参照 URL に版を付け、古い utils.js などが残ってシステム選択肢が古くなるのを防ぎます。"
+  },
+  {
+    date: "2026-12-06",
     type: "feature",
     title: "マーダーミステリーを登録できるようにした",
     detail: "キャラクターとシナリオの新規登録で、システムにマーダーミステリー（MMG）を選べます。能力値・技能の専用入力はこの時点ではありません。"

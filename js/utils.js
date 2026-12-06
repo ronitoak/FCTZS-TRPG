@@ -163,6 +163,7 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
 
   // 保存値（CoC6 / SW2.5 / MMG 等）を変えずに、画面上のシステム名だけ揃える。
   // 新規登録・編集のプルダウンは fillSystemSelect → SYSTEM_SELECT_OPTIONS が正本。
+  // （本番で古い utils.js が残ると MMG が出ないので、デプロイ後はハードリロード推奨）
   const SYSTEM_DISPLAY_NAMES = Object.freeze({
     CoC6: "クトゥルフ神話TRPG",
     CoC7: "新クトゥルフ神話TRPG",

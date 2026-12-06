@@ -26,6 +26,8 @@ test("Pages準備スクリプトが公開対象をdistへ切り出す", () => {
   const prepareSource = readFileSync(join(root, "scripts", "prepare-pages.mjs"), "utf8");
   assert.match(prepareSource, /FCTZS_SITE_URL/);
   assert.match(prepareSource, /COPY_DIRS/);
+  assert.match(prepareSource, /appendAssetVersion/);
+  assert.match(prepareSource, /ASSET_VERSION/);
   assert.doesNotMatch(prepareSource, /["']public["']/);
   assert.doesNotMatch(prepareSource, /["']worker["']/);
 });

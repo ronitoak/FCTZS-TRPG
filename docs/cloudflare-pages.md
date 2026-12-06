@@ -175,7 +175,7 @@ Secrets（`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）を入れたあと�
 
 | 結果 | 意味 | 次にやること |
 |------|------|----------------|
-| 全体が緑（成功） | `dist` 生成 → Worker `fctzs` へ公開完了 | [https://fctzs.daruji.workers.dev/](https://fctzs.daruji.workers.dev/) をハードリロードして確認 |
+| 全体が緑（成功） | `dist` 生成 → Worker `fctzs` へ公開 → live の `utils.js` に MMG 等を確認 | [https://fctzs.daruji.workers.dev/](https://fctzs.daruji.workers.dev/) をハードリロードして確認。`Verify live MMG after deploy` が赤なら Workers Builds 競合やロールバックを疑う |
 | `npx ... exit code 1` だけ見える | 昔の workflow が `pages deploy` して失敗していることが多い | 最新の workflow（`wrangler.frontend.toml` + `deploy`）を `main` に入れて再実行 |
 | `Authentication error` / `401` / `403` | Token または Account ID が違う | Secrets を作り直し。Token は **Edit Cloudflare Workers** テンプレを使う |
 | `Check Cloudflare secrets` で失敗 | Secret 名の typo か未設定 | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` を確認 |

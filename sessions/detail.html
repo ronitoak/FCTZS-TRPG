@@ -114,6 +114,31 @@
         </div>
       </dialog>
 
+      <dialog id="complete-run-modal" class="modal">
+        <div class="modal-content" style="max-width: 480px;">
+          <h3>物語を完結する</h3>
+          <p>卓を終了済みにします。Discordチャンネルは、選ばない限りそのまま残します。</p>
+          <form id="complete-run-form">
+            <label style="display:block; margin: 8px 0;">
+              <input type="radio" name="channel_action" value="keep" checked>
+              チャンネルはそのまま残す
+            </label>
+            <label style="display:block; margin: 8px 0;">
+              <input type="radio" name="channel_action" value="readonly">
+              閲覧専用にする
+            </label>
+            <label style="display:block; margin: 8px 0;">
+              <input type="radio" name="channel_action" value="delete">
+              チャンネルを削除する
+            </label>
+            <div class="modal-actions">
+              <button type="submit" class="btn-primary">完結する</button>
+              <button type="button" id="btn-cancel-complete" class="btn-secondary">キャンセル</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+
       <!-- 感想：impressions.js（参加者限定） -->
       <div id="impressions-root"></div>
 

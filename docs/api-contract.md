@@ -13,7 +13,8 @@
 | CORS | `Access-Control-Allow-Origin: *`。許可ヘッダに `Authorization` / `Content-Type` / `X-Discord-Provider-Token` |
 | GET | 認証任意（付けると利用者 JWT が PostgREST へ転送される）。`GET /api/me` は例外で Bearer 必須 |
 | POST / PATCH / DELETE | 原則として**有効な Bearer JWT 必須**（Auth API で実検証） |
-| Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要 |
+| Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要。スラッシュコマンド `/session` は名簿連携済みの卓GM・参加PLだけが開催回を追加し、卓詳細と同じくその日の昼と夜を × にする。終了済み卓は候補に出さない。結果はチャンネルに表示する |
+| 卓チャンネル | `POST /api/runs` の `create_discord_channel: true`、または `POST /api/runs/discord-channel`。完結時の閲覧専用・削除は `POST /api/runs/discord-channel/access`。サーバー ID は Secret `DISCORD_GUILD_ID`。チャンネル ID は `runs.discord_channel_id` |
 
 所有権の最終防衛線は Supabase RLS。Worker は募集・応募・予定などで `player_id` を JWT から上書きする。
 

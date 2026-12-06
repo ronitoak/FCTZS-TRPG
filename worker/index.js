@@ -1,5 +1,20 @@
 // フロント向けAPI、Supabase中継、Discord連携、定期通知を担うWorkerの実エントリ。
 import nacl from 'tweetnacl'; // Discord Interactionを信頼する前にEd25519署名を検証する。
+import {
+  SESSION_SLASH_COMMAND_NAME,
+  parseSessionStart,
+  normalizeSessionStreamUrl,
+  suggestSessionStarts,
+  buildRunChoices,
+  formatSessionStartJst,
+  registerSessionSlashCommand
+} from "./discord-session-command.cjs";
+import {
+  clipDiscordName,
+  samePlayerIdSet,
+  findScenarioCategory,
+  buildMemberOverwrites
+} from "./discord-run-channel.cjs";
 
 // worker/worker.js は実エントリではなく、このファイルをデプロイ対象として扱う。
 // URLやテーブル名の散在は変更漏れを生むため、外部契約に関わる固定値をここへ集約する。
@@ -155,7 +170,7 @@ const SIMPLE_INSERT_ENDPOINTS = Object.freeze({
 // 一覧APIは現行画面で参照する互換列だけに絞り、ID指定の詳細APIは既存の全列契約を維持する。
 const CHARACTER_LIST_SELECT = "id,name,job,player_id,system,state,image_url,players(player_name)";
 // runs に gm/players 列は存在しない。参加者は junction から組み立て、名称は gm_id / player_ids から Worker 側で解決する。
-const RUN_LIST_SELECT = "id,title,scenario_id,gm_id,status,image_url,updated_at";
+const RUN_LIST_SELECT = "id,title,scenario_id,gm_id,status,image_url,updated_at,discord_channel_id";
 const SESSION_LIST_SELECT = "id,run_id,start,status,title";
 const PLAYER_LIST_SELECT = "player_id,player_name,user_id,discord_id";
 const SCENARIO_LIST_SELECT = "id,title,system,author,image_url,updated_at,trend_story_chaos,trend_avatar_clear,trend_harmony_active,min_players,max_players,play_time_minutes,lost_rate";
@@ -466,6 +481,9 @@ function stripMembershipFromRunPayload(payload) {
   delete payload.player_ids;
   delete payload.characters;
   delete payload.players;
+  delete payload.create_discord_channel;
+  delete payload.discord_channel_id;
+  delete payload.discord_channel_error;
 }
 
 /**
@@ -1303,6 +1321,10 @@ async function handleFetch(request, env, ctx) {
     return handleOptions();
   }
 
+  if (request.method === "POST" && url.pathname === "/api/discord/register-session-command") {
+    return await handleRegisterSessionCommand(request, env);
+  }
+
   if (request.method === "POST" && url.pathname === "/api/interactions") {
     const interactionResponse = await handleInteraction(request, env, ctx);
     if (interactionResponse !== undefined) {
@@ -1343,6 +1365,265 @@ async function routeApiRequest(request, env, ctx, url) {
   return new Response("Method not allowed", { status: 405 });
 }
 
+function registerKeyMatches(request, env) {
+  const expected = String(env.DISCORD_REGISTER_KEY || "");
+  const got = request.headers.get("X-Fctzs-Register") || "";
+  if (!expected || got.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i += 1) {
+    diff |= expected.charCodeAt(i) ^ got.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function handleRegisterSessionCommand(request, env) {
+  if (!env.DISCORD_REGISTER_KEY) {
+    return jsonErr("Not found", 404);
+  }
+  if (!registerKeyMatches(request, env)) {
+    return jsonErr("Unauthorized", 401);
+  }
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    return jsonErr("guild_id required", 400);
+  }
+  try {
+    const result = await registerSessionSlashCommand(env.DISCORD_BOT_TOKEN, body?.guild_id);
+    return jsonOk(result);
+  } catch (err) {
+    console.error("session command register failed:", err.message);
+    return jsonErr(err.message || "register failed", err.status || 500);
+  }
+}
+
+function discordInteractionUser(interaction) {
+  return interaction?.member?.user || interaction?.user || null;
+}
+
+function discordOption(interaction, name) {
+  const options = Array.isArray(interaction?.data?.options) ? interaction.data.options : [];
+  return options.find(option => option?.name === name) || null;
+}
+
+function discordInteractionResponse(body) {
+  return new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json" }
+  });
+}
+
+function ephemeralDiscordMessage(content) {
+  return discordInteractionResponse({
+    type: 4,
+    data: { content: String(content || ""), flags: 64 }
+  });
+}
+
+async function findPlayerByDiscordId(env, discordId) {
+  const id = String(discordId || "").trim();
+  if (!id) return null;
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.players}?select=player_id,player_name,discord_id&discord_id=eq.${encodeURIComponent(id)}&limit=1`
+  );
+  if (!res.ok) return null;
+  const rows = JSON.parse(text);
+  return Array.isArray(rows) ? (rows[0] || null) : null;
+}
+
+function isOpenRunForSessionCommand(run) {
+  return String(run?.status || "") !== "done";
+}
+
+async function listRunsForSessionCommand(env, playerId) {
+  const gmPath = `/rest/v1/${SUPABASE_TABLES.runs}?select=id,title,gm_id,status&gm_id=eq.${encodeURIComponent(playerId)}&order=title.asc&limit=200`;
+  const [gmResult, memberRunIds] = await Promise.all([
+    sbServiceFetch(env, gmPath),
+    fetchRunIdsByPlayer(env, null, playerId)
+  ]);
+  const runs = new Map();
+  if (gmResult.res.ok) {
+    for (const run of JSON.parse(gmResult.text) || []) {
+      if (run?.id && isOpenRunForSessionCommand(run)) runs.set(String(run.id), run);
+    }
+  }
+  const missingIds = memberRunIds.filter(id => !runs.has(String(id)));
+  if (missingIds.length > 0) {
+    const encoded = missingIds.map(id => encodeURIComponent(id)).join(",");
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${SUPABASE_TABLES.runs}?select=id,title,gm_id,status&id=in.(${encoded})&limit=200`
+    );
+    if (res.ok) {
+      for (const run of JSON.parse(text) || []) {
+        if (run?.id && isOpenRunForSessionCommand(run)) runs.set(String(run.id), run);
+      }
+    }
+  }
+  return [...runs.values()];
+}
+
+const SESSION_BLOCK_RAW_TEXT = "System: Session Booked (Full Day)";
+
+function sessionBlockDateYmd(sessionDate) {
+  const targetDate = new Date(sessionDate);
+  if (Number.isNaN(targetDate.getTime())) return null;
+  return targetDate.toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+}
+
+function sessionBlockPlayerIds(gmId, memberIds) {
+  return [...new Set([gmId, ...(memberIds || [])].filter(Boolean).map(String))];
+}
+
+async function upsertSessionDayNg(env, playerIds, ymd) {
+  const ids = [...new Set((playerIds || []).map(id => String(id)).filter(Boolean))];
+  if (!ymd || ids.length === 0) return { ok: true, count: 0 };
+  const updates = [];
+  for (const playerId of ids) {
+    for (const slot of ["afternoon", "night"]) {
+      updates.push({
+        player_id: playerId,
+        target_date: ymd,
+        time_slot: slot,
+        status: "ng",
+        raw_text: SESSION_BLOCK_RAW_TEXT
+      });
+    }
+  }
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.playerAvailability}`,
+    {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: updates
+    }
+  );
+  return { ok: res.ok, count: updates.length, status: res.status, text };
+}
+
+async function editDeferredInteraction(interaction, content) {
+  const applicationId = interaction?.application_id;
+  const token = interaction?.token;
+  if (!applicationId || !token) return;
+  const response = await fetch(
+    `${DISCORD_API_BASE_URL}/webhooks/${applicationId}/${token}/messages/@original`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: String(content || "").slice(0, 2000) })
+    }
+  );
+  if (!response.ok) {
+    console.error("Discord followup failed:", response.status);
+  }
+}
+
+async function autocompleteSessionSlash(interaction, env) {
+  const focused = (interaction.data?.options || []).find(option => option?.focused);
+  if (focused?.name === "start") {
+    return discordInteractionResponse({
+      type: 8,
+      data: { choices: suggestSessionStarts(focused.value) }
+    });
+  }
+  const discordUser = discordInteractionUser(interaction);
+  const player = discordUser?.id ? await findPlayerByDiscordId(env, discordUser.id) : null;
+  if (!player?.player_id) {
+    return discordInteractionResponse({ type: 8, data: { choices: [] } });
+  }
+  const runs = await listRunsForSessionCommand(env, player.player_id);
+  return discordInteractionResponse({
+    type: 8,
+    data: { choices: buildRunChoices(runs, focused?.name === "run" ? focused.value : "") }
+  });
+}
+
+async function runSessionSlashCommand(interaction, env, ctx) {
+  const discordUser = discordInteractionUser(interaction);
+  const player = discordUser?.id ? await findPlayerByDiscordId(env, discordUser.id) : null;
+  if (!player?.player_id) {
+    return "特設サイトの名簿に、このDiscordが連携されていません。";
+  }
+
+  const runValue = String(discordOption(interaction, "run")?.value || "").trim();
+  const startRaw = discordOption(interaction, "start")?.value;
+  const titleRaw = String(discordOption(interaction, "title")?.value || "").trim();
+  const streamResult = normalizeSessionStreamUrl(discordOption(interaction, "stream")?.value);
+  if (!streamResult.ok) return streamResult.error;
+
+  const startResult = parseSessionStart(startRaw);
+  if (!startResult.ok) return startResult.error;
+  if (titleRaw.length > 200) return "回のタイトルは200文字までです。";
+
+  const runs = await listRunsForSessionCommand(env, player.player_id);
+  const runById = runs.find(row => String(row.id) === runValue) || null;
+  const runsByTitle = runs.filter(row => String(row.title || "") === runValue);
+  const run = runById || (runsByTitle.length === 1 ? runsByTitle[0] : null);
+  if (!run?.id) {
+    return "卓は候補から選んでください。";
+  }
+
+  const memberIds = await fetchPlayerIdsByRunIds(env, [run.id]);
+  const members = memberIds.get(String(run.id)) || [];
+  const isGm = String(run.gm_id || "") === String(player.player_id);
+  const isMember = members.includes(String(player.player_id));
+  if (!isGm && !isMember) {
+    return "この卓のGMか参加プレイヤーだけが追加できます。";
+  }
+
+  const startIso = new Date(startResult.iso).toISOString();
+  const duplicatePath = `/rest/v1/${SUPABASE_TABLES.sessions}?select=id&run_id=eq.${encodeURIComponent(run.id)}&start=eq.${encodeURIComponent(startIso)}&limit=1`;
+  const duplicate = await sbServiceFetch(env, duplicatePath);
+  if (!duplicate.res.ok) {
+    return "既存予定の確認に失敗しました。";
+  }
+  const duplicateRows = JSON.parse(duplicate.text);
+  if (Array.isArray(duplicateRows) && duplicateRows.length > 0) {
+    return "同じ卓の同じ開始日時の予定が既にあります。";
+  }
+
+  const payload = {
+    run_id: run.id,
+    title: titleRaw || null,
+    start: startIso,
+    stream_url: streamResult.value,
+    status: "scheduled"
+  };
+  const inserted = await sbServiceFetch(env, `/rest/v1/${SUPABASE_TABLES.sessions}`, {
+    method: "POST",
+    headers: { Prefer: "return=representation" },
+    body: [payload]
+  });
+  if (!inserted.res.ok) {
+    console.error("Discord session create failed:", inserted.text);
+    return "セッション予定の追加に失敗しました。";
+  }
+
+  const siteUrl = resolveSiteUrl(env);
+  const detailUrl = `${siteUrl}/sessions/detail.html?id=${encodeURIComponent(run.id)}`;
+  const when = formatSessionStartJst(startIso);
+  const titleLine = titleRaw ? `\n${titleRaw}` : "";
+  const syncIds = sessionBlockPlayerIds(run.gm_id, members);
+  const ymd = sessionBlockDateYmd(startIso);
+  if (syncIds.length > 0 && ymd) {
+    const synced = await upsertSessionDayNg(env, syncIds, ymd);
+    if (!synced.ok) {
+      console.error("Discord session availability sync failed:", synced.text);
+    }
+  }
+  scheduleCreateNotify(ctx, env, {
+    kindLabel: "セッション",
+    title: titleRaw || when,
+    actorPlayerId: player.player_id,
+    actorName: player.player_name || player.player_id,
+    extraLine: `卓: ${run.title || run.id}`,
+    detailUrl
+  });
+  return `セッション予定を追加しました。\n${run.title || run.id}${titleLine}\n${when}\n${detailUrl}`;
+}
+
 async function handleInteraction(request, env, ctx) {
   const signature = request.headers.get('X-Signature-Ed25519');
   const timestamp = request.headers.get('X-Signature-Timestamp');
@@ -1374,6 +1655,36 @@ async function handleInteraction(request, env, ctx) {
     return new Response(JSON.stringify({ type: 1 }), {
       headers: { 'Content-Type': 'application/json' }
     });
+  }
+
+  if (interaction.data?.name === SESSION_SLASH_COMMAND_NAME && interaction.type === 4) {
+    try {
+      return await autocompleteSessionSlash(interaction, env);
+    } catch (err) {
+      console.error("Discord session autocomplete failed:", err);
+      return discordInteractionResponse({ type: 8, data: { choices: [] } });
+    }
+  }
+
+  if (interaction.data?.name === SESSION_SLASH_COMMAND_NAME && interaction.type === 2) {
+    // 3秒を超えると Discord が「応答しませんでした」と出す。先に受付だけ返し、結果はチャンネル全員に見せる。
+    ctx.waitUntil((async () => {
+      try {
+        const content = await runSessionSlashCommand(interaction, env, ctx);
+        await editDeferredInteraction(interaction, content);
+      } catch (err) {
+        console.error("Discord session command failed:", err);
+        await editDeferredInteraction(interaction, "セッション予定の追加に失敗しました。");
+      }
+    })());
+    return discordInteractionResponse({ type: 5 });
+  }
+
+  if (interaction.type === 2 || interaction.type === 4) {
+    if (interaction.type === 4) {
+      return discordInteractionResponse({ type: 8, data: { choices: [] } });
+    }
+    return ephemeralDiscordMessage("このコマンドにはまだ対応していません。Worker を再デプロイしてください。");
   }
 
   if (interaction.type === 3) {
@@ -2778,6 +3089,224 @@ async function handleGet(request, env, url) {
 
 }
 
+async function discordBotJson(token, path, options = {}) {
+  const response = await fetch(`${DISCORD_API_BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      Authorization: `Bot ${token}`,
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    }
+  });
+  const text = await response.text();
+  let body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { message: text.slice(0, 200) };
+    }
+  }
+  if (!response.ok) {
+    const message = body?.message || `Discord API ${response.status}`;
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  return body;
+}
+
+function discordGuildConfigError(env) {
+  if (!env?.DISCORD_BOT_TOKEN) return "Discord Bot の設定が未完了です";
+  if (!/^\d{5,30}$/.test(String(env.DISCORD_GUILD_ID || "").trim())) {
+    return "DiscordのサーバーIDが未設定です";
+  }
+  return "";
+}
+
+async function fetchPlayerDiscordIds(env, playerIds) {
+  const ids = [...new Set((playerIds || []).map(id => String(id).trim()).filter(Boolean))];
+  if (ids.length === 0) return [];
+  const encoded = ids.map(encodeURIComponent).join(",");
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.players}?select=player_id,discord_id&player_id=in.(${encoded})`
+  );
+  if (!res.ok) return [];
+  const rows = JSON.parse(text);
+  return (Array.isArray(rows) ? rows : [])
+    .map(row => String(row?.discord_id || "").trim())
+    .filter(id => /^\d{5,30}$/.test(id));
+}
+
+async function fetchScenarioTitle(env, scenarioId) {
+  const id = String(scenarioId || "").trim();
+  if (!id) return "";
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.scenarios}?select=title&id=eq.${encodeURIComponent(id)}&limit=1`
+  );
+  if (!res.ok) return "";
+  const rows = JSON.parse(text);
+  return Array.isArray(rows) ? String(rows[0]?.title || "").trim() : "";
+}
+
+async function loadDiscordChannelActors(env, memberPlayerIds) {
+  const configError = discordGuildConfigError(env);
+  if (configError) return { ok: false, error: configError };
+  const token = env.DISCORD_BOT_TOKEN;
+  const guildId = String(env.DISCORD_GUILD_ID).trim();
+  const bot = await discordBotJson(token, "/users/@me");
+  const discordIds = await fetchPlayerDiscordIds(env, memberPlayerIds);
+  return { ok: true, token, guildId, botUserId: bot?.id, discordIds };
+}
+
+async function saveRunDiscordChannelId(env, runId, channelId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.runs}?id=eq.${encodeURIComponent(runId)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: { discord_channel_id: channelId }
+    }
+  );
+  if (!res.ok) {
+    console.error("discord_channel_id save failed:", text);
+    return false;
+  }
+  return true;
+}
+
+async function provisionRunDiscordChannel(env, run, memberPlayerIds) {
+  const scenarioTitle = await fetchScenarioTitle(env, run?.scenario_id);
+  const categoryName = clipDiscordName(scenarioTitle, "");
+  if (!categoryName) {
+    return { ok: false, error: "シナリオが無いためチャンネルを作りません" };
+  }
+  let createdChannelId = "";
+  try {
+    const actors = await loadDiscordChannelActors(env, memberPlayerIds);
+    if (!actors.ok) return actors;
+    const channels = await discordBotJson(actors.token, `/guilds/${actors.guildId}/channels`);
+    let category = findScenarioCategory(channels, categoryName);
+    if (!category?.id) {
+      category = await discordBotJson(actors.token, `/guilds/${actors.guildId}/channels`, {
+        method: "POST",
+        body: JSON.stringify({ name: categoryName, type: 4 })
+      });
+    }
+    const channel = await discordBotJson(actors.token, `/guilds/${actors.guildId}/channels`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: clipDiscordName(run?.title, "卓"),
+        type: 0,
+        parent_id: category.id,
+        permission_overwrites: buildMemberOverwrites({
+          guildId: actors.guildId,
+          botUserId: actors.botUserId,
+          memberDiscordIds: actors.discordIds,
+          readonly: false
+        })
+      })
+    });
+    createdChannelId = channel?.id ? String(channel.id) : "";
+    if (!createdChannelId) return { ok: false, error: "Discordチャンネルの作成に失敗しました" };
+    const saved = await saveRunDiscordChannelId(env, run.id, createdChannelId);
+    if (!saved) {
+      await discordBotJson(actors.token, `/channels/${createdChannelId}`, { method: "DELETE" }).catch(() => {});
+      return { ok: false, error: "チャンネルは作りましたが、卓への保存に失敗しました" };
+    }
+    return { ok: true, discord_channel_id: createdChannelId };
+  } catch (err) {
+    console.error("Discord channel create failed:", err);
+    return { ok: false, error: err.message || "Discordチャンネルの作成に失敗しました" };
+  }
+}
+
+async function syncRunDiscordChannelMembers(env, channelId, memberPlayerIds) {
+  try {
+    const actors = await loadDiscordChannelActors(env, memberPlayerIds);
+    if (!actors.ok) return actors;
+    await discordBotJson(actors.token, `/channels/${encodeURIComponent(channelId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        permission_overwrites: buildMemberOverwrites({
+          guildId: actors.guildId,
+          botUserId: actors.botUserId,
+          memberDiscordIds: actors.discordIds,
+          readonly: false
+        })
+      })
+    });
+    return { ok: true };
+  } catch (err) {
+    console.error("Discord channel member sync failed:", err);
+    return { ok: false, error: err.message || "参加者のチャンネル権限を更新できませんでした" };
+  }
+}
+
+async function applyRunDiscordChannelAction(env, channelId, memberPlayerIds, action) {
+  try {
+    const actors = await loadDiscordChannelActors(env, memberPlayerIds);
+    if (!actors.ok) return actors;
+    if (action === "delete") {
+      const response = await fetch(`${DISCORD_API_BASE_URL}/channels/${encodeURIComponent(channelId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bot ${actors.token}` }
+      });
+      if (!response.ok && response.status !== 404) {
+        const text = await response.text();
+        return { ok: false, error: text.slice(0, 200) || "チャンネルを削除できませんでした" };
+      }
+      return { ok: true, discord_channel_id: null };
+    }
+    await discordBotJson(actors.token, `/channels/${encodeURIComponent(channelId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        permission_overwrites: buildMemberOverwrites({
+          guildId: actors.guildId,
+          botUserId: actors.botUserId,
+          memberDiscordIds: actors.discordIds,
+          readonly: true
+        })
+      })
+    });
+    return { ok: true, discord_channel_id: channelId };
+  } catch (err) {
+    console.error("Discord channel action failed:", err);
+    return { ok: false, error: err.message || "チャンネルを更新できませんでした" };
+  }
+}
+
+async function requireEditableRun(request, env, runId) {
+  const id = String(runId || "").trim();
+  if (!id) return { response: jsonErr("run_id required", 400) };
+  const user = await getAuthenticatedUser(request, env);
+  if (!user?.id) return { response: jsonErr("Unauthorized", 401) };
+  const callerPlayerId = await resolveCallerPlayerId(request, env);
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.runs}?select=id,title,scenario_id,gm_id,user_id,discord_channel_id&id=eq.${encodeURIComponent(id)}&limit=1`
+  );
+  if (!res.ok) return { response: jsonErr("Run lookup failed", res.status, { detail: text }) };
+  const rows = JSON.parse(text);
+  const run = Array.isArray(rows) ? rows[0] : null;
+  if (!run?.id) return { response: jsonErr("Run not found", 404) };
+  const playersByRun = await fetchPlayerIdsByRunIds(env, [run.id]);
+  const memberIds = resolveRunPlayerIds(run, playersByRun);
+  const canEdit = (run.user_id && String(run.user_id) === String(user.id))
+    || (callerPlayerId && (
+      String(run.gm_id || "") === callerPlayerId
+      || memberIds.includes(callerPlayerId)
+      || !run.user_id
+    ));
+  if (!canEdit) {
+    return { response: jsonErr("Forbidden", 403, { detail: "卓の所有者・GM・参加プレイヤーのみ更新できます" }) };
+  }
+  return { run, memberIds, user };
+}
+
 async function handlePost(request, env, ctx, url) {
   try {
     // ログイン本人が名簿の自分の行へ Discord / Auth を自己連携する
@@ -2986,35 +3515,13 @@ async function handlePost(request, env, ctx, url) {
         return jsonErr("player_ids must belong to the run", 400);
       }
 
-      const targetDate = new Date(sessionDate);
-      if (Number.isNaN(targetDate.getTime())) {
+      const ymd = sessionBlockDateYmd(sessionDate);
+      if (!ymd) {
         return jsonErr("Invalid session_date", 400);
       }
-      const ymd = targetDate.toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
-      const updates = [];
-      for (const playerId of requestedIds) {
-        for (const slot of ["afternoon", "night"]) {
-          updates.push({
-            player_id: playerId,
-            target_date: ymd,
-            time_slot: slot,
-            status: "ng",
-            raw_text: "System: Session Booked (Full Day)"
-          });
-        }
-      }
-
-      const { res, text } = await sbServiceFetch(
-        env,
-        `/rest/v1/${SUPABASE_TABLES.playerAvailability}`,
-        {
-          method: "POST",
-          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-          body: updates
-        }
-      );
-      if (!res.ok) return jsonErr("Availability sync failed", res.status, { detail: text });
-      return jsonOk({ ok: true, count: updates.length });
+      const synced = await upsertSessionDayNg(env, requestedIds, ymd);
+      if (!synced.ok) return jsonErr("Availability sync failed", synced.status, { detail: synced.text });
+      return jsonOk({ ok: true, count: synced.count });
     }
 
     const body = await request.json();
@@ -3471,6 +3978,34 @@ async function handlePost(request, env, ctx, url) {
       return new Response(text, { status: 201, headers: jsonHeaders });
     }
 
+    if (url.pathname === "/api/runs/discord-channel" || url.pathname === "/api/runs/discord-channel/access") {
+      const runId = body?.run_id != null ? String(body.run_id).trim() : "";
+      const editable = await requireEditableRun(request, env, runId);
+      if (editable.response) return editable.response;
+      const memberPlayerIds = [...new Set([editable.run.gm_id, ...editable.memberIds].filter(Boolean).map(String))];
+      if (url.pathname === "/api/runs/discord-channel/access") {
+        const action = body?.action === "delete" ? "delete" : (body?.action === "readonly" ? "readonly" : "");
+        if (!action) return jsonErr("action must be readonly or delete", 400);
+        if (!editable.run.discord_channel_id) return jsonErr("Discordチャンネルはありません", 404);
+        const applied = await applyRunDiscordChannelAction(
+          env,
+          editable.run.discord_channel_id,
+          memberPlayerIds,
+          action
+        );
+        if (!applied.ok) return jsonErr(applied.error || "チャンネルを更新できませんでした", 502);
+        if (action === "delete") {
+          const cleared = await saveRunDiscordChannelId(env, editable.run.id, null);
+          if (!cleared) return jsonErr("チャンネルは削除しましたが、卓への保存に失敗しました", 500);
+        }
+        return jsonOk({ ok: true, discord_channel_id: applied.discord_channel_id });
+      }
+      if (editable.run.discord_channel_id) return jsonErr("Discordチャンネルは既にあります", 409);
+      const created = await provisionRunDiscordChannel(env, editable.run, memberPlayerIds);
+      if (!created.ok) return jsonErr(created.error || "Discordチャンネルの作成に失敗しました", 502);
+      return jsonOk({ ok: true, discord_channel_id: created.discord_channel_id }, 201);
+    }
+
     if (url.pathname === "/api/runs") {
       // junction 明示洗替が正。配列列（player_ids / characters）へは書かない。
       // Service Role: junction RLS（INVOKER）を回避する。
@@ -3500,6 +4035,14 @@ async function handlePost(request, env, ctx, url) {
         }
         const hydrated = await hydrateRunsMembershipFromJunctions(env, request, [created]);
         const out = hydrated[0] || created;
+        if (body?.create_discord_channel === true) {
+          const memberPlayerIds = [...new Set(
+            [out.gm_id, ...(normalizeIdList(body.player_ids) || [])].filter(Boolean).map(String)
+          )];
+          const channel = await provisionRunDiscordChannel(env, out, memberPlayerIds);
+          if (channel.ok) out.discord_channel_id = channel.discord_channel_id;
+          else out.discord_channel_error = channel.error;
+        }
         ctx.waitUntil(syncCharacterScenarios(out, env));
         const actor = await resolveActorForNotify(env, callerPlayerId);
         const siteUrl = resolveSiteUrl(env);
@@ -3882,7 +4425,7 @@ async function handlePatch(request, env, ctx, url) {
 
         const lookupPath = url.search.includes("select=")
           ? `/rest/v1/${SUPABASE_TABLES.runs}${url.search}`
-          : `/rest/v1/${SUPABASE_TABLES.runs}${url.search}${url.search ? "&" : "?"}select=id,user_id,gm_id`;
+          : `/rest/v1/${SUPABASE_TABLES.runs}${url.search}${url.search ? "&" : "?"}select=id,user_id,gm_id,discord_channel_id`;
         const { res: ownedRes, text: ownedText } = await sbServiceFetch(env, lookupPath, { method: "GET" });
         if (!ownedRes.ok) {
           return jsonErr("Run lookup failed", ownedRes.status, { detail: ownedText });
@@ -3942,6 +4485,22 @@ async function handlePatch(request, env, ctx, url) {
           }
           const hydrated = await hydrateRunsMembershipFromJunctions(env, request, rows);
           if (hydrated[0]) ctx.waitUntil(syncCharacterScenarios(hydrated[0], env));
+          if (Object.prototype.hasOwnProperty.call(body, "player_ids")) {
+            for (const before of ownedRows) {
+              const channelId = before?.discord_channel_id;
+              if (!channelId) continue;
+              const previousIds = resolveRunPlayerIds(before, playersByRun);
+              const nextIds = normalizeIdList(body.player_ids) || [];
+              if (samePlayerIdSet(previousIds, nextIds)) continue;
+              const after = hydrated.find(row => String(row.id) === String(before.id)) || before;
+              const synced = await syncRunDiscordChannelMembers(
+                env,
+                channelId,
+                [after.gm_id, ...nextIds]
+              );
+              if (!synced.ok && hydrated[0]) hydrated[0].discord_channel_error = synced.error;
+            }
+          }
           return new Response(JSON.stringify(hydrated), { status: 200, headers: jsonHeaders });
         }
         return proxyJson(res, text);

@@ -6,6 +6,18 @@
 //   improvement … インフラ・内部改善など。詳細ページのみ（トップ非表示）
 window.PATCH_NOTES = Object.freeze([
   {
+    date: "2026-12-06",
+    type: "feature",
+    title: "卓からDiscordチャンネルを作れるようにした",
+    detail: "卓作成時にDiscordチャンネルを作れます。"
+  },
+  {
+    date: "2026-12-06",
+    type: "feature",
+    title: "Discordからセッション予定を追加できるようにした",
+    detail: "Discordの /session で、卓名の候補と開始日時の候補を選んで特設サイトへ開催予定を追加できます。"
+  },
+  {
     date: "2026-12-01",
     type: "feature",
     title: "主要画面の操作を使いやすくした",

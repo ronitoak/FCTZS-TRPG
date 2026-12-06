@@ -38,9 +38,27 @@ async function fetchSessionDetailData(runId) {
   return { runs, scenarios, sessions, characters, fetchedPlayers };
 }
 
+function consumeDiscordChannelError() {
+  const message = sessionStorage.getItem("fctzs_discord_channel_error");
+  if (!message) return;
+  sessionStorage.removeItem("fctzs_discord_channel_error");
+  Utils.showToast("卓は保存しました。Discordチャンネルは作れませんでした: " + message, "error");
+}
+
+async function completeRun(run, channelAction) {
+  if (channelAction === "readonly" || channelAction === "delete") {
+    await Utils.apiPost("runs/discord-channel/access", {
+      run_id: run.id,
+      action: channelAction
+    });
+  }
+  await Utils.apiPatch("runs", { status: "done" }, `id=eq.${run.id}`);
+}
+
 async function main() {
   const root = document.getElementById("session-detail");
   if (!root) return;
+  consumeDiscordChannelError();
 
   if (!sessionDetailAuthDone) {
     await Utils.initAuthAndHeader('common-nav', '../');
@@ -165,10 +183,15 @@ function renderCompletionGuide(allSessions, run) {
 
         // ボタンのイベント
         document.getElementById('btn-complete-run').addEventListener('click', async () => {
+            if (run.discord_channel_id) {
+                const form = document.getElementById("complete-run-form");
+                form?.reset();
+                document.getElementById("complete-run-modal")?.showModal();
+                return;
+            }
             if (!confirm("物語を完結させます。よろしいですか？")) return;
             try {
-                // Workers経由でステータスのみ更新（PATCH）
-                await Utils.apiPatch("runs", { status: 'done' }, `id=eq.${run.id}`);
+                await completeRun(run, "keep");
                 Utils.showToast("物語が完結しました。感想欄に残してみてください。", "success");
                 location.hash = "impressions-root";
                 await refreshSessionDetail();
@@ -282,6 +305,42 @@ function registerSessionDetailEvents() {
 
   // まず main を実行
   main();
+
+  document.getElementById("btn-cancel-complete")?.addEventListener("click", () => {
+    document.getElementById("complete-run-modal")?.close();
+  });
+  document.getElementById("complete-run-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!currentRunData?.id) return;
+    const action = new FormData(e.target).get("channel_action") || "keep";
+    const submitBtn = e.target.querySelector("button[type=submit]");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await completeRun(currentRunData, String(action));
+      document.getElementById("complete-run-modal")?.close();
+      Utils.showToast("物語が完結しました。感想欄に残してみてください。", "success");
+      location.hash = "impressions-root";
+      await refreshSessionDetail();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast("更新に失敗しました: " + err.message, "error");
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+  document.getElementById("session-detail")?.addEventListener("click", async (e) => {
+    if (e.target?.id !== "btn-create-discord-channel") return;
+    if (!currentRunData?.id) return;
+    e.target.disabled = true;
+    try {
+      await Utils.apiPost("runs/discord-channel", { run_id: currentRunData.id });
+      Utils.showToast("Discordチャンネルを作成しました", "success");
+      await refreshSessionDetail();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast("チャンネルを作成できませんでした: " + err.message, "error");
+      e.target.disabled = false;
+    }
+  });
 
   const subForm = document.getElementById("sub-session-form");
   if (!subForm) return;
@@ -411,8 +470,13 @@ function registerSessionDetailEvents() {
       };
 
       try {
-          await Utils.apiPatch("runs", payload, `id=eq.${currentRunData.id}`);
-          Utils.showToast("卓情報を更新しました", "success");
+          const updated = await Utils.apiPatch("runs", payload, `id=eq.${currentRunData.id}`);
+          const row = Array.isArray(updated) ? updated[0] : updated;
+          if (row?.discord_channel_error) {
+            Utils.showToast("卓情報は更新しました。Discordの参加者更新に失敗しました: " + row.discord_channel_error, "error");
+          } else {
+            Utils.showToast("卓情報を更新しました", "success");
+          }
           await refreshSessionDetail();
       } catch (err) {
           console.error(err);
@@ -629,6 +693,7 @@ function buildSessionHeaderHtml(run, statusClass, statusJa) {
       <span class="detail-next-actions-label">次にやること</span>
       <a class="btn-primary" href="#add-session-record">セッション記録を追加</a>
       <button type="button" id="btn-open-run-edit" class="btn-secondary">卓情報を編集</button>
+      ${!run.discord_channel_id && run.scenario_id ? '<button type="button" id="btn-create-discord-channel" class="btn-secondary">Discordチャンネルを作成</button>' : ""}
     </div>
   `;
 }
@@ -644,6 +709,7 @@ function buildSessionTopHtml(run, scenario, coverPath, fallback, gmName, plNames
         <table class="session-detail-table">
           <tbody>
             <tr><th>シナリオ</th><td>${scenario ? `<a class="session-detail-link" href="../scenarios/detail.html?id=${encodeURIComponent(scenario.id)}">${Utils.escapeHtml(scenario.title ?? scenario.id)}</a>` : "（不明）"}</td></tr>
+            <tr><th>Discord</th><td>${run.discord_channel_id ? "チャンネル作成済み" : (run.scenario_id ? "未作成" : "シナリオが無いため未作成")}</td></tr>
             <tr><th>GM</th><td>${Utils.escapeHtml(gmName)}</td></tr>
             <tr><th>PL</th><td>${Utils.escapeHtml(plNames.join(" / ")) || "—"}</td></tr>
             <tr><th>次回</th><td>${run.status === "active" ? (upcoming[0]?._start ? Utils.escapeHtml(Utils.formatDateTime(upcoming[0]._start)) : "未定") : "—"}</td></tr>

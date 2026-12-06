@@ -204,12 +204,16 @@ Utils.domReady(async () => {
             characters: charIds, 
             player_ids: allPlayerIds,
             status: 'planning',
-            image_url: imageUrl
+            image_url: imageUrl,
+            create_discord_channel: Boolean(form.create_discord_channel?.checked)
         };
 
         try {
             const result = await Utils.apiPost("runs", payload);
             const row = Array.isArray(result) ? result[0] : result;
+            if (row?.discord_channel_error) {
+                sessionStorage.setItem("fctzs_discord_channel_error", String(row.discord_channel_error));
+            }
             Utils.showToast("セッションを登録しました", "success");
             if (row?.id) {
                 location.href = `detail.html?id=${encodeURIComponent(row.id)}`;

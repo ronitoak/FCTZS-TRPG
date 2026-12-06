@@ -142,7 +142,7 @@
     <hr />
 
     <!-- こんなとこ見るな！ -->    
-    <!-- 開発履歴と新着コメント：patch-notes.js / top_comments.js の描画先 -->
+    <!-- 開発履歴・新着コメント・新着感想：patch-notes / top_comments / top_impressions の描画先 -->
     <!-- 最新5件だけをトップへ載せ、全履歴は専用ページへ誘導する。 -->
     <section aria-labelledby="notes-title">
       <h2 id="notes-title" class="patch-notes-section-heading">
@@ -153,9 +153,16 @@
         <p class="u-muted">パッチノートを読み込み中…</p>
       </div>
     </section>
-    <section>
-      <h2>新着コメント</h2>
-    <div id="top-comments-root"></div>
+    <section aria-labelledby="top-comments-title">
+      <h2 id="top-comments-title">新着コメント</h2>
+      <div id="top-comments-root"></div>
+    </section>
+    <section aria-labelledby="top-impressions-title">
+      <h2 id="top-impressions-title" class="patch-notes-section-heading">
+        <span>新着感想</span>
+        <a class="patch-notes-all-link" href="./impressions/index.html">一覧を見る →</a>
+      </h2>
+      <div id="top-impressions-root"></div>
     </section>
 
     <!-- 予定一括入力モーダル：home.js が対象月の日別入力欄を生成・保存 -->
@@ -197,8 +204,10 @@
   <script src="js/patch-notes.js"></script>
   <script src="./js/home.js"></script>
   <script src="./js/top_comments.js"></script>
+  <script src="./js/top_impressions.js"></script>
   <script>
   TopComments.mount("top-comments-root");
+  TopImpressions.mount("top-impressions-root");
   </script>
 
 </body>

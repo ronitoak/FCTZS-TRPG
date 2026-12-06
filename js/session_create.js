@@ -11,12 +11,81 @@ Utils.domReady(async () => {
     const form = document.getElementById("session-form");
 
     let allCharacters = [];
+    const playersById = new Map();
+    const selectedCharIds = new Set();
+    const extraPlayerIds = [];
 
     const imageFileInput = document.getElementById("image-file");
     const imagePreviewContainer = document.getElementById("image-preview-container");
     const imagePreview = document.getElementById("image-preview");
 
     Utils.setupImagePreview(imageFileInput, imagePreview, imagePreviewContainer);
+
+    function playerNameOf(character) {
+        if (character?.player_id && playersById.has(character.player_id)) {
+            return playersById.get(character.player_id);
+        }
+        return character?.player || "未設定";
+    }
+
+    function characterMatches(character, query) {
+        const q = String(query || "").trim().toLowerCase();
+        if (!q) return false;
+        const name = String(character?.name || "").toLowerCase();
+        const playerName = String(playerNameOf(character) || "").toLowerCase();
+        return name.includes(q) || playerName.includes(q);
+    }
+
+    function renderSelectedCharacters() {
+        const wrap = document.getElementById("selected-characters-list");
+        if (!wrap) return;
+        wrap.innerHTML = [...selectedCharIds].map(id => {
+            const character = allCharacters.find(row => String(row.id) === String(id));
+            const label = character ? `${character.name}（${playerNameOf(character)}）` : id;
+            return `<span class="tag">${Utils.escapeHtml(label)}
+                <button type="button" class="btn-remove" data-remove-char="${Utils.escapeHtml(String(id))}">×</button>
+            </span>`;
+        }).join("");
+    }
+
+    function renderExtraPlayers() {
+        const wrap = document.getElementById("extra-players-list");
+        if (!wrap) return;
+        wrap.innerHTML = extraPlayerIds.map((id, index) => {
+            const name = playersById.get(id) || id;
+            return `<span class="tag">${Utils.escapeHtml(name)}
+                <button type="button" class="btn-remove" data-remove-extra="${index}">×</button>
+            </span>`;
+        }).join("");
+    }
+
+    function renderCharSearchResults(query) {
+        if (!charGrid) return;
+        const q = String(query || "").trim();
+        if (!q) {
+            charGrid.innerHTML = '<p class="u-muted">名前を入力すると候補が出ます</p>';
+            return;
+        }
+        const rows = allCharacters.filter(character => characterMatches(character, q));
+        if (rows.length === 0) {
+            charGrid.innerHTML = '<p class="u-muted">該当するキャラクターがありません</p>';
+            return;
+        }
+        charGrid.innerHTML = rows.map(c => {
+            const playerName = playerNameOf(c);
+            const checked = selectedCharIds.has(String(c.id)) ? "checked" : "";
+            return `
+            <label class="skill-input-item" style="cursor:pointer; display:flex; gap:10px; align-items:center;">
+                <input type="checkbox" name="char_id" value="${c.id}" ${checked}
+                       data-player-id="${Utils.escapeHtml(c.player_id || '')}">
+                <div>
+                    <div style="font-weight:bold;">${Utils.escapeHtml(c.name)}</div>
+                    <small style="color:#666;">PL: ${Utils.escapeHtml(playerName)}</small>
+                </div>
+            </label>
+            `;
+        }).join("");
+    }
 
     // 1. マスターデータの取得
     try {
@@ -25,9 +94,8 @@ Utils.domReady(async () => {
             Utils.apiGet("characters"),
             Utils.apiGet("players")
         ]);
-        allCharacters = characters;
+        allCharacters = Array.isArray(characters) ? characters : [];
 
-        const playersById = new Map();
         if (Array.isArray(players)) {
             players.forEach(p => playersById.set(p.player_id, p.player_name));
         }
@@ -36,7 +104,7 @@ Utils.domReady(async () => {
         const extraPlayerSelect = document.getElementById("extra-player-select");
         
         if (gmSelect) gmSelect.innerHTML = '<option value="">選択してください</option>';
-        if (extraPlayerSelect) extraPlayerSelect.innerHTML = ''; // 初期化
+        if (extraPlayerSelect) extraPlayerSelect.innerHTML = '<option value="">-- プレイヤーを選択 --</option>';
 
         if (Array.isArray(players)) {
             players.forEach(p => {
@@ -59,50 +127,61 @@ Utils.domReady(async () => {
         scenarioSelect.innerHTML = '<option value="">選択してください</option>' +
             scenarios.map(s => `<option value="${s.id}">${Utils.escapeHtml(s.title)}</option>`).join('');
 
-        // キャラクター選択（カード形式）
-        // 表示名に依存せずプレイヤーを識別できるよう、候補DOMへ安定したIDを保持する。
-        charGrid.innerHTML = characters.map(c => {
-            // IDがあれば名前を辞書から取得し、無ければ過去の c.player(テキスト) を使い、どちらも無ければ '未設定'
-            const playerName = (c.player_id && playersById.has(c.player_id)) 
-                ? playersById.get(c.player_id) 
-                : (c.player || '未設定');
-
-            return `
-            <label class="skill-input-item" style="cursor:pointer; display:flex; gap:10px; align-items:center;">
-                <input type="checkbox" name="char_id" value="${c.id}" 
-                       data-player-id="${Utils.escapeHtml(c.player_id || '')}">
-                <div>
-                    <div style="font-weight:bold;">${Utils.escapeHtml(c.name)}</div>
-                    <small style="color:#666;">PL: ${Utils.escapeHtml(playerName)}</small>
-                </div>
-            </label>
-            `;
-        }).join('');
+        renderCharSearchResults("");
+        renderSelectedCharacters();
+        renderExtraPlayers();
     } catch (err) {
         console.error(err);
         charGrid.innerHTML = "<p>データの取得に失敗しました</p>";
     }
 
-    // 2. 送信処理
-    // --- js/session_create.js の送信処理部分 ---
+    document.getElementById("character-search")?.addEventListener("input", (e) => {
+        renderCharSearchResults(e.target.value);
+    });
 
+    charGrid?.addEventListener("change", (e) => {
+        const input = e.target.closest('input[name="char_id"]');
+        if (!input) return;
+        const id = String(input.value);
+        if (input.checked) selectedCharIds.add(id);
+        else selectedCharIds.delete(id);
+        renderSelectedCharacters();
+    });
+
+    document.getElementById("selected-characters-list")?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-remove-char]");
+        if (!btn) return;
+        selectedCharIds.delete(String(btn.getAttribute("data-remove-char")));
+        renderSelectedCharacters();
+        renderCharSearchResults(document.getElementById("character-search")?.value || "");
+    });
+
+    document.getElementById("btn-add-extra-player")?.addEventListener("click", () => {
+        const select = document.getElementById("extra-player-select");
+        const value = select?.value;
+        if (!value || extraPlayerIds.includes(value)) return;
+        extraPlayerIds.push(value);
+        renderExtraPlayers();
+        if (select) select.value = "";
+    });
+
+    document.getElementById("extra-players-list")?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-remove-extra]");
+        if (!btn) return;
+        extraPlayerIds.splice(Number(btn.getAttribute("data-remove-extra")), 1);
+        renderExtraPlayers();
+    });
+
+    // 2. 送信処理
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const submitBtn = form.querySelector("button[type=submit]");
-        
-        // 1. チェックされたキャラクターからPL名を取得
-        const selectedChecks = Array.from(form.querySelectorAll('input[name="char_id"]:checked'));
-        const charIds = selectedChecks.map(el => el.value);
-        const autoPlayerIds = selectedChecks.map(el => el.dataset.playerId).filter(id => id && id.trim() !== "");
 
-        // キャラクター未選択の参加者も保存できるよう、手動選択からPL IDを回収する。
-        const extraPlayerSelect = document.getElementById("extra-player-select");
-        let extraPlayerIds = [];
-        if (extraPlayerSelect) {
-            extraPlayerIds = Array.from(extraPlayerSelect.selectedOptions).map(opt => opt.value);
-        }
+        const charIds = [...selectedCharIds];
+        const autoPlayerIds = charIds
+            .map(id => allCharacters.find(row => String(row.id) === String(id))?.player_id)
+            .filter(id => id && String(id).trim() !== "");
 
-        // 3. 両方を結合して重複を排除 (Setを使用)
         const allPlayerIds = Array.from(new Set([...autoPlayerIds, ...extraPlayerIds]));
 
         if (charIds.length === 0 && allPlayerIds.length === 0) {
@@ -125,12 +204,16 @@ Utils.domReady(async () => {
             characters: charIds, 
             player_ids: allPlayerIds,
             status: 'planning',
-            image_url: imageUrl
+            image_url: imageUrl,
+            create_discord_channel: Boolean(form.create_discord_channel?.checked)
         };
 
         try {
             const result = await Utils.apiPost("runs", payload);
             const row = Array.isArray(result) ? result[0] : result;
+            if (row?.discord_channel_error) {
+                sessionStorage.setItem("fctzs_discord_channel_error", String(row.discord_channel_error));
+            }
             Utils.showToast("セッションを登録しました", "success");
             if (row?.id) {
                 location.href = `detail.html?id=${encodeURIComponent(row.id)}`;

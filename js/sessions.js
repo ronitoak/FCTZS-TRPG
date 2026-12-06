@@ -223,7 +223,7 @@ async function main() {
       [...systems].sort().forEach(sys => {
         const option = document.createElement("option");
         option.value = sys;
-        option.textContent = sys;
+        option.textContent = Utils.systemDisplayName(sys);
         systemSelect.appendChild(option);
       });
     }

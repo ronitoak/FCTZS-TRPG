@@ -3,6 +3,7 @@ main = "index.js"
 compatibility_date = "2024-04-01"
 
 # Discord埋め込み用フロントURL。deploy 時に Dashboard の vars を上書きするため、ここにも正本を置く。
+# 卓チャンネル作成のサーバーIDは Secret DISCORD_GUILD_ID。vars に置くと deploy で消える。
 [vars]
 SITE_URL = "https://fctzs.daruji.workers.dev"
 

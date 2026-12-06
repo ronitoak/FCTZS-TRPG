@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>年末人気投票 | FCTZS TRPG部</title>
+  <link rel="icon" href="https://github.com/ronitoak/FCTZS-TRPG/blob/main/img/favicon.ico?raw=true" type="image/png">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="container">
+    <nav id="common-nav" class="top-nav"></nav>
+    <hr />
+    <h1>年末人気投票</h1>
+    <p>キャラクターとシナリオをそれぞれ3つまで選び、好きなセリフを投稿できます。案内上の期間は 12/1 12:00〜12/31 12:00（日本時間）です。</p>
+    <p class="u-muted">投票・セリフ投稿には Discord ログインが必須です。発表は 1/1 です。</p>
+
+    <p id="vote-window" class="vote-window"></p>
+    <div id="vote-gate" class="vote-gate"></div>
+
+    <div id="vote-main" hidden>
+      <section class="vote-section" aria-labelledby="vote-character-title">
+        <h2 id="vote-character-title">キャラクター <span id="vote-character-count" class="vote-count">0 / 3</span></h2>
+        <div id="vote-character-selected" class="vote-selected"></div>
+        <label class="vote-search-label" for="vote-character-q">検索</label>
+        <input type="search" id="vote-character-q" class="form-control" placeholder="名前・PL名を入力すると候補が出ます">
+        <div id="vote-character-list" class="vote-option-grid"></div>
+      </section>
+
+      <section class="vote-section" aria-labelledby="vote-scenario-title">
+        <h2 id="vote-scenario-title">シナリオ <span id="vote-scenario-count" class="vote-count">0 / 3</span></h2>
+        <div id="vote-scenario-selected" class="vote-selected"></div>
+        <label class="vote-search-label" for="vote-scenario-q">検索</label>
+        <input type="search" id="vote-scenario-q" class="form-control" placeholder="タイトルを入力すると候補が出ます">
+        <div id="vote-scenario-list" class="vote-option-grid"></div>
+      </section>
+
+      <section class="vote-section" aria-labelledby="vote-npc-title">
+        <h2 id="vote-npc-title">NPC</h2>
+        <p class="u-muted">任意です。空のままでも投票を保存できます。</p>
+        <div class="vote-npc-fields">
+          <div class="form-group">
+            <label for="vote-npc-scenario">シナリオ</label>
+            <input type="text" id="vote-npc-scenario" class="form-control" maxlength="200" placeholder="例：シナリオ名（任意）">
+          </div>
+          <div class="form-group">
+            <label for="vote-npc-name">名前</label>
+            <input type="text" id="vote-npc-name" class="form-control" maxlength="200" placeholder="例：NPC名（任意）">
+          </div>
+        </div>
+      </section>
+
+      <div class="vote-actions">
+        <button type="button" id="vote-submit-btn" class="btn-primary">投票を保存する</button>
+        <p id="vote-submit-msg" class="vote-msg" aria-live="polite"></p>
+      </div>
+
+      <section class="vote-section" aria-labelledby="vote-quote-title">
+        <h2 id="vote-quote-title">セリフ公募</h2>
+        <p class="u-muted">件数制限はありません。投票とは別に、何度でも送れます。</p>
+        <form id="vote-quote-form" class="vote-quote-form">
+          <label for="vote-quote-body">セリフ</label>
+          <textarea id="vote-quote-body" name="body" rows="4" maxlength="2000" required placeholder="好きなセリフ"></textarea>
+          <button type="submit" class="btn-secondary">セリフを送る</button>
+        </form>
+        <p id="vote-quote-msg" class="vote-msg" aria-live="polite"></p>
+        <ul id="vote-quote-list" class="vote-quote-list"></ul>
+      </section>
+    </div>
+
+    <footer>
+      <hr />
+      <small><a href="../index.html">Back to Home</a></small>
+    </footer>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../js/init-supabase.js"></script>
+  <script src="../js/site-config.js"></script>
+  <script src="../js/utils.js"></script>
+  <script src="../js/vote.js"></script>
+</body>
+</html>

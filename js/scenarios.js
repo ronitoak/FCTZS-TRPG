@@ -40,7 +40,7 @@ function buildExternalScenariosHtml(profiles, players) {
           <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;">
             <span class="external-passed-badge">部活外</span>
             <strong>${Utils.escapeHtml(row.title)}</strong>
-            ${row.system ? `<span style="font-size: 0.75rem; background: #e2e8f0; padding: 2px 6px; border-radius: 4px;">${Utils.escapeHtml(row.system)}</span>` : ""}
+            ${row.system ? `<span style="font-size: 0.75rem; background: #e2e8f0; padding: 2px 6px; border-radius: 4px;">${Utils.escapeHtml(Utils.systemDisplayName(row.system))}</span>` : ""}
           </div>
           <small class="u-muted" style="display: block; margin-top: 3px;">
             ${Utils.escapeHtml(row.playerName)}${row.note ? ` ／ ${Utils.escapeHtml(row.note)}` : ""}
@@ -111,7 +111,7 @@ function renderScenarios(scenarios) {
     const coverPath = Utils.getScenarioCoverPath(s.id, s.image_url);
     const fallback = Utils.DEFAULT_SCENARIO_COVER;
     const title = Utils.escapeHtml(s.title ?? s.id ?? "（無題）");
-    const system = Utils.escapeHtml(s.system ?? "");
+    const system = Utils.escapeHtml(Utils.systemDisplayName(s.system));
     const runsCount = runCountByScenarioId.get(s.id) ?? 0;
 
     // プレイ人数
@@ -262,7 +262,7 @@ async function main() {
       uniqueSystems.forEach(sys => {
         const option = document.createElement("option");
         option.value = sys;
-        option.textContent = sys;
+        option.textContent = Utils.systemDisplayName(sys);
         systemSelect.appendChild(option);
       });
     }

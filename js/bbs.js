@@ -15,37 +15,36 @@ async function loadMasterData() {
       Utils.apiGet("characters")
     ]);
 
-    // プレイヤーのセレクトボックスを構築
-    const playerSelect = Utils.$("bbs-player");
-    if (playerSelect && Array.isArray(playerList)) {
-      playerSelect.innerHTML = '<option value="">-- すべてのプレイヤー --</option>' + 
-        playerList.map(p => 
-          `<option value="${p.player_id}">${Utils.escapeHtml(p.player_name)}</option>`
-        ).join('');
-    }
-
-    // 初回は絞り込みなしで全キャラクターを描画
-    renderCharacterSelect("");
+    renderCharacterSelect();
 
   } catch (e) {
     console.error("マスタデータ取得エラー:", e);
   }
 }
 
-// 2. 指定されたプレイヤーIDでキャラクターを絞り込んで描画する
-function renderCharacterSelect(playerIdFilter) {
+// 2. PL名 / キャラ名 で選べるよう、名簿と突き合わせて描画する
+function renderCharacterSelect() {
   const select = Utils.$("bbs-character");
   if (!select || !Array.isArray(characterList)) return;
 
-  // プレイヤーIDが指定されていれば絞り込み、指定がなければ全員表示
-  const filteredChars = playerIdFilter 
-    ? characterList.filter(c => String(c.player_id) === String(playerIdFilter))
-    : characterList;
+  const playerNameById = new Map(
+    (Array.isArray(playerList) ? playerList : []).map(p => [String(p.player_id), p.player_name || p.player_id])
+  );
 
-  select.innerHTML = '<option value="">-- キャラクターを選択 --</option>' + 
-    filteredChars.map(c => 
-      `<option value="${c.id}" data-name="${Utils.escapeHtml(c.name)}">${Utils.escapeHtml(c.name)}</option>`
-    ).join('');
+  const rows = characterList.slice().sort((a, b) => {
+    const playerA = String(playerNameById.get(String(a.player_id)) || a.player || "");
+    const playerB = String(playerNameById.get(String(b.player_id)) || b.player || "");
+    const byPlayer = playerA.localeCompare(playerB, "ja");
+    if (byPlayer !== 0) return byPlayer;
+    return String(a.name || "").localeCompare(String(b.name || ""), "ja");
+  });
+
+  select.innerHTML = '<option value="">-- キャラクターを選択 --</option>' +
+    rows.map(c => {
+      const playerName = playerNameById.get(String(c.player_id)) || c.player || "未設定";
+      const label = `${playerName} / ${c.name || c.id}`;
+      return `<option value="${c.id}" data-name="${Utils.escapeHtml(c.name)}">${Utils.escapeHtml(label)}</option>`;
+    }).join('');
 }
 
 // 3. タイムライン（投稿一覧）を読み込んで描画する
@@ -114,14 +113,6 @@ async function main() {
   }
 
   // === 以下はログイン済みの時だけ実行される ===
-
-  // 所有者と異なるキャラクターを誤選択しないよう、プレイヤー変更時に候補を絞り込む。
-  const playerSelect = Utils.$("bbs-player");
-  if (playerSelect) {
-    playerSelect.addEventListener("change", (e) => {
-      renderCharacterSelect(e.target.value);
-    });
-  }
 
   const msg = Utils.$("bbs-msg");
   const btn = Utils.$("bbs-submit");

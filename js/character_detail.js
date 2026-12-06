@@ -9,6 +9,35 @@ let currentSystemAttrs = [];
 let currentCharAttrsMap = new Map();
 let allScenarios = [];
 let currentCharacterScenarios = [];
+let characterDetailAuthDone = false;
+let characterDetailCommentsMounted = false;
+let characterSystemNoteBound = false;
+
+async function refreshCharacterDetail() {
+  Utils.closeOpenDialogs();
+  await main();
+}
+
+async function updateEditSystemNote(system) {
+  const note = document.getElementById("edit-character-system-note");
+  if (!note) return;
+  if (!system) {
+    note.hidden = true;
+    return;
+  }
+  try {
+    const [attrDefs, skillBases] = await Promise.all([
+      Utils.apiGet(`system_attributes?system=${encodeURIComponent(system)}`).catch(() => []),
+      Utils.apiGet(`system_skill_bases?system=${encodeURIComponent(system)}`).catch(() => [])
+    ]);
+    const empty = (!Array.isArray(attrDefs) || attrDefs.length === 0)
+      && (!Array.isArray(skillBases) || skillBases.length === 0);
+    note.hidden = !empty;
+  } catch (err) {
+    console.warn("システムマスタの確認に失敗しました", err);
+    note.hidden = true;
+  }
+}
 
 function toIntOrNull(v) {
   if (v === null || v === undefined || String(v).trim() === "") return null;
@@ -481,7 +510,10 @@ async function main() {
   const root = document.getElementById("character-detail");
   if (!root) return;
 
-  await Utils.initAuthAndHeader('common-nav', '../');
+  if (!characterDetailAuthDone) {
+    await Utils.initAuthAndHeader('common-nav', '../');
+    characterDetailAuthDone = true;
+  }
 
   const id = Utils.getQueryParam("id");
   if (!id) {
@@ -492,10 +524,10 @@ async function main() {
   try {
     const { characters, scenarios, runs, scenarioIds, skillRows } = await fetchCharacterDetailData(id);
 
-    const editBtn = `<button id="btn-open-char-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem;">📝</button>`;
-    const skillsEditBtn = `<button id="btn-open-skills-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">📝</button>`;
-    const paramsEditBtn = `<button id="btn-open-params-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">📝</button>`;
-    const emotionsEditBtn = `<button id="btn-open-emotions-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">📝</button>`;
+    const editBtn = `<button id="btn-open-char-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem;">編集</button>`;
+    const skillsEditBtn = `<button id="btn-open-skills-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">編集</button>`;
+    const paramsEditBtn = `<button id="btn-open-params-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">編集</button>`;
+    const emotionsEditBtn = `<button id="btn-open-emotions-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">編集</button>`;
 
     const charactersSafe = Array.isArray(characters) ? characters : [];
     const scenariosSafe = Array.isArray(scenarios) ? scenarios : [];
@@ -546,7 +578,7 @@ async function main() {
       { label: "体重", value: c.weight ? `${c.weight}kg` : "" },
       { label: "出身", value: c.origin },
       { label: "プレイヤー", value: c.players?.player_name },
-      { label: "システム", value: c.system }
+      { label: "システム", value: Utils.systemDisplayName(c.system) }
     ];
 
     if (c.system === "ガイアケアTRPG") {
@@ -611,8 +643,9 @@ async function main() {
     `;
 
     // 既存の下部コメントマウント処理の復元
-    if (window.Comments && typeof window.Comments.mount === "function") {
+    if (!characterDetailCommentsMounted && window.Comments && typeof window.Comments.mount === "function") {
       window.Comments.mount("comments-root", "character", id);
+      characterDetailCommentsMounted = true;
     }
 
   } catch (e) {
@@ -672,7 +705,7 @@ async function saveAttributes(payload) {
     try {
         await Utils.apiPost("character_attributes", payload);
         Utils.showToast("更新しました", "success");
-        location.reload();
+        await refreshCharacterDetail();
     } catch (err) {
         console.error(err);
         Utils.showToast("更新に失敗しました: " + err.message, "error");
@@ -773,6 +806,13 @@ document.addEventListener('click', async (e) => {
         form.origin.value = currentCharData.origin || "";
         form.iachara_url.value = currentCharData.iachara_url || "";
         form.memo.value = currentCharData.memo || "";
+        Utils.fillSystemSelect(form.system, {
+          includeEmpty: true,
+          emptyLabel: "選択してください",
+          selectedValue: currentCharData.system || "",
+          extraValue: currentCharData.system || ""
+        });
+        void updateEditSystemNote(form.system.value);
         modal?.showModal();
     }
 
@@ -873,12 +913,13 @@ document.getElementById('edit-character-form')?.addEventListener('submit', async
         reading: fd.get("reading"),
         iachara_url: fd.get("iachara_url"),
         memo: fd.get("memo"),
+        system: fd.get("system") || null,
         image_url: imageUrl
     };
     try {
         await Utils.apiPatch("characters", payload, `id=eq.${currentCharData.id}`);
         Utils.showToast("キャラクター情報を更新しました", "success");
-        location.reload();
+        await refreshCharacterDetail();
     } catch (err) {
         console.error(err);
         Utils.showToast("更新に失敗しました: " + err.message, "error");
@@ -903,7 +944,7 @@ document.getElementById('edit-skills-form')?.addEventListener('submit', async (e
             await Utils.apiPost("character_skills", skillsPayload);
         }
         Utils.showToast("技能値を更新しました", "success");
-        location.reload();
+        await refreshCharacterDetail();
     } catch (err) {
         console.error(err);
         Utils.showToast("更新に失敗しました: " + err.message, "error");
@@ -922,6 +963,14 @@ document.getElementById('edit-params-form')?.addEventListener('submit', async (e
     }));
     await saveAttributes(payload);
 });
+
+    const systemSelect = document.getElementById("edit-character-system");
+    if (systemSelect && !characterSystemNoteBound) {
+      characterSystemNoteBound = true;
+      systemSelect.addEventListener("change", () => {
+        void updateEditSystemNote(systemSelect.value);
+      });
+    }
 
 document.getElementById('edit-emotions-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -161,6 +161,68 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     return u;
   }
 
+  // 保存値（CoC6 / SW2.5 / MMG 等）を変えずに、画面上のシステム名だけ揃える。
+  // 新規登録・編集のプルダウンは fillSystemSelect → SYSTEM_SELECT_OPTIONS が正本。
+  const SYSTEM_DISPLAY_NAMES = Object.freeze({
+    CoC6: "クトゥルフ神話TRPG",
+    CoC7: "新クトゥルフ神話TRPG",
+    "クトゥルフ神話TRPG(6版)": "クトゥルフ神話TRPG",
+    "新クトゥルフ神話TRPG(7版)": "新クトゥルフ神話TRPG",
+    エモクロアTRPG: "エモクロアTRPG",
+    ガイアケアTRPG: "ガイアケアTRPG",
+    "SW2.5": "ソード・ワールド2.5",
+    "ソードワールド2.5": "ソード・ワールド2.5",
+    "ソード・ワールド2.5": "ソード・ワールド2.5",
+    MMG: "マーダーミステリー",
+    マーダーミステリー: "マーダーミステリー"
+  });
+
+  function systemDisplayName(system) {
+    const raw = String(system || "").trim();
+    if (!raw) return "";
+    return SYSTEM_DISPLAY_NAMES[raw] || raw;
+  }
+
+  const SYSTEM_SELECT_OPTIONS = Object.freeze([
+    { value: "CoC6", label: "クトゥルフ神話TRPG(6版)" },
+    { value: "CoC7", label: "新クトゥルフ神話TRPG(7版)" },
+    { value: "エモクロアTRPG", label: "エモクロアTRPG" },
+    { value: "ガイアケアTRPG", label: "ガイアケアTRPG" },
+    { value: "SW2.5", label: "ソード・ワールド2.5" },
+    { value: "MMG", label: "マーダーミステリー" }
+  ]);
+
+  function fillSystemSelect(selectEl, {
+    includeEmpty = true,
+    emptyLabel = "選択してください",
+    selectedValue = "",
+    extraValue = ""
+  } = {}) {
+    if (!selectEl) return;
+    const current = String(selectedValue || selectEl.value || "").trim();
+    const extra = String(extraValue || "").trim();
+    const seen = new Set();
+    selectEl.innerHTML = "";
+    if (includeEmpty) {
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = emptyLabel;
+      selectEl.appendChild(empty);
+    }
+    const addOption = (value, label) => {
+      const key = String(value || "").trim();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = label || systemDisplayName(key) || key;
+      selectEl.appendChild(option);
+    };
+    SYSTEM_SELECT_OPTIONS.forEach(item => addOption(item.value, item.label));
+    if (extra) addOption(extra, systemDisplayName(extra) || extra);
+    if (current) selectEl.value = current;
+  }
+
   // ---------- Scenario Trends ----------
   const TREND_TAG_DEFINITIONS = [
     ["trend_story_chaos", "story", "trend-story", "物語重視"],
@@ -219,13 +281,29 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
   const CALENDAR_WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
   const AVAILABILITY_SLOTS = ["afternoon", "night"];
   const AVAILABILITY_SLOT_LABELS = { afternoon: "昼", night: "夜" };
+  const AVAILABILITY_STATUS_ORDER = ["none", "ok", "maybe", "ng"];
 
   function toCalendarDateString(year, month, day) {
     return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   }
 
+  function normalizeAvailabilityStatus(status) {
+    if (status === "ok" || status === "maybe" || status === "ng") return status;
+    return "none";
+  }
+
+  function isEnteredAvailabilityStatus(status) {
+    return status === "ok" || status === "maybe" || status === "ng";
+  }
+
+  function cycleAvailabilityStatus(status) {
+    const current = normalizeAvailabilityStatus(status);
+    const index = AVAILABILITY_STATUS_ORDER.indexOf(current);
+    return AVAILABILITY_STATUS_ORDER[(index + 1) % AVAILABILITY_STATUS_ORDER.length];
+  }
+
   function getAvailabilityStatusSymbol(status) {
-    return { ok: "○", maybe: "△", ng: "×" }[status] || "-";
+    return { ok: "○", maybe: "△", ng: "×", none: "-" }[normalizeAvailabilityStatus(status)];
   }
 
   function getCalendarEventDate(event) {
@@ -299,8 +377,12 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     for (let day = 1; day <= totalDays; day++) {
       const dateStr = toCalendarDateString(year, month, day);
       const dayEvents = eventsByDate.get(dateStr) || [];
-      const dayAvailabilities = (availabilitiesByDate.get(dateStr) || [])
-        .filter(availability => availability.status !== "none");
+      const dayAvailabilities = availabilitiesByDate.get(dateStr) || [];
+      const hasEnteredAvailability = AVAILABILITY_SLOTS.some(slot => {
+        const availability = dayAvailabilities.find(item => item.time_slot === slot);
+        return isEnteredAvailabilityStatus(availability?.status);
+      });
+      const showPersonalAvailability = Boolean(options.highlightMissingAvailability) || availabilities.length > 0;
       const cell = el("div", "calendar-cell");
 
       if (
@@ -311,7 +393,7 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
         cell.classList.add("today");
       }
 
-      if (options.highlightMissingAvailability && dayAvailabilities.length === 0) {
+      if (options.highlightMissingAvailability && !hasEnteredAvailability) {
         cell.classList.add("date-needs-input");
       }
 
@@ -321,14 +403,13 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
       numberEl.textContent = String(day);
       cell.appendChild(numberEl);
 
-      if (dayAvailabilities.length > 0) {
+      if (showPersonalAvailability) {
         const availabilityList = el("div", "calendar-availability-list");
         AVAILABILITY_SLOTS.forEach(slot => {
           const availability = dayAvailabilities.find(item => item.time_slot === slot);
-          if (!availability || !["ok", "maybe", "ng"].includes(availability.status)) return;
-
-          const badge = el("span", `calendar-availability-badge status-${availability.status}`);
-          badge.textContent = `${AVAILABILITY_SLOT_LABELS[slot]}${getAvailabilityStatusSymbol(availability.status)}`;
+          const status = normalizeAvailabilityStatus(availability?.status);
+          const badge = el("span", `calendar-availability-badge status-${status}`);
+          badge.textContent = `${AVAILABILITY_SLOT_LABELS[slot]}${getAvailabilityStatusSymbol(status)}`;
           availabilityList.appendChild(badge);
         });
         if (availabilityList.childElementCount > 0) cell.appendChild(availabilityList);
@@ -418,23 +499,20 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
         const wrapper = el("div", "bulk-slot");
         const toggle = el("div", "bulk-slot-toggle");
         const saved = existing.find(item => item.target_date === dateStr && item.time_slot === slot);
-        const initialStatus = saved && saved.status !== "none" ? saved.status : "";
+        const initialStatus = normalizeAvailabilityStatus(saved?.status);
 
         toggle.dataset.date = dateStr;
         toggle.dataset.slot = slot;
         toggle.dataset.status = initialStatus;
         toggle.dataset.initial = initialStatus;
         toggle.textContent = getAvailabilityStatusSymbol(initialStatus);
-        if (initialStatus) toggle.classList.add(`select-${initialStatus}`);
+        toggle.classList.add(`select-${initialStatus}`);
 
         toggle.addEventListener("click", () => {
-          const statusOrder = ["", "ok", "maybe", "ng"];
-          const currentIndex = statusOrder.indexOf(toggle.dataset.status);
-          const nextStatus = statusOrder[(currentIndex + 1) % statusOrder.length];
+          const nextStatus = cycleAvailabilityStatus(toggle.dataset.status);
           toggle.dataset.status = nextStatus;
           toggle.textContent = getAvailabilityStatusSymbol(nextStatus);
-          toggle.className = "bulk-slot-toggle";
-          if (nextStatus) toggle.classList.add(`select-${nextStatus}`);
+          toggle.className = `bulk-slot-toggle select-${nextStatus}`;
         });
 
         wrapper.appendChild(toggle);
@@ -449,12 +527,15 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     if (!(targetEl instanceof HTMLElement) || !playerId) return [];
 
     return Array.from(targetEl.querySelectorAll(".bulk-slot-toggle"))
-      .filter(toggle => toggle.dataset.status !== toggle.dataset.initial)
+      .filter(toggle => {
+        return normalizeAvailabilityStatus(toggle.dataset.status)
+          !== normalizeAvailabilityStatus(toggle.dataset.initial);
+      })
       .map(toggle => ({
         player_id: playerId,
         target_date: toggle.dataset.date,
         time_slot: toggle.dataset.slot,
-        status: toggle.dataset.status || "none"
+        status: normalizeAvailabilityStatus(toggle.dataset.status)
       }));
   }
 
@@ -640,6 +721,57 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
   }
 
   // ---------- render ----------
+  const AUTH_RETURN_STORAGE_KEY = "fctzs_auth_return_path";
+
+  function isSafeAuthReturnPath(path) {
+    if (typeof path !== "string") return false;
+    if (!path.startsWith("/") || path.startsWith("//")) return false;
+    if (path.includes("://") || path.includes("\\")) return false;
+    if (path.includes("\n") || path.includes("\r")) return false;
+    return true;
+  }
+
+  function currentAuthReturnPath() {
+    return `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  }
+
+  function rememberAuthReturnPath() {
+    try {
+      const path = currentAuthReturnPath();
+      if (!isSafeAuthReturnPath(path)) return;
+      sessionStorage.setItem(AUTH_RETURN_STORAGE_KEY, path);
+    } catch (err) {
+      console.warn("ログイン戻り先の保存に失敗しました:", err);
+    }
+  }
+
+  function consumeAuthReturnPath() {
+    try {
+      const stored = sessionStorage.getItem(AUTH_RETURN_STORAGE_KEY);
+      if (!stored) return null;
+      sessionStorage.removeItem(AUTH_RETURN_STORAGE_KEY);
+      if (!isSafeAuthReturnPath(stored)) return null;
+      if (stored === currentAuthReturnPath()) return null;
+      return stored;
+    } catch (err) {
+      console.warn("ログイン戻り先の読み取りに失敗しました:", err);
+      return null;
+    }
+  }
+
+  function redirectIfAuthReturn() {
+    const path = consumeAuthReturnPath();
+    if (!path) return false;
+    window.location.replace(path);
+    return true;
+  }
+
+  function closeOpenDialogs() {
+    document.querySelectorAll("dialog[open]").forEach(dialog => {
+      if (typeof dialog.close === "function") dialog.close();
+    });
+  }
+
   /**
    * 認証初期化と共通ナビゲーションの描画
    */
@@ -660,10 +792,14 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
       console.warn("ログイン状態の取得に失敗しました:", err);
     }
     renderHeader(targetId, relativePath, session);
+    if (session && redirectIfAuthReturn()) return session;
 
     // Supabaseのセッション状態を監視
-    window.supabase.auth.onAuthStateChange((event, session) => {
-      renderHeader(targetId, relativePath, session);
+    window.supabase.auth.onAuthStateChange((event, nextSession) => {
+      renderHeader(targetId, relativePath, nextSession);
+      if (nextSession && (event === "SIGNED_IN" || event === "INITIAL_SESSION")) {
+        redirectIfAuthReturn();
+      }
     });
 
     return session;
@@ -681,12 +817,9 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
       { href: 'character/index.html', label: 'Characters' },
       { href: 'sessions/index.html', label: 'Sessions' },
       { href: 'scenarios/index.html', label: 'Scenarios' },
-      { href: 'schedule/index.html', label: 'Schedule' },
       { href: 'recruit/index.html', label: 'Recruit' },
-      { href: 'player/index.html', label: 'Players' },
-      { href: 'bbs/index.html', label: 'なりチャ' },
-      { href: 'tools/index.html', label: 'Tools' },
-      { href: 'docs.html', label: '使い方' }
+      { href: 'schedule/index.html', label: 'Schedule' },
+      { href: 'bbs/index.html', label: 'なりチャ' }
     ];
 
     const currentPath = window.location.pathname;
@@ -722,6 +855,7 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
    * Discordログイン実行[cite: 12]
    */
    function loginWithDiscord() {
+    rememberAuthReturnPath();
     const REDIRECT_URL = SITE_CONFIG.AUTH_REDIRECT_URL || `${SITE_CONFIG.SITE_URL}/`;
     const projectID = SITE_CONFIG.SUPABASE_PROJECT_ID;
     const authUrl = `https://${projectID}.supabase.co/auth/v1/authorize?provider=discord&redirect_to=${encodeURIComponent(REDIRECT_URL)}`;
@@ -895,15 +1029,16 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
         const key = `${date}_${slot}`;
         const players = Object.values(grouped[key] || {});
         const statuses = players.map(player => player.status);
-        const missingCount = ids.length - players.length;
-        if (statuses.includes("ng") || statuses.includes("none")) {
+        const entered = statuses.filter(isEnteredAvailabilityStatus);
+        const unsetCount = ids.length - entered.length;
+        if (entered.includes("ng")) {
           results[key] = { color: "red", symbol: "×", label: "不可あり" };
-        } else if (missingCount > 0) {
-          results[key] = { color: "yellow", symbol: "△", label: `未入力: ${missingCount}人` };
-        } else if (statuses.includes("maybe")) {
+        } else if (unsetCount > 0) {
+          results[key] = { color: "yellow", symbol: "△", label: `未入力: ${unsetCount}人` };
+        } else if (entered.includes("maybe")) {
           const names = players.filter(player => player.status === "maybe").map(player => player.name);
           results[key] = { color: "yellow", symbol: "△", label: `△: ${names.join(", ")}` };
-        } else if (statuses.length === ids.length && statuses.every(status => status === "ok")) {
+        } else if (entered.length === ids.length && entered.every(status => status === "ok")) {
           results[key] = { color: "green", symbol: "○", label: "全員空き" };
         } else {
           results[key] = { color: "red", symbol: "×", label: "不可" };
@@ -911,6 +1046,132 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
       }
     }
     return results;
+  }
+
+  function classifyAvailabilityBucket(status) {
+    if (status === "ok") return "ok";
+    if (status === "maybe") return "maybe";
+    if (status === "ng") return "ng";
+    return "unset";
+  }
+
+  function sortPlayersByName(players) {
+    return [...players].sort((a, b) =>
+      String(a.player_name || "").localeCompare(String(b.player_name || ""), "ja")
+    );
+  }
+
+  /** 特定日の空きを名簿全員分に振り分ける（APIフォールバックとテスト用）。 */
+  function aggregateScheduleFree(players, rawRows, date) {
+    const dateStr = String(date || "");
+    const roster = ensureArray(players)
+      .filter(player => player?.player_id)
+      .map(player => ({
+        player_id: String(player.player_id),
+        player_name: player.player_name || String(player.player_id)
+      }));
+    const byPlayerSlot = {};
+    for (const row of ensureArray(rawRows)) {
+      if (dateStr && String(row.target_date || "") !== dateStr) continue;
+      const playerId = String(row.player_id || "");
+      const slot = row.time_slot;
+      if (!playerId || (slot !== "afternoon" && slot !== "night")) continue;
+      if (!byPlayerSlot[playerId]) byPlayerSlot[playerId] = {};
+      byPlayerSlot[playerId][slot] = row.status;
+    }
+
+    const buildSlot = (slot) => {
+      const groups = { ok: [], maybe: [], ng: [], unset: [] };
+      for (const player of roster) {
+        const bucket = classifyAvailabilityBucket(byPlayerSlot[player.player_id]?.[slot]);
+        groups[bucket].push(player);
+      }
+      groups.ok = sortPlayersByName(groups.ok);
+      groups.maybe = sortPlayersByName(groups.maybe);
+      groups.ng = sortPlayersByName(groups.ng);
+      groups.unset = sortPlayersByName(groups.unset);
+      return groups;
+    };
+
+    const afternoon = buildSlot("afternoon");
+    const night = buildSlot("night");
+    const nightOkIds = new Set(night.ok.map(player => player.player_id));
+    return {
+      date: dateStr || null,
+      afternoon,
+      night,
+      both_ok: afternoon.ok.filter(player => nightOkIds.has(player.player_id))
+    };
+  }
+
+  /**
+   * 表示月の入力状況を人ごとに未入力／入力済／入力完了へ分ける。
+   * 入力済は ○△× があるが昼夜とも未入力の日が残っている状態。入力完了は全日で昼か夜の少なくとも一方が入っている。
+   */
+  function aggregateScheduleInputStatus(players, rawRows, year, month) {
+    const { start, end } = getMonthDateRange(year, month);
+    const lastDay = new Date(year, month + 1, 0).getDate();
+    const dates = [];
+    for (let day = 1; day <= lastDay; day++) {
+      dates.push(toCalendarDateString(year, month, day));
+    }
+    const dateSet = new Set(dates);
+
+    const byPlayerDate = {};
+    for (const row of ensureArray(rawRows)) {
+      const playerId = String(row.player_id || "");
+      const date = String(row.target_date || "");
+      const slot = row.time_slot;
+      if (!playerId || !dateSet.has(date)) continue;
+      if (slot !== "afternoon" && slot !== "night") continue;
+      if (!byPlayerDate[playerId]) byPlayerDate[playerId] = {};
+      if (!byPlayerDate[playerId][date]) byPlayerDate[playerId][date] = {};
+      byPlayerDate[playerId][date][slot] = row.status;
+    }
+
+    const rank = { unset: 0, partial: 1, complete: 2 };
+    const roster = ensureArray(players)
+      .filter(player => player?.player_id)
+      .map(player => ({
+        player_id: String(player.player_id),
+        player_name: player.player_name || String(player.player_id)
+      }));
+
+    const classified = roster.map(player => {
+      let anyEntered = false;
+      let hasEmptyDay = false;
+      const days = byPlayerDate[player.player_id] || {};
+      for (const date of dates) {
+        const slots = days[date] || {};
+        const entered = isEnteredAvailabilityStatus(slots.afternoon)
+          || isEnteredAvailabilityStatus(slots.night);
+        if (entered) anyEntered = true;
+        else hasEmptyDay = true;
+      }
+      let status = "unset";
+      if (anyEntered && hasEmptyDay) status = "partial";
+      else if (anyEntered) status = "complete";
+      return { ...player, status };
+    });
+
+    classified.sort((a, b) => {
+      const byStatus = rank[a.status] - rank[b.status];
+      if (byStatus) return byStatus;
+      return String(a.player_name || "").localeCompare(String(b.player_name || ""), "ja");
+    });
+
+    const counts = { unset: 0, partial: 0, complete: 0 };
+    classified.forEach(player => {
+      counts[player.status] += 1;
+    });
+
+    return {
+      start_date: start,
+      end_date: end,
+      day_count: dates.length,
+      players: classified,
+      counts
+    };
   }
 
   // プレイヤー本体と任意プロフィールの結合規則を各画面で重複させないための共通処理。
@@ -1323,19 +1584,23 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     DEFAULT_CHARACTER_IMAGE, DEFAULT_SCENARIO_COVER,
     // String
     escapeHtml, renderMultilineText, renderLink, sanitizeUrlForAttr,
+    systemDisplayName, fillSystemSelect,
     // Scenario trends
     getTrendTagsHtml, calculateMatchScore, getMatchPresentation,
     // Recruit helpers
     formatRecruitCapacity, formatRecruitDeadline, recruitSelectionModeLabel, isRecruitDeadlinePassed,
     // Render
-    renderHeader, initAuthAndHeader, loginWithDiscord, logout,
+    renderHeader, initAuthAndHeader, loginWithDiscord, logout, closeOpenDialogs,
     renderCalendar, renderAvailabilityGrid, collectAvailabilityChanges, getAvailabilityStatusSymbol,
+    normalizeAvailabilityStatus, cycleAvailabilityStatus,
     getMonthDateRange, fetchPlayerAvailabilities,
     loadAndRenderAvailabilityGrid, saveAvailabilityFromGrid,
     // Fetch
     apiGet, apiGetWithFallback, apiPost, apiPatch, apiPublicPatch, apiDelete, apiUpload,
     requireAuthenticatedSession, createLatestRequestToken,
     aggregateScheduleMatches,
+    aggregateScheduleFree,
+    aggregateScheduleInputStatus,
     // Players (NEW)
     getPlayers, setupPlayerSelect, getCurrentUserPlayerContext,
     extractDiscordIdFromUser, findPlayerForAuthUser,

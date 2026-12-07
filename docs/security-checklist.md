@@ -33,7 +33,7 @@ WHERE n.nspname = 'public'
     'scenarios', 'scenario_interests', 'runs', 'run_players', 'run_characters', 'sessions',
     'recruitments', 'recruitment_applicants', 'comments', 'posts',
     'session_rooms', 'session_scenes', 'session_messages',
-    'session_message_secrets', 'session_room_character_states'
+    'session_message_secrets', 'session_message_documents', 'session_room_statuses'
   )
 ORDER BY c.relname;
 
@@ -125,7 +125,7 @@ ORDER BY tablename;
 | 所有者フィールドのサーバー解決 | 募集 / 応募 / 予定 / プロフィール / キャラ作成 |
 | R2 MIME・拡張子・5MB・type 制限 | `/api/upload` |
 | Discord テストWebhook切替 | `DISCORD_USE_TEST_WEBHOOK` + `DISCORD_TEST_WEBHOOK_URL` |
-| セッションルーム参加者判定・秘匿分離 | `/api/session_rooms*`（Issue #7）。SQL: `docs/sql/session-room-2026-12.sql.md` |
+| セッションルーム参加者判定・秘匿分離 | `/api/session-rooms*`（Issue #7/#19）。SQL: `docs/sql/session-room-2026-12.sql.md` |
 | legacy `worker/worker.js` | 非デプロイスタブ（`wrangler.toml` は `index.js`）。詳細は [`legacy-api-retirement.md`](./legacy-api-retirement.md) |
 
 ## 7. 四半期煙テスト

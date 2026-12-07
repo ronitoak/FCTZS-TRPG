@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
+    type: "improvement",
+    title: "セッションルーム基盤を決定版定義へ揃えた",
+    detail: "資料メッセージ・隠し system・シーン切替 RPC・close 終端・発言 2000 字・ステータス membership など Issue #19 の必須修正と命名統一を反映した。部屋画面・ダイス UI は後続チケット。"
+  },
+  {
+    date: "2026-12-07",
     type: "fix",
     title: "ステータス／パラメータと能力値ミラーの同期を整理した",
     detail: "編集可能パラメータの正本を character_status_params に揃え、attributes 保存で既存 params を洗い替えないようにしました。パラメータ削除は attributes へ伝播し、同期時に感情値を null で潰しません。"

@@ -3192,6 +3192,30 @@ dialog.modal::backdrop {
   font-size: 0.95rem;
 }
 
+.user-guide section > h2:not(:first-child) {
+  margin-top: 2rem;
+}
+
+.user-guide table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0 1rem;
+  font-size: 0.95rem;
+}
+
+.user-guide th,
+.user-guide td {
+  border: 1px solid var(--border-color, #e2e8f0);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.user-guide th {
+  background: #f8f9fa;
+  font-weight: 600;
+}
+
 .user-guide .tools-prototype-warn {
   text-align: left;
   font-size: 1rem;
@@ -4520,6 +4544,19 @@ body.session-room-page {
   text-decoration: none;
   font-size: 14px;
   white-space: nowrap;
+}
+
+.session-room-header .tools-back,
+.session-room-gate .tools-back {
+  margin-bottom: 0;
+  color: #cbbfff;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.session-room-gate .tools-back {
+  display: inline-block;
+  margin-bottom: 12px;
 }
 
 .session-room-title {

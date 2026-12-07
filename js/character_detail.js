@@ -7,11 +7,15 @@ let currentCharData = null;
 let currentSkillRows = null;
 let currentSystemAttrs = [];
 let currentCharAttrsMap = new Map();
+let currentStatusParamsLists = { statuses: [], params: [] };
+let currentStatusParamsStored = false;
 let allScenarios = [];
 let currentCharacterScenarios = [];
 let characterDetailAuthDone = false;
 let characterDetailCommentsMounted = false;
 let characterSystemNoteBound = false;
+
+const CSP = () => window.CharacterStatusParams || null;
 
 async function refreshCharacterDetail() {
   Utils.closeOpenDialogs();
@@ -268,6 +272,36 @@ function formatBldParam(bld) {
   return String(bld);
 }
 
+function findStatusValue(label) {
+  const row = (currentStatusParamsLists?.statuses || []).find((s) => s.label === label);
+  return row ? toIntOrNull(row.value) : null;
+}
+
+function findParamValue(label) {
+  const row = (currentStatusParamsLists?.params || []).find((p) => p.label === label);
+  return row ? toIntOrNull(row.value) : null;
+}
+
+function applyStoredStatusParamsToCcfolia(data) {
+  const lists = currentStatusParamsLists;
+  if (!lists) return false;
+  const hasStored = (lists.statuses && lists.statuses.length) || (lists.params && lists.params.length);
+  if (!hasStored || !currentStatusParamsStored) return false;
+  data.status = (lists.statuses || []).map((s) => ({
+    label: s.label,
+    value: toIntOrNull(s.value) ?? 0,
+    max: toIntOrNull(s.max) ?? toIntOrNull(s.value) ?? 0
+  }));
+  data.params = (lists.params || []).map((p) => {
+    // CoC7 BLD は従来どおり符号付き文字列で出す。
+    if (p.label === "BLD") {
+      return { label: "BLD", value: formatBldParam(toIntOrNull(p.value) ?? 0) };
+    }
+    return { label: p.label, value: String(toIntOrNull(p.value) ?? 0) };
+  });
+  return true;
+}
+
 // ココフォリアの取込契約を壊さないよう、画面表示用データから専用形式を明示的に組み立てる。
 function generateCcfoliaData() {
   const c = currentCharData;
@@ -295,7 +329,13 @@ function generateCcfoliaData() {
     EDU: toIntOrNull(c.ability_edu),
   };
 
-  const cocStat = (key) => abilities[key] ?? getAttrInt(key);
+  // 移行済みなら保存値を優先。未移行時は従来どおり能力値から算出する。
+  const usedStored = applyStoredStatusParamsToCcfolia(data);
+  const cocStat = (key) => {
+    const fromParam = findParamValue(key);
+    if (fromParam != null) return fromParam;
+    return abilities[key] ?? getAttrInt(key);
+  };
 
   if (c.system === "CoC6" || c.system === "クトゥルフ神話TRPG(6版)") {
     const dex = cocStat("DEX");
@@ -308,18 +348,22 @@ function generateCcfoliaData() {
 
     data.initiative = dex;
 
-    const hp = Math.ceil((con + siz) / 2);
-    const mp = pow;
-    const san = pow * 5;
+    if (!usedStored) {
+      const hp = Math.ceil((con + siz) / 2);
+      const mp = pow;
+      const san = pow * 5;
 
-    data.status.push({ label: "HP", value: hp, max: hp });
-    data.status.push({ label: "MP", value: mp, max: mp });
-    data.status.push({ label: "SAN", value: san, max: san });
+      data.status.push({ label: "HP", value: hp, max: hp });
+      data.status.push({ label: "MP", value: mp, max: mp });
+      data.status.push({ label: "SAN", value: san, max: san });
+
+      const keys = ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"];
+      keys.forEach(k => {
+        data.params.push({ label: k, value: String(cocStat(k)) });
+      });
+    }
 
     const keys = ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"];
-    keys.forEach(k => {
-      data.params.push({ label: k, value: String(cocStat(k)) });
-    });
 
     const sum = str + siz;
     let db = "0";
@@ -360,39 +404,54 @@ function generateCcfoliaData() {
     const siz = cocStat("SIZ");
     const int = cocStat("INT");
     const edu = cocStat("EDU");
-    const luck = toIntOrNull(resolveAttrEntry("LUCK")?.value_int)
+    const luck = findStatusValue("幸運")
+      ?? toIntOrNull(resolveAttrEntry("LUCK")?.value_int)
       ?? toIntOrNull(resolveAttrEntry("幸運")?.value_int);
 
     data.initiative = dex;
 
-    const hp = Math.floor((con + siz) / 10);
-    const mp = Math.floor(pow / 5);
-    const san = pow;
+    const sum = str + siz;
+    let bld = findParamValue("BLD");
+    let db = "0";
+    if (bld == null) {
+      if (sum >= 2 && sum <= 64) { bld = -2; }
+      else if (sum >= 65 && sum <= 84) { bld = -1; }
+      else if (sum >= 85 && sum <= 124) { bld = 0; }
+      else if (sum >= 125 && sum <= 164) { bld = 1; }
+      else if (sum >= 165 && sum <= 204) { bld = 2; }
+      else if (sum >= 205 && sum <= 284) { bld = 3; }
+      else if (sum >= 285 && sum <= 364) { bld = 4; }
+      else { bld = 0; }
+    }
+    if (sum >= 2 && sum <= 64) db = "-2";
+    else if (sum >= 65 && sum <= 84) db = "-1";
+    else if (sum >= 85 && sum <= 124) db = "0";
+    else if (sum >= 125 && sum <= 164) db = "+1d4";
+    else if (sum >= 165 && sum <= 204) db = "+1d6";
+    else if (sum >= 205 && sum <= 284) db = "+2d6";
+    else if (sum >= 285 && sum <= 364) db = "+3d6";
 
-    data.status.push({ label: "HP", value: hp, max: hp });
-    data.status.push({ label: "MP", value: mp, max: mp });
-    data.status.push({ label: "SAN", value: san, max: san });
-    if (luck != null) {
-      data.status.push({ label: "幸運", value: luck, max: luck });
+    if (!usedStored) {
+      const hp = Math.floor((con + siz) / 10);
+      const mp = Math.floor(pow / 5);
+      const san = pow;
+
+      data.status.push({ label: "HP", value: hp, max: hp });
+      data.status.push({ label: "MP", value: mp, max: mp });
+      data.status.push({ label: "SAN", value: san, max: san });
+      if (luck != null) {
+        data.status.push({ label: "幸運", value: luck, max: luck });
+      }
+
+      const keysSeed = ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"];
+      keysSeed.forEach(k => {
+        data.params.push({ label: k, value: String(cocStat(k)) });
+      });
+      data.params.push({ label: "BLD", value: formatBldParam(bld) });
+      data.params.push({ label: "MOV", value: String(calcCoc7Mov(str, dex, siz)) });
     }
 
-    const sum = str + siz;
-    let bld = 0;
-    let db = "0";
-    if (sum >= 2 && sum <= 64) { bld = -2; db = "-2"; }
-    else if (sum >= 65 && sum <= 84) { bld = -1; db = "-1"; }
-    else if (sum >= 85 && sum <= 124) { bld = 0; db = "0"; }
-    else if (sum >= 125 && sum <= 164) { bld = 1; db = "+1d4"; }
-    else if (sum >= 165 && sum <= 204) { bld = 2; db = "+1d6"; }
-    else if (sum >= 205 && sum <= 284) { bld = 3; db = "+2d6"; }
-    else if (sum >= 285 && sum <= 364) { bld = 4; db = "+3d6"; }
-
     const keys = ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"];
-    keys.forEach(k => {
-      data.params.push({ label: k, value: String(cocStat(k)) });
-    });
-    data.params.push({ label: "BLD", value: formatBldParam(bld) });
-    data.params.push({ label: "MOV", value: String(calcCoc7Mov(str, dex, siz)) });
 
     const commands = [];
     commands.push(`CC<={SAN} 【正気度ロール】`);
@@ -421,24 +480,26 @@ function generateCcfoliaData() {
 
   } else if (c.system === "エモクロアTRPG" || c.system === "ガイアケアTRPG") {
     const isGaia = c.system === "ガイアケアTRPG";
-    const body = getAttrInt("身体");
-    const spirit = getAttrInt("精神");
-    const intellect = getAttrInt("知力");
+    const body = findParamValue("身体") ?? getAttrInt("身体");
+    const spirit = findParamValue("精神") ?? getAttrInt("精神");
+    const intellect = findParamValue("知力") ?? getAttrInt("知力");
 
     data.initiative = body;
     data.memo = buildEmokloreResonanceMemo(c);
 
-    const hp = body + 10;
-    const mp = spirit + intellect;
-    data.status.push({ label: "HP", value: hp, max: hp });
-    data.status.push({ label: "MP", value: mp, max: mp });
-    data.status.push({ label: "共鳴", value: 1, max: 9 });
+    if (!usedStored) {
+      const hp = body + 10;
+      const mp = spirit + intellect;
+      data.status.push({ label: "HP", value: hp, max: hp });
+      data.status.push({ label: "MP", value: mp, max: mp });
+      data.status.push({ label: "共鳴", value: 1, max: 9 });
 
-    // 参照JSONに合わせた params 順（ガイアは運勢の代わりに真価）
-    const paramKeys = isGaia
-      ? ["身体", "器用", "精神", "五感", "知力", "魅力", "社会", "真価"]
-      : ["身体", "器用", "精神", "五感", "知力", "魅力", "社会", "運勢"];
-    paramKeys.forEach(k => data.params.push({ label: k, value: String(getAttrInt(k)) }));
+      // 参照JSONに合わせた params 順（ガイアは運勢の代わりに真価）
+      const paramKeys = isGaia
+        ? ["身体", "器用", "精神", "五感", "知力", "魅力", "社会", "真価"]
+        : ["身体", "器用", "精神", "五感", "知力", "魅力", "社会", "運勢"];
+      paramKeys.forEach(k => data.params.push({ label: k, value: String(findParamValue(k) ?? getAttrInt(k)) }));
+    }
 
     const commands = [];
     commands.push(`{共鳴}DM<={強度} 〈∞共鳴〉`);
@@ -527,6 +588,7 @@ async function main() {
     const editBtn = `<button id="btn-open-char-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem;">編集</button>`;
     const skillsEditBtn = `<button id="btn-open-skills-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">編集</button>`;
     const paramsEditBtn = `<button id="btn-open-params-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">編集</button>`;
+    const statusParamsEditBtn = `<button id="btn-open-status-params-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">編集</button>`;
     const emotionsEditBtn = `<button id="btn-open-emotions-edit" class="btn-secondary" style="padding: 2px 8px; font-size: 0.8rem; margin-left: 10px;">編集</button>`;
 
     const charactersSafe = Array.isArray(characters) ? characters : [];
@@ -556,15 +618,19 @@ async function main() {
     currentCharData = c;
     currentSkillRows = Array.isArray(skillRows) ? skillRows : [];
 
-    const [systemAttrDefs, characterAttrRows] = await Promise.all([
+    const [systemAttrDefs, characterAttrRows, statusParamRows] = await Promise.all([
       Utils.apiGet(`system_attributes?system=${encodeURIComponent(c.system ?? "")}`).catch(() => []),
       Utils.apiGet(`character_attributes?character_id=${encodeURIComponent(id)}`).catch(() => []),
+      Utils.apiGet(`character_status_params?character_id=${encodeURIComponent(id)}`).catch(() => []),
     ]);
 
     const sysDefsSafe = Array.isArray(systemAttrDefs) ? systemAttrDefs : [];
     const attrMap = buildCharacterAttributeMap(characterAttrRows);
     currentSystemAttrs = sysDefsSafe;
     currentCharAttrsMap = attrMap;
+
+    // 汎用 status/params: 保存行があれば正本。無ければ旧データからシードし、可能なら遅延移行する。
+    await ensureStatusParamsLoaded(c, characterAttrRows, sysDefsSafe, statusParamRows);
 
     const hasGeneric = sysDefsSafe.length > 0;
     const src = Utils.getCharacterImagePath(c.id, c.image_url);
@@ -634,7 +700,7 @@ async function main() {
     root.innerHTML = `
       ${buildCharacterHeaderHtml(c)}
       ${buildCharacterTopHtml(c, src, fallback, profileRowsHtml, editBtn)}
-      ${buildCharacterBottomHtml(c, hasGeneric, sysDefsSafe, attrMap, abilities, skillEntries, memo, paramsEditBtn, emotionsEditBtn, skillsEditBtn)}
+      ${buildCharacterBottomHtml(c, hasGeneric, sysDefsSafe, attrMap, abilities, skillEntries, memo, paramsEditBtn, emotionsEditBtn, skillsEditBtn, statusParamsEditBtn)}
       <section class="character-detail-scenarios">
         <h2 class="character-detail-h2">通過シナリオ</h2>
         ${passedHtml}
@@ -704,12 +770,170 @@ function appendAttrInput(container, def, value, inputType, inputName) {
 async function saveAttributes(payload) {
     try {
         await Utils.apiPost("character_attributes", payload);
+        // 能力値変更後は派生ステータスの最大値を再計算し、status/params 正本へ反映する。
+        await syncStatusParamsAfterAttributeSave(payload);
         Utils.showToast("更新しました", "success");
         await refreshCharacterDetail();
     } catch (err) {
         console.error(err);
         Utils.showToast("更新に失敗しました: " + err.message, "error");
     }
+}
+
+async function ensureStatusParamsLoaded(character, attrRows, systemAttrDefs, statusParamRows) {
+  const mod = CSP();
+  if (!mod) {
+    currentStatusParamsLists = { statuses: [], params: [] };
+    currentStatusParamsStored = false;
+    return;
+  }
+  const stored = mod.normalizeRows(statusParamRows);
+  if (stored.statuses.length || stored.params.length) {
+    currentStatusParamsLists = stored;
+    currentStatusParamsStored = true;
+    return;
+  }
+
+  const seeded = mod.listsFromCharacter({
+    character,
+    attrRows: Array.isArray(attrRows) ? attrRows : [],
+    systemAttrDefs: Array.isArray(systemAttrDefs) ? systemAttrDefs : []
+  });
+  currentStatusParamsLists = seeded;
+  currentStatusParamsStored = false;
+
+  if (!seeded.statuses.length && !seeded.params.length) return;
+
+  // 所有者のみ遅延移行（書き込み権限がある場合）。失敗しても表示はシード値のまま。
+  try {
+    await saveStatusParamsLists(character.id, seeded, { quiet: true });
+    currentStatusParamsStored = true;
+  } catch (err) {
+    console.warn("status/params の遅延移行に失敗しました（表示のみ）", err);
+  }
+}
+
+async function saveStatusParamsLists(characterId, lists, options = {}) {
+  const mod = CSP();
+  if (!mod) throw new Error("CharacterStatusParams が読み込まれていません");
+  const rows = mod.rowsFromLists(characterId, lists);
+  await Utils.apiDelete(mod.ENDPOINT, `character_id=eq.${encodeURIComponent(characterId)}`);
+  if (rows.length > 0) {
+    await Utils.apiPost(mod.ENDPOINT, rows);
+  }
+  currentStatusParamsLists = {
+    statuses: (lists.statuses || []).map((s) => ({ ...s })),
+    params: (lists.params || []).map((p) => ({ ...p }))
+  };
+  currentStatusParamsStored = true;
+  if (!options.quiet) {
+    Utils.showToast("ステータス／パラメータを保存しました", "success");
+  }
+}
+
+async function syncStatusParamsAfterAttributeSave(attrPayload) {
+  const mod = CSP();
+  if (!mod || !currentCharData) return;
+  const rows = Array.isArray(attrPayload) ? attrPayload : [];
+  // 感情のみの更新では params を触らない。
+  const intRows = rows.filter((r) => r && Object.prototype.hasOwnProperty.call(r, "value_int"));
+  if (intRows.length === 0) return;
+
+  const abilities = {};
+  for (const r of intRows) {
+    if (!r.key) continue;
+    abilities[String(r.key)] = toIntOrNull(r.value_int);
+    // 表示ラベル解決用に現行マップも混ぜる。
+  }
+  for (const [k, v] of currentCharAttrsMap.entries()) {
+    if (abilities[k] == null && v?.value_int != null) abilities[k] = toIntOrNull(v.value_int);
+  }
+  for (const r of intRows) {
+    const def = currentSystemAttrs.find((d) => String(d.key) === String(r.key));
+    if (def?.label) abilities[def.label] = toIntOrNull(r.value_int);
+  }
+
+  let lists;
+  if (currentStatusParamsStored) {
+    // 既存 params を能力値で更新し、派生ステータスを再計算。
+    const nextParams = (currentStatusParamsLists.params || []).map((p) => {
+      if (Object.prototype.hasOwnProperty.call(abilities, p.label) && abilities[p.label] != null) {
+        return { label: p.label, value: abilities[p.label] };
+      }
+      const upper = String(p.label).toUpperCase();
+      if (Object.prototype.hasOwnProperty.call(abilities, upper) && abilities[upper] != null) {
+        return { label: p.label, value: abilities[upper] };
+      }
+      return { ...p };
+    });
+    lists = mod.recalculateDerivedStatuses(currentCharData.system, {
+      statuses: currentStatusParamsLists.statuses,
+      params: nextParams
+    });
+  } else {
+    lists = mod.deriveLegacyLists({
+      system: currentCharData.system,
+      abilities,
+      genericParams: currentSystemAttrs
+        .filter((d) => d?.kind === "int" && d?.label)
+        .map((d) => ({
+          label: d.label,
+          value: abilities[d.label] ?? abilities[d.key] ?? abilities[String(d.key).toUpperCase()] ?? 0
+        }))
+    });
+  }
+
+  try {
+    await saveStatusParamsLists(currentCharData.id, lists, { quiet: true });
+  } catch (err) {
+    console.warn("能力値変更に伴う status/params 同期に失敗:", err);
+  }
+}
+
+function renderStatusParamsChips(items, isStatus) {
+  if (!items || items.length === 0) {
+    return `<p class="character-detail-muted">未登録</p>`;
+  }
+  const chips = items.map((it) => {
+    const val = isStatus && it.max != null ? `${it.value} / ${it.max}` : String(it.value);
+    return `<span class="character-detail-chip"><span class="character-detail-chip-key">${Utils.escapeHtml(String(it.label))}</span><span class="character-detail-chip-val">${Utils.escapeHtml(val)}</span></span>`;
+  }).join("");
+  return `<div class="character-detail-chips">${chips}</div>`;
+}
+
+function appendStatusParamEditRow(container, kind, item) {
+  const div = document.createElement("div");
+  div.className = "status-param-edit-row";
+  div.dataset.kind = kind;
+  div.style = "display:flex; gap:8px; margin-bottom:8px; align-items:center;";
+  const maxInput = kind === "status"
+    ? `<input type="number" name="sp_max" class="form-control" placeholder="最大値" value="${item?.max ?? ""}" style="flex:1;">`
+    : "";
+  div.innerHTML = `
+    <input type="text" name="sp_label" class="form-control" placeholder="ラベル" value="${Utils.escapeHtml(String(item?.label ?? ""))}" style="flex:2;">
+    <input type="number" name="sp_value" class="form-control" placeholder="${kind === "status" ? "現在値" : "値"}" value="${item?.value ?? ""}" style="flex:1;">
+    ${maxInput}
+    <button type="button" class="btn-delete-sp-row" style="background:none; border:none; color:var(--danger-color); cursor:pointer; font-size:1.2rem;">×</button>
+  `;
+  div.querySelector(".btn-delete-sp-row").onclick = () => div.remove();
+  container.appendChild(div);
+}
+
+function collectStatusParamEditorRows(container, kind) {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll(`.status-param-edit-row[data-kind="${kind}"]`))
+    .map((row) => {
+      const item = {
+        label: row.querySelector('[name="sp_label"]')?.value ?? "",
+        value: row.querySelector('[name="sp_value"]')?.value ?? ""
+      };
+      if (kind === "status") {
+        const maxRaw = row.querySelector('[name="sp_max"]')?.value ?? "";
+        item.max = maxRaw === "" ? null : maxRaw;
+      }
+      return item;
+    })
+    .filter((it) => String(it.label).trim() !== "");
 }
 
 function buildCharacterAttributeMap(rows) {
@@ -850,6 +1074,30 @@ document.addEventListener('click', async (e) => {
         document.getElementById('edit-params-modal')?.close();
     }
 
+    // 4b. 汎用ステータス／パラメータ編集（追加・削除・ラベル変更）
+    if (e.target.id === 'btn-open-status-params-edit') {
+        const sContainer = document.getElementById('edit-statuses-container');
+        const pContainer = document.getElementById('edit-status-params-container');
+        if (sContainer && pContainer) {
+          sContainer.innerHTML = '';
+          pContainer.innerHTML = '';
+          (currentStatusParamsLists.statuses || []).forEach((s) => appendStatusParamEditRow(sContainer, 'status', s));
+          (currentStatusParamsLists.params || []).forEach((p) => appendStatusParamEditRow(pContainer, 'param', p));
+        }
+        document.getElementById('edit-status-params-modal')?.showModal();
+    }
+    if (e.target.id === 'btn-close-status-params-edit') {
+        document.getElementById('edit-status-params-modal')?.close();
+    }
+    if (e.target.id === 'btn-add-status-row') {
+        document.getElementById('edit-statuses-container')
+          && appendStatusParamEditRow(document.getElementById('edit-statuses-container'), 'status', null);
+    }
+    if (e.target.id === 'btn-add-status-param-row') {
+        document.getElementById('edit-status-params-container')
+          && appendStatusParamEditRow(document.getElementById('edit-status-params-container'), 'param', null);
+    }
+
     // 5. 共鳴感情編集モーダル展開
     if (e.target.id === 'btn-open-emotions-edit') {
         const container = document.getElementById('edit-emotions-container');
@@ -964,6 +1212,43 @@ document.getElementById('edit-params-form')?.addEventListener('submit', async (e
     await saveAttributes(payload);
 });
 
+document.getElementById('edit-status-params-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentCharData) return;
+    const mod = CSP();
+    let lists = {
+      statuses: collectStatusParamEditorRows(document.getElementById('edit-statuses-container'), 'status'),
+      params: collectStatusParamEditorRows(document.getElementById('edit-status-params-container'), 'param')
+    };
+    // パラメータ編集後は派生ステータスの max を再計算（手動で触った現在値の意図は維持）。
+    if (mod) {
+      lists = mod.recalculateDerivedStatuses(currentCharData.system, lists);
+    }
+    try {
+      await saveStatusParamsLists(currentCharData.id, lists);
+      // 既知能力キーは character_attributes へも同期して旧経路を維持する。
+      if (mod) {
+        const syncRows = mod.attributeSyncFromParams(
+          currentCharData.id,
+          currentCharData.system,
+          lists.params
+        );
+        if (syncRows.length) {
+          await Utils.apiPost("character_attributes", syncRows);
+        }
+      }
+      document.getElementById('edit-status-params-modal')?.close();
+      await refreshCharacterDetail();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(
+        "保存に失敗しました: " + err.message
+        + "（character_status_params の SQL / Worker が未適用の可能性があります）",
+        "error"
+      );
+    }
+});
+
     const systemSelect = document.getElementById("edit-character-system");
     if (systemSelect && !characterSystemNoteBound) {
       characterSystemNoteBound = true;
@@ -1021,10 +1306,22 @@ function buildCharacterTopHtml(c, src, fallback, profileRowsHtml, editBtn) {
   `;
 }
 
-function buildCharacterBottomHtml(c, hasGeneric, sysDefsSafe, attrMap, abilities, skillEntries, memo, paramsEditBtn, emotionsEditBtn, skillsEditBtn) {
-  const paramsHtml = hasGeneric
-    ? renderGenericAttributes(c.system, sysDefsSafe, attrMap, "int")
-    : (Object.keys(abilities).length ? `<div class="character-detail-chips">${Object.entries(abilities).map(([k, v]) => `<span class="character-detail-chip"><span class="character-detail-chip-key">${Utils.escapeHtml(k)}</span><span class="character-detail-chip-val">${Utils.escapeHtml(String(v))}</span></span>`).join("")}</div>` : `<p class="character-detail-muted">未登録</p>`);
+function buildCharacterBottomHtml(c, hasGeneric, sysDefsSafe, attrMap, abilities, skillEntries, memo, paramsEditBtn, emotionsEditBtn, skillsEditBtn, statusParamsEditBtn) {
+  // 能力値表示: 移行済み params があればそれを正とし、未移行時は従来の attributes / ability_* 表示。
+  const migratedParams = currentStatusParamsLists?.params || [];
+  const paramsHtml = migratedParams.length
+    ? renderStatusParamsChips(migratedParams, false)
+    : (hasGeneric
+      ? renderGenericAttributes(c.system, sysDefsSafe, attrMap, "int")
+      : (Object.keys(abilities).length ? `<div class="character-detail-chips">${Object.entries(abilities).map(([k, v]) => `<span class="character-detail-chip"><span class="character-detail-chip-key">${Utils.escapeHtml(k)}</span><span class="character-detail-chip-val">${Utils.escapeHtml(String(v))}</span></span>`).join("")}</div>` : `<p class="character-detail-muted">未登録</p>`));
+
+  const statuses = currentStatusParamsLists?.statuses || [];
+  const statusHtml = `
+    <article class="character-detail-panel">
+      <h2 class="character-detail-h2">ステータス${statusParamsEditBtn || ""}</h2>
+      ${renderStatusParamsChips(statuses, true)}
+      ${currentStatusParamsStored ? "" : `<p class="character-detail-muted">※ 未移行のため旧データから換算した値です。編集保存で汎用構造へ移行します。</p>`}
+    </article>`;
 
   const emotionHtml = (hasGeneric && (c.system === "エモクロアTRPG" || c.system === "ガイアケアTRPG"))
     ? `<article class="character-detail-panel character-detail-emotions">
@@ -1041,13 +1338,16 @@ function buildCharacterBottomHtml(c, hasGeneric, sysDefsSafe, attrMap, abilities
     ? `<p class="character-detail-memo">${Utils.renderMultilineText(memo)}</p>`
     : `<p class="character-detail-muted">未登録</p>`;
 
+  // 能力値: システムマスタに沿った従来編集。パラメータ自由編集はステータス編集ダイアログで行う。
   return `
     <section class="character-detail-bottom">
       <div class="character-detail-panels">
         <div class="character-detail-tripanel">
+          ${statusHtml}
           <article class="character-detail-panel">
-            <h2 class="character-detail-h2">能力値${paramsEditBtn}</h2>
+            <h2 class="character-detail-h2">能力値／パラメータ${paramsEditBtn}</h2>
             ${paramsHtml}
+            <p class="character-detail-muted" style="margin-top:8px;font-size:0.8rem;">自由ラベルの追加・削除は「ステータス」の編集から行えます。マスタ固定の能力値変更はこちらの編集です。</p>
           </article>
           ${emotionHtml}
           <article class="character-detail-panel">

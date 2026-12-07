@@ -29,6 +29,16 @@
 | character_attributes       | value_emotion             | 4         | USER-DEFINED             | YES         | table | emotion enum                  |
 | character_attributes       | updated_at                | 5         | timestamp with time zone | NO          | table |                               |
 | character_attributes       | user_id                   | 6         | uuid                     | YES         | table | 所有者                           |
+| character_status_params    | id                        | 1         | uuid                     | NO          | table | PK                            |
+| character_status_params    | character_id              | 2         | text                     | NO          | table | 親: characters.id              |
+| character_status_params    | kind                      | 3         | text                     | NO          | table | status \| param               |
+| character_status_params    | label                     | 4         | text                     | NO          | table | 自由ラベル                        |
+| character_status_params    | value                     | 5         | integer                  | NO          | table | 現在値または値                     |
+| character_status_params    | max_value                 | 6         | integer                  | YES         | table | status の最大値                  |
+| character_status_params    | sort_order                | 7         | integer                  | NO          | table | 表示順                          |
+| character_status_params    | user_id                   | 8         | uuid                     | YES         | table | 作成者                           |
+| character_status_params    | created_at                | 9         | timestamp with time zone | NO          | table |                               |
+| character_status_params    | updated_at                | 10        | timestamp with time zone | NO          | table |                               |
 | character_last_session     | character_id              | 1         | text                     | YES         | view  | run_characters接合版             |
 | character_last_session     | last_session_start        | 2         | timestamp with time zone | YES         | view  |                               |
 | character_scenarios        | character_id              | 1         | text                     | NO          | table | PK複合                          |

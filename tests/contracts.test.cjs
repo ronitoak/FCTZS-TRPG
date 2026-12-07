@@ -59,6 +59,7 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/system_skill_bases",
     "/api/character_skill_list",
     "/api/character_attributes",
+    "/api/character_status_params",
     "/api/posts",
     "/api/impressions",
     "/api/impressions/feed",
@@ -98,6 +99,13 @@ test("Workerは退役した一覧APIを410で明示する", () => {
   assert.match(workerSource, /Use GET \/api\/scenario_summary/);
   assert.match(workerSource, /Use GET \/api\/sessions/);
   assert.match(workerSource, /character_attributes/);
+  assert.match(workerSource, /character_status_params/);
+});
+
+test("Workerは汎用ステータス／パラメータAPIを公開する", () => {
+  assert.match(workerSource, /characterStatusParams:\s*"character_status_params"/);
+  assert.match(workerSource, /\/api\/character_status_params/);
+  assert.match(workerSource, /status_params:\s*statusParams/);
 });
 
 test("Workerは詳細画面向けのID scope queryを維持する", () => {

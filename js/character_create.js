@@ -510,6 +510,33 @@ Utils.domReady(async () => {
             }
         });
 
+        // 登録時に汎用ステータス／パラメータを計算して同梱する（Issue #6）。
+        const csp = window.CharacterStatusParams;
+        if (csp) {
+            const abilities = {};
+            for (const a of payload.attributes) {
+                if (!a || a.value_int == null) continue;
+                abilities[a.key] = a.value_int;
+                // 日本語ラベル（エモクロア等）は入力欄の label から拾う。
+                const input = dynamicContainer.querySelector(`[name="attr_${String(a.key).toLowerCase()}"]`);
+                const labelText = input?.closest(".attr-input-item")?.querySelector("label")?.textContent?.trim();
+                if (labelText) abilities[labelText] = a.value_int;
+            }
+            const luckInput = dynamicContainer.querySelector('[name="attr_luck"], [name="attr_LUCK"], [name="attr_幸運"]');
+            if (luckInput && luckInput.value !== "") {
+                abilities.LUCK = parseInt(luckInput.value, 10);
+                abilities["幸運"] = abilities.LUCK;
+            }
+            const lists = csp.deriveLegacyLists({
+                system: systemSelect.value,
+                abilities,
+                genericParams: Object.keys(abilities)
+                    .filter((k) => !csp.COC_ABILITY_KEYS.includes(k) && k !== "LUCK" && k !== "幸運")
+                    .map((k) => ({ label: k, value: abilities[k] }))
+            });
+            payload.status_params = csp.rowsFromLists("pending", lists).map(({ character_id, ...rest }) => rest);
+        }
+
         try {
             const result = await Utils.apiPost("character_full", payload);
             const row = Array.isArray(result) ? result[0] : result;

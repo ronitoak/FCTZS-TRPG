@@ -26,6 +26,7 @@ players ──┬── player_profiles
           │     (推し / GM可能 / 部活外通過)
           ├── player_availability
           └── characters ──┬── character_attributes
+                           ├── character_status_params
                            ├── character_skills
                            └── character_scenarios ── scenarios
                                                         │
@@ -72,7 +73,8 @@ posts     … なりきりチャット投稿
 | **player_profiles** | アイコン・自己紹介・志向・ティア・推し・GM可能・部活外通過 |
 | **player_availability** | 日付×時間帯の空き状況 |
 | **characters** | キャラクター本体（`player_id`=所有者、`user_id`=作成者） |
-| **character_attributes** | 能力値・感情などキー値属性 |
+| **character_attributes** | 能力値・感情などキー値属性（技能・感情・旧フォールバック用） |
+| **character_status_params** | 汎用ステータス（label/value/max）とパラメータ（label/value）。項目数・ラベル可変。SQL: `docs/sql/character_status_params-2026-12.sql.md` |
 | **character_skills** | スキル値 |
 | **character_scenarios** | キャラが関わったシナリオ |
 | **scenarios** | シナリオマスタ（傾向・人数・所要時間など） |

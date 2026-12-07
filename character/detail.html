@@ -136,6 +136,26 @@
       </div>
     </dialog>
 
+    <!-- 汎用ステータス／パラメータ編集：項目の追加・削除・ラベル変更 -->
+    <dialog id="edit-status-params-modal" class="modal">
+      <div class="modal-content" style="max-width: 560px;">
+        <h3>ステータス／パラメータの編集</h3>
+        <form id="edit-status-params-form">
+          <h4 style="margin: 12px 0 6px;">ステータス（ラベル / 現在値 / 最大値）</h4>
+          <div id="edit-statuses-container"></div>
+          <button type="button" id="btn-add-status-row" class="btn-secondary" style="width: 100%;">+ ステータスを追加</button>
+          <h4 style="margin: 16px 0 6px;">パラメータ（ラベル / 値）</h4>
+          <div id="edit-status-params-container"></div>
+          <button type="button" id="btn-add-status-param-row" class="btn-secondary" style="width: 100%;">+ パラメータを追加</button>
+          <p class="u-muted" style="margin-top: 8px; font-size: 0.85rem;">保存時、派生ステータスの最大値はパラメータから再計算されます。現在値は減った量を維持します（SAN 等は現在値を維持）。</p>
+          <div class="modal-actions" style="margin-top: 20px;">
+            <button type="submit" class="btn-primary">保存</button>
+            <button type="button" id="btn-close-status-params-edit" class="btn-secondary">キャンセル</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
     <!-- 共鳴感情編集モーダル：edit-emotions-container に感情入力を動的生成 -->
     <dialog id="edit-emotions-modal" class="modal">
       <div class="modal-content" style="max-width: 500px;">
@@ -180,6 +200,7 @@
     <script src="../js/site-config.js"></script>
     <script src="../js/utils.js"></script>
     <script src="../js/comments.js"></script>
+    <script src="../js/character_status_params.js"></script>
     <script src="../js/character_detail.js"></script>
 </body>
 </html>

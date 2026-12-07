@@ -44,16 +44,17 @@ test("rowsFromLists -> normalizeRows で往復できる（任意ラベル・任�
   assert.deepEqual(CSP.normalizeRows(rows), lists);
 });
 
-test("deriveLegacyLists CoC6: HP/MP/SAN は既存ココフォリア計算と一致する", () => {
+test("deriveLegacyLists CoC6: HP/MP は従来どおり、SAN max は 99−神話", () => {
   const lists = CSP.deriveLegacyLists({
     system: "CoC6",
     abilities: { STR: 50, CON: 60, POW: 55, DEX: 40, APP: 45, SIZ: 65, INT: 70, EDU: 80 }
   });
-  // HP = ceil((60+65)/2) = 63, MP = POW = 55, SAN = POW*5 = 275
+  // HP = ceil((60+65)/2) = 63, MP = POW = 55
+  // SAN max = 99−0 = 99、現在値シード = min(POW*5, max) = min(275, 99) = 99
   assert.deepEqual(lists.statuses, [
     { label: "HP", value: 63, max: 63 },
     { label: "MP", value: 55, max: 55 },
-    { label: "SAN", value: 275, max: 275 }
+    { label: "SAN", value: 99, max: 99 }
   ]);
   assert.deepEqual(
     lists.params.map((p) => p.label),
@@ -61,21 +62,50 @@ test("deriveLegacyLists CoC6: HP/MP/SAN は既存ココフォリア計算と一�
   );
 });
 
-test("deriveLegacyLists CoC7: HP/MP/SAN・幸運・BLD・MOV が既存計算と一致する", () => {
+test("deriveLegacyLists CoC7: HP/MP・幸運・BLD・MOV は従来どおり、SAN max は 99−神話", () => {
   const lists = CSP.deriveLegacyLists({
     system: "CoC7",
     abilities: { STR: 50, CON: 60, POW: 55, DEX: 40, APP: 45, SIZ: 65, INT: 70, EDU: 80, LUCK: 45 }
   });
-  // HP = floor((60+65)/10) = 12, MP = floor(55/5) = 11, SAN = 55
+  // HP = floor((60+65)/10) = 12, MP = floor(55/5) = 11
+  // SAN max = 99、現在値シード = min(POW, max) = 55
   assert.deepEqual(lists.statuses.slice(0, 3), [
     { label: "HP", value: 12, max: 12 },
     { label: "MP", value: 11, max: 11 },
-    { label: "SAN", value: 55, max: 55 }
+    { label: "SAN", value: 55, max: 99 }
   ]);
   assert.deepEqual(lists.statuses[3], { label: "幸運", value: 45, max: 45 });
   // STR+SIZ = 115 -> BLD 0, STR<SIZ かつ DEX < SIZ -> MOV 8
   assert.deepEqual(lists.params.at(-2), { label: "BLD", value: 0 });
   assert.deepEqual(lists.params.at(-1), { label: "MOV", value: 8 });
+});
+
+test("deriveLegacyLists CoC: SAN max は クトゥルフ神話技能を差し引く", () => {
+  const coc6 = CSP.deriveLegacyLists({
+    system: "CoC6",
+    abilities: { STR: 50, CON: 60, POW: 14, DEX: 40, APP: 45, SIZ: 65, INT: 70, EDU: 80 },
+    skills: [{ name: "クトゥルフ神話", value: 20 }]
+  });
+  // max=79, seed=min(POW*5=70, 79)=70
+  assert.deepEqual(coc6.statuses.find((s) => s.label === "SAN"), { label: "SAN", value: 70, max: 79 });
+
+  const coc7 = CSP.deriveLegacyLists({
+    system: "CoC7",
+    abilities: { STR: 50, CON: 60, POW: 55, DEX: 40, APP: 45, SIZ: 65, INT: 70, EDU: 80 },
+    skills: [{ skill_key: "クトゥルフ神話", display_value: 12 }]
+  });
+  // max=87, seed=min(55, 87)=55
+  assert.deepEqual(coc7.statuses.find((s) => s.label === "SAN"), { label: "SAN", value: 55, max: 87 });
+});
+
+test("calcCocSanMax / resolveCthulhuMythosSkillValue: 欠落は0、99超え神話は0に丸める", () => {
+  assert.equal(CSP.resolveCthulhuMythosSkillValue([]), 0);
+  assert.equal(CSP.resolveCthulhuMythosSkillValue([{ name: "図書館", value: 50 }]), 0);
+  assert.equal(CSP.resolveCthulhuMythosSkillValue([{ name: "クトゥルフ神話", value: 8 }]), 8);
+  assert.equal(CSP.calcCocSanMax(0), 99);
+  assert.equal(CSP.calcCocSanMax(50), 49);
+  assert.equal(CSP.calcCocSanMax(120), 0);
+  assert.equal(CSP.calcCocSanMax(-5), 99);
 });
 
 test("deriveLegacyLists CoC7: 幸運が無いキャラには幸運ステータスを作らない", () => {
@@ -160,15 +190,16 @@ test("recalculateDerivedStatuses: HP は減った量を維持し、SAN は現在
       { label: "BLD", value: 0 }, { label: "MOV", value: 8 }
     ]
   };
-  // CON 60→70: HP max floor((70+65)/10)=13, MP floor(60/5)=12, SAN max=60
+  // CON 60→70: HP max floor((70+65)/10)=13, MP floor(60/5)=12
+  // SAN max = 99−0 = 99（POW 非依存）、現在値 40 は keep
   const after = CSP.recalculateDerivedStatuses("CoC7", before);
   assert.deepEqual(after.statuses.find((s) => s.label === "HP"), { label: "HP", value: 9, max: 13 });
   assert.deepEqual(after.statuses.find((s) => s.label === "MP"), { label: "MP", value: 12, max: 12 });
-  assert.deepEqual(after.statuses.find((s) => s.label === "SAN"), { label: "SAN", value: 40, max: 60 });
+  assert.deepEqual(after.statuses.find((s) => s.label === "SAN"), { label: "SAN", value: 40, max: 99 });
   assert.deepEqual(after.statuses.find((s) => s.label === "独自"), { label: "独自", value: 3, max: 5 });
 });
 
-test("recalculateDerivedStatuses: SAN 現在値が新しい max を超える場合は切り詰める", () => {
+test("recalculateDerivedStatuses: SAN max は神話技能に追随し、現在値が超えたら切り詰める", () => {
   const after = CSP.recalculateDerivedStatuses("CoC7", {
     statuses: [{ label: "SAN", value: 80, max: 90 }],
     params: [
@@ -176,8 +207,9 @@ test("recalculateDerivedStatuses: SAN 現在値が新しい max を超える場�
       { label: "DEX", value: 40 }, { label: "APP", value: 45 }, { label: "SIZ", value: 65 },
       { label: "INT", value: 70 }, { label: "EDU", value: 80 }
     ]
-  });
-  assert.deepEqual(after.statuses[0], { label: "SAN", value: 50, max: 50 });
+  }, { skills: [{ name: "クトゥルフ神話", value: 30 }] });
+  // max = 99−30 = 69、現在値 80 → 69 に切る（POW は使わない）
+  assert.deepEqual(after.statuses[0], { label: "SAN", value: 69, max: 69 });
 });
 
 test("コードパスは HP/MP/SAN 名に必須依存しない（任意ラベルで往復可能）", () => {

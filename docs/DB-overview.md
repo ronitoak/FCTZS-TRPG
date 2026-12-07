@@ -50,8 +50,9 @@ impressions … 卓単位の感想（参加者限定閲覧）
 posts     … なりきりチャット投稿
 
 session_rooms ──┬── session_scenes
-                ├── session_messages ── session_message_secrets（秘匿結果・GMのみ）
-                └── session_room_character_states
+                ├── session_messages ──┬── session_message_secrets（秘匿結果・GMのみ）
+                │                      └── session_message_documents（資料本文）
+                └── session_room_statuses
 ```
 
 ### 関係の読み方
@@ -92,11 +93,12 @@ session_rooms ──┬── session_scenes
 | **comments** | 各画面へのコメント |
 | **impressions** | 卓（run）またはシナリオ単位の感想。`run_id` NULL 可。閲覧は参加者／通過者限定（Worker判定）。一覧は `impressions/` |
 | **posts** | なりきりチャット投稿 |
-| **session_rooms** | セッションルーム。`runs` と 1:1（`run_id` UNIQUE）。`open`/`closed`。SQL: `docs/sql/session-room-2026-12.sql.md` |
-| **session_scenes** | ルーム内シーン（名前・並び・R2キー）。PL の SELECT は現在シーンのみ |
-| **session_messages** | 発言/公開ダイス/秘匿ダイス/システム。秘匿の数値は別表 |
-| **session_message_secrets** | 秘匿ダイス結果。GM のみ SELECT |
-| **session_room_character_states** | 部屋内ステータス（シートへ書き戻さない） |
+| **session_rooms** | セッションルーム。`runs` と 1:1（`run_id` UNIQUE）。`status` open/closed。SQL: `docs/sql/session-room-2026-12.sql.md` |
+| **session_scenes** | ルーム内シーン（名前・並び・`image_key`）。PL の SELECT は現在シーンのみ |
+| **session_messages** | chat/dice/secret_dice/system/document。秘匿結果・資料本文は別表。system は RLS で進行中非表示 |
+| **session_message_secrets** | 秘匿ダイス結果（jsonb）。GM のみ SELECT。Realtime 非掲載 |
+| **session_message_documents** | 資料 title/body。参加者 SELECT。Realtime 非掲載 |
+| **session_room_statuses** | 部屋内ステータス行スナップショット（シートへ書き戻さない） |
 | **system_attributes** | システム別属性マスタ |
 | **system_skill_bases** | システム別スキル基礎値マスタ |
 

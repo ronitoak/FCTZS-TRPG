@@ -1,11 +1,13 @@
 /**
- * セッションルーム API の DB 操作（Issue #7）。
+ * セッションルーム API の DB 操作（Issue #7 / #19）。
  * Worker の sbServiceFetch を注入して使う。
+ * 命名・権限は決定版定義（issue-7-spec.md）に合わせる。
  */
 
 "use strict";
 
 const SR = require("./session-room.cjs");
+const CharacterStatusParams = require("../js/character_status_params.js");
 
 function parseRows(text) {
   try {
@@ -79,20 +81,25 @@ async function fetchScenes(sbServiceFetch, env, tables, roomId) {
   return { scenes: parseRows(text) };
 }
 
-async function fetchCharacterStates(sbServiceFetch, env, tables, roomId) {
+async function fetchStatuses(sbServiceFetch, env, tables, roomId) {
   const { res, text } = await sbServiceFetch(
     env,
-    `/rest/v1/${tables.sessionRoomCharacterStates}?select=*&room_id=eq.${encodeURIComponent(roomId)}`
+    `/rest/v1/${tables.sessionRoomStatuses}?select=*&room_id=eq.${encodeURIComponent(roomId)}&order=character_id.asc,sort_order.asc`
   );
-  if (!res.ok) return { error: { status: res.status, detail: text }, states: [] };
-  return { states: parseRows(text) };
+  if (!res.ok) return { error: { status: res.status, detail: text }, statuses: [] };
+  return { statuses: parseRows(text) };
 }
 
-async function fetchMessages(sbServiceFetch, env, tables, roomId, { afterSeq = 0, limit = 200 } = {}) {
+async function fetchMessages(sbServiceFetch, env, tables, roomId, {
+  afterSeq = 0,
+  limit = 200,
+  includeSystem = false
+} = {}) {
   const capped = Math.min(Math.max(Number(limit) || 200, 1), 500);
   const after = Math.max(Number(afterSeq) || 0, 0);
   let path = `/rest/v1/${tables.sessionMessages}?select=*&room_id=eq.${encodeURIComponent(roomId)}&order=seq.asc&limit=${capped}`;
   if (after > 0) path += `&seq=gt.${after}`;
+  if (!includeSystem) path += `&kind=neq.system`;
   const { res, text } = await sbServiceFetch(env, path);
   if (!res.ok) return { error: { status: res.status, detail: text }, messages: [] };
   return { messages: parseRows(text) };
@@ -114,42 +121,50 @@ async function fetchSecretsForMessages(sbServiceFetch, env, tables, messageIds) 
   return map;
 }
 
-async function nextMessageSeq(sbServiceFetch, env, tables, roomId) {
+async function fetchDocumentTitles(sbServiceFetch, env, tables, messageIds) {
+  const map = new Map();
+  const ids = [...new Set((messageIds || []).map((id) => String(id)).filter(Boolean))];
+  if (ids.length === 0) return map;
+  const encoded = ids.map(encodeURIComponent).join(",");
   const { res, text } = await sbServiceFetch(
     env,
-    `/rest/v1/rpc/fctzs_next_session_message_seq`,
-    { method: "POST", body: { p_room_id: roomId } }
+    `/rest/v1/${tables.sessionMessageDocuments}?select=message_id,title&message_id=in.(${encoded})`
   );
-  if (res.ok) {
-    const value = JSON.parse(text);
-    const seq = typeof value === "number" ? value : Number(value);
-    if (Number.isFinite(seq) && seq > 0) return { seq };
+  if (!res.ok) return map;
+  for (const row of parseRows(text)) {
+    if (row?.message_id) map.set(String(row.message_id), row.title);
   }
-  // RPC 未適用時のフォールバック（競合に弱いが Staging 前でも動く）
-  const roomResult = await fetchRoomById(sbServiceFetch, env, tables, roomId);
-  if (roomResult.error) return { error: roomResult.error };
-  const next = Number(roomResult.room.next_message_seq || 0) + 1;
-  const { res: upRes, text: upText } = await sbServiceFetch(
-    env,
-    `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(roomId)}`,
-    {
-      method: "PATCH",
-      headers: { Prefer: "return=representation" },
-      body: { next_message_seq: next, updated_at: new Date().toISOString() }
-    }
-  );
-  if (!upRes.ok) return { error: { status: upRes.status, detail: upText } };
-  return { seq: next };
+  return map;
 }
 
-async function insertMessage(sbServiceFetch, env, tables, row) {
+async function fetchDocumentByMessageId(sbServiceFetch, env, tables, messageId) {
   const { res, text } = await sbServiceFetch(
     env,
-    `/rest/v1/${tables.sessionMessages}`,
-    { method: "POST", headers: { Prefer: "return=representation" }, body: [row] }
+    `/rest/v1/${tables.sessionMessageDocuments}?select=*&message_id=eq.${encodeURIComponent(messageId)}&limit=1`
   );
   if (!res.ok) return { error: { status: res.status, detail: text } };
-  return { message: parseOne(text) };
+  const doc = parseOne(text);
+  if (!doc?.message_id) return { error: { status: 404, message: "Document not found" } };
+  return { document: doc };
+}
+
+/**
+ * seq は BEFORE INSERT トリガーが採番する。Worker は seq を送らない。
+ * unique violation 時は最大3回再試行（定義 §3）。
+ */
+async function insertMessage(sbServiceFetch, env, tables, row, { maxAttempts = 3 } = {}) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionMessages}`,
+      { method: "POST", headers: { Prefer: "return=representation" }, body: [row] }
+    );
+    if (res.ok) return { message: parseOne(text) };
+    lastError = { status: res.status, detail: text };
+    if (!/unique|duplicate|23505/i.test(text) || attempt === maxAttempts) break;
+  }
+  return { error: lastError || { status: 500, message: "Message insert failed" } };
 }
 
 async function insertSecret(sbServiceFetch, env, tables, messageId, roomId, diceResult) {
@@ -166,11 +181,119 @@ async function insertSecret(sbServiceFetch, env, tables, messageId, roomId, dice
   return { secret: parseOne(text) };
 }
 
-async function seedMissingCharacterStates(sbServiceFetch, env, tables, roomId, characterIds) {
-  if (!characterIds.length) return { states: [] };
-  const existing = await fetchCharacterStates(sbServiceFetch, env, tables, roomId);
+async function insertDocument(sbServiceFetch, env, tables, { messageId, roomId, title, body }) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionMessageDocuments}`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: [{ message_id: messageId, room_id: roomId, title, body }]
+    }
+  );
+  if (!res.ok) return { error: { status: res.status, detail: text } };
+  return { document: parseOne(text) };
+}
+
+async function deleteMessage(sbServiceFetch, env, tables, messageId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionMessages}?id=eq.${encodeURIComponent(messageId)}`,
+    { method: "DELETE", headers: { Prefer: "return=minimal" } }
+  );
+  if (!res.ok) return { error: { status: res.status, detail: text } };
+  return { ok: true };
+}
+
+/**
+ * 資料投稿: messages 行と documents 行を対で作る。documents 失敗時は messages を削除。
+ */
+async function postDocumentMessage(sbServiceFetch, env, tables, {
+  roomId,
+  senderPlayerId,
+  senderCharacterId = null,
+  speakerLabel = null,
+  title,
+  body
+}) {
+  const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+    room_id: roomId,
+    kind: "document",
+    body: null,
+    sender_player_id: senderPlayerId,
+    sender_character_id: senderCharacterId,
+    speaker_label: speakerLabel,
+    dice_command: null,
+    dice_result: null,
+    system_scene_id: null
+  });
+  if (messageInsert.error) return messageInsert;
+  const message = messageInsert.message;
+  const docInsert = await insertDocument(sbServiceFetch, env, tables, {
+    messageId: message.id,
+    roomId,
+    title,
+    body
+  });
+  if (docInsert.error) {
+    await deleteMessage(sbServiceFetch, env, tables, message.id);
+    return { error: docInsert.error };
+  }
+  return { message, document: docInsert.document };
+}
+
+async function loadLegacyStatusRowsForCharacters(sbServiceFetch, env, tables, characterIds) {
+  const result = new Map();
+  const ids = [...new Set((characterIds || []).map((id) => String(id)).filter(Boolean))];
+  if (!ids.length) return result;
+
+  const encoded = ids.map(encodeURIComponent).join(",");
+  const { res: charRes, text: charText } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.characters}?select=id,system,name&id=in.(${encoded})`
+  );
+  const characters = charRes.ok ? parseRows(charText) : [];
+  const { res: attrRes, text: attrText } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.characterAttributes}?select=character_id,key,value_int&character_id=in.(${encoded})`
+  );
+  const attrs = attrRes.ok ? parseRows(attrText) : [];
+  const attrsByCharacter = new Map();
+  for (const row of attrs) {
+    const cid = String(row.character_id);
+    if (!attrsByCharacter.has(cid)) attrsByCharacter.set(cid, []);
+    attrsByCharacter.get(cid).push(row);
+  }
+
+  let systemAttrDefs = [];
+  const { res: defRes, text: defText } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.systemAttributes}?select=system,key,label,kind,sort_order`
+  );
+  if (defRes.ok) systemAttrDefs = parseRows(defText);
+
+  for (const character of characters) {
+    const cid = String(character.id);
+    const defs = systemAttrDefs.filter((d) => String(d.system || "") === String(character.system || ""));
+    const lists = CharacterStatusParams.listsFromCharacter({
+      character,
+      attrRows: attrsByCharacter.get(cid) || [],
+      systemAttrDefs: defs
+    });
+    result.set(cid, SR.statusRowsFromLegacyLists(lists));
+  }
+  return result;
+}
+
+/**
+ * run_characters に居てスナップショットが無いキャラを補完。
+ * CSP が無ければ deriveLegacyLists フォールバック（シートには保存しない）。
+ */
+async function seedMissingStatuses(sbServiceFetch, env, tables, roomId, characterIds, updatedBy = null) {
+  if (!characterIds.length) return { statuses: [] };
+  const existing = await fetchStatuses(sbServiceFetch, env, tables, roomId);
   if (existing.error) return existing;
-  const have = new Set(existing.states.map((row) => String(row.character_id)));
+  const have = new Set(existing.statuses.map((row) => String(row.character_id)));
   const missing = characterIds.filter((id) => !have.has(String(id)));
   if (missing.length === 0) return existing;
 
@@ -187,25 +310,52 @@ async function seedMissingCharacterStates(sbServiceFetch, env, tables, roomId, c
     byCharacter.get(cid).push(row);
   }
 
-  const now = new Date().toISOString();
-  const inserts = missing.map((characterId) => ({
-    room_id: roomId,
-    character_id: characterId,
-    status_list: SR.statusListFromCharacterRows(byCharacter.get(String(characterId)) || []),
-    seeded_from_character_at: now,
-    updated_at: now
-  }));
-
-  const { res, text } = await sbServiceFetch(
+  const needLegacy = missing.filter((id) => !(byCharacter.get(String(id)) || []).length);
+  const legacyByCharacter = await loadLegacyStatusRowsForCharacters(
+    sbServiceFetch,
     env,
-    `/rest/v1/${tables.sessionRoomCharacterStates}`,
-    { method: "POST", headers: { Prefer: "return=representation" }, body: inserts }
+    tables,
+    needLegacy
   );
-  if (!res.ok) return { error: { status: res.status, detail: text }, states: existing.states };
-  return fetchCharacterStates(sbServiceFetch, env, tables, roomId);
+
+  const now = new Date().toISOString();
+  const inserts = [];
+  for (const characterId of missing) {
+    const fromSheet = SR.statusRowsFromCharacterParams(byCharacter.get(String(characterId)) || []);
+    const rows = fromSheet.length
+      ? fromSheet
+      : (legacyByCharacter.get(String(characterId)) || []);
+    for (const row of rows) {
+      inserts.push({
+        room_id: roomId,
+        character_id: characterId,
+        label: row.label,
+        value: row.value,
+        max_value: row.max_value,
+        sort_order: row.sort_order,
+        updated_by: updatedBy,
+        created_at: now,
+        updated_at: now
+      });
+    }
+  }
+
+  if (inserts.length) {
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionRoomStatuses}`,
+      { method: "POST", headers: { Prefer: "return=representation" }, body: inserts }
+    );
+    if (!res.ok) return { error: { status: res.status, detail: text }, statuses: existing.statuses };
+  }
+  return fetchStatuses(sbServiceFetch, env, tables, roomId);
 }
 
-async function createRoomWithDefaultScene(sbServiceFetch, env, tables, runId) {
+async function createRoomWithDefaultScene(sbServiceFetch, env, tables, {
+  runId,
+  createdBy = null,
+  userId = null
+}) {
   const now = new Date().toISOString();
   const { res: roomRes, text: roomText } = await sbServiceFetch(
     env,
@@ -215,15 +365,16 @@ async function createRoomWithDefaultScene(sbServiceFetch, env, tables, runId) {
       headers: { Prefer: "return=representation" },
       body: [{
         run_id: runId,
-        state: "open",
-        next_message_seq: 0,
+        status: "open",
+        last_seq: 0,
+        created_by: createdBy,
+        user_id: userId,
         created_at: now,
         updated_at: now
       }]
     }
   );
   if (!roomRes.ok) {
-    // 競合（同時オープン）なら既存を返す
     if (roomRes.status === 409 || /duplicate|unique/i.test(roomText)) {
       return fetchRoomByRunId(sbServiceFetch, env, tables, runId);
     }
@@ -242,7 +393,8 @@ async function createRoomWithDefaultScene(sbServiceFetch, env, tables, runId) {
         room_id: room.id,
         name: SR.DEFAULT_SCENE_NAME,
         sort_order: 0,
-        background_r2_key: null,
+        image_key: null,
+        created_by: createdBy,
         created_at: now,
         updated_at: now
       }]
@@ -266,20 +418,45 @@ async function createRoomWithDefaultScene(sbServiceFetch, env, tables, runId) {
   return { room, created: true };
 }
 
-async function ensureRoomStateMatchesRun(sbServiceFetch, env, tables, room, run) {
-  const desired = SR.desiredRoomStateForRun(run);
-  if (!room || String(room.state) === desired) return { room };
+/**
+ * closed は終端。runs.done のとき open → closed のみ（再オープンしない）。
+ */
+async function syncRoomClosedIfRunDone(sbServiceFetch, env, tables, room, run) {
+  if (!room || !run) return { room };
+  if (String(run.status) !== "done") return { room };
+  if (String(room.status) === "closed") return { room };
   const { res, text } = await sbServiceFetch(
     env,
     `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(room.id)}`,
     {
       method: "PATCH",
       headers: { Prefer: "return=representation" },
-      body: { state: desired, updated_at: new Date().toISOString() }
+      body: { status: "closed", updated_at: new Date().toISOString() }
     }
   );
   if (!res.ok) return { error: { status: res.status, detail: text }, room };
-  return { room: parseOne(text) || { ...room, state: desired } };
+  return { room: parseOne(text) || { ...room, status: "closed" } };
+}
+
+async function closeRoom(sbServiceFetch, env, tables, roomId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(roomId)}&status=eq.open`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: { status: "closed", updated_at: new Date().toISOString() }
+    }
+  );
+  if (!res.ok) return { error: { status: res.status, detail: text } };
+  const room = parseOne(text);
+  if (!room?.id) {
+    const current = await fetchRoomById(sbServiceFetch, env, tables, roomId);
+    if (current.error) return current;
+    if (String(current.room.status) === "closed") return { room: current.room, alreadyClosed: true };
+    return { error: { status: 409, message: "Room close failed" } };
+  }
+  return { room };
 }
 
 async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
@@ -288,13 +465,139 @@ async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
   const encoded = ids.map(encodeURIComponent).join(",");
   await sbServiceFetch(
     env,
-    `/rest/v1/${tables.sessionRooms}?run_id=in.(${encoded})&state=eq.open`,
+    `/rest/v1/${tables.sessionRooms}?run_id=in.(${encoded})&status=eq.open`,
     {
       method: "PATCH",
       headers: { Prefer: "return=minimal" },
-      body: { state: "closed", updated_at: new Date().toISOString() }
+      body: { status: "closed", updated_at: new Date().toISOString() }
     }
   );
+}
+
+async function switchSceneRpc(sbServiceFetch, env, tables, { roomId, sceneId, actorPlayerId = null }) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/rpc/switch_session_scene`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: {
+        p_room_id: roomId,
+        p_scene_id: sceneId,
+        p_actor_player_id: actorPlayerId
+      }
+    }
+  );
+  if (!res.ok) return { error: { status: res.status, detail: text } };
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    payload = null;
+  }
+  return { result: payload };
+}
+
+/**
+ * 現在シーン削除時の自動移動＋隠し system。RPC があれば使い、無ければフォールバック。
+ */
+async function deleteSceneWithCurrentMove(sbServiceFetch, env, tables, {
+  room,
+  sceneId,
+  actorPlayerId = null
+}) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/rpc/delete_session_scene`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: {
+        p_room_id: room.id,
+        p_scene_id: sceneId,
+        p_actor_player_id: actorPlayerId
+      }
+    }
+  );
+  if (res.ok) {
+    let payload = null;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+    return { result: payload };
+  }
+
+  // RPC 未適用時フォールバック（Staging 前）
+  const scenesResult = await fetchScenes(sbServiceFetch, env, tables, room.id);
+  if (scenesResult.error) return scenesResult;
+  const target = scenesResult.scenes.find((row) => String(row.id) === String(sceneId));
+  if (!target) return { error: { status: 404, message: "Scene not found" } };
+
+  const isCurrent = String(room.current_scene_id || "") === String(sceneId);
+  const remaining = scenesResult.scenes
+    .filter((row) => String(row.id) !== String(sceneId))
+    .sort((a, b) => Number(a.sort_order) - Number(b.sort_order)
+      || String(a.created_at || "").localeCompare(String(b.created_at || "")));
+
+  const { res: delRes, text: delText } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionScenes}?id=eq.${encodeURIComponent(sceneId)}`,
+    { method: "DELETE", headers: { Prefer: "return=representation" } }
+  );
+  if (!delRes.ok) return { error: { status: delRes.status, detail: delText } };
+
+  let nextScene = null;
+  let updatedRoom = room;
+  if (isCurrent) {
+    nextScene = remaining[0] || null;
+    const nextId = nextScene ? nextScene.id : null;
+    const { res: upRes, text: upText } = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(room.id)}`,
+      {
+        method: "PATCH",
+        headers: { Prefer: "return=representation" },
+        body: { current_scene_id: nextId, updated_at: new Date().toISOString() }
+      }
+    );
+    if (!upRes.ok) return { error: { status: upRes.status, detail: upText } };
+    updatedRoom = parseOne(upText) || { ...room, current_scene_id: nextId };
+
+    const sceneName = nextScene ? nextScene.name : null;
+    const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+      room_id: room.id,
+      kind: "system",
+      body: nextScene
+        ? SR.buildSystemSceneSwitchBody(sceneName)
+        : "場面を（背景なし）に切り替えました",
+      sender_player_id: null,
+      sender_character_id: null,
+      speaker_label: null,
+      dice_command: null,
+      dice_result: null,
+      system_scene_id: nextId
+    });
+    if (messageInsert.error) return { error: messageInsert.error };
+    return {
+      result: {
+        room: updatedRoom,
+        deleted_scene_id: sceneId,
+        current_scene: nextScene,
+        message: messageInsert.message
+      }
+    };
+  }
+
+  return {
+    result: {
+      room: updatedRoom,
+      deleted_scene_id: sceneId,
+      current_scene: scenesResult.scenes.find((s) => String(s.id) === String(room.current_scene_id)) || null,
+      message: null
+    }
+  };
 }
 
 async function buildRoomSnapshot(sbServiceFetch, env, tables, {
@@ -304,26 +607,31 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   memberIds,
   includeMessages = true,
   afterSeq = 0,
-  messageLimit = 200
+  messageLimit = 200,
+  includeSystem = false
 }) {
-  const isGm = SR.isGmOfRun(run, playerId);
+  const role = SR.getRoomRole(run, playerId, memberIds);
+  const isGm = role === "gm";
   const scenesResult = await fetchScenes(sbServiceFetch, env, tables, room.id);
   if (scenesResult.error) return { error: scenesResult.error };
   const characterIds = await fetchCharacterIdsForRun(sbServiceFetch, env, tables, run.id);
-  const statesResult = await seedMissingCharacterStates(
+  const statusesResult = await seedMissingStatuses(
     sbServiceFetch,
     env,
     tables,
     room.id,
-    characterIds
+    characterIds,
+    playerId
   );
-  if (statesResult.error) return { error: statesResult.error };
+  if (statusesResult.error) return { error: statusesResult.error };
 
+  const allowSystem = SR.shouldIncludeSystemMessages(room, includeSystem);
   let messages = [];
   if (includeMessages) {
     const messagesResult = await fetchMessages(sbServiceFetch, env, tables, room.id, {
       afterSeq,
-      limit: messageLimit
+      limit: messageLimit,
+      includeSystem: allowSystem
     });
     if (messagesResult.error) return { error: messagesResult.error };
     messages = messagesResult.messages;
@@ -332,12 +640,17 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   let secrets = new Map();
   if (isGm && messages.length) {
     const secretIds = messages
-      .filter((row) => row.is_secret || row.kind === "dice_secret")
+      .filter((row) => String(row.kind) === "secret_dice")
       .map((row) => row.id);
     secrets = await fetchSecretsForMessages(sbServiceFetch, env, tables, secretIds);
   }
 
-  const presented = SR.presentMessagesForViewer(messages, secrets, isGm);
+  const documentIds = messages
+    .filter((row) => String(row.kind) === "document")
+    .map((row) => row.id);
+  const titles = await fetchDocumentTitles(sbServiceFetch, env, tables, documentIds);
+
+  const presented = SR.presentMessagesForViewer(messages, secrets, isGm, titles);
   const leaks = isGm ? [] : SR.findSecretLeaksInPayload({ messages: presented });
   if (leaks.length) {
     return { error: { status: 500, message: "Secret leak prevented", detail: leaks.join(",") } };
@@ -357,7 +670,7 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
         id: room.id,
         run_id: room.run_id,
         current_scene_id: room.current_scene_id,
-        state: room.state,
+        status: room.status,
         created_at: room.created_at,
         updated_at: room.updated_at
       },
@@ -367,17 +680,12 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
         status: run.status,
         gm_id: run.gm_id
       },
+      role,
       is_gm: isGm,
       writable: SR.isRoomWritable(room, run),
       current_scene: currentForViewer,
       scenes,
-      character_states: statesResult.states.map((row) => ({
-        room_id: row.room_id,
-        character_id: row.character_id,
-        status_list: SR.normalizeStatusList(row.status_list),
-        seeded_from_character_at: row.seeded_from_character_at,
-        updated_at: row.updated_at
-      })),
+      statuses: SR.normalizeStatusRows(statusesResult.statuses),
       messages: presented,
       member_player_ids: memberIds
     }
@@ -385,12 +693,14 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
 }
 
 /**
- * 参加者ゲート。成功時 { room, run, memberIds, isGm, playerId }。
+ * 参加者ゲート。成功時 { room, run, memberIds, role, isGm, playerId }。
+ * closed を open に戻さない。
  */
-async function requireRoomParticipant(sbServiceFetch, env, tables, {
+async function requireRoomAccess(sbServiceFetch, env, tables, {
   playerId,
   runId = null,
-  roomId = null
+  roomId = null,
+  capability = "read_room"
 }) {
   if (!playerId) {
     return { error: { status: 403, message: "Player mapping required" } };
@@ -418,12 +728,19 @@ async function requireRoomParticipant(sbServiceFetch, env, tables, {
   }
 
   const memberIds = await fetchMemberIds(sbServiceFetch, env, tables, run.id);
-  if (!SR.isParticipantOfRun(run, playerId, memberIds)) {
-    return { error: { status: 403, message: "Forbidden", detail: "卓の GM / 参加プレイヤーのみ利用できます" } };
+  const role = SR.getRoomRole(run, playerId, memberIds);
+  if (!SR.roleCan(role, capability)) {
+    return {
+      error: {
+        status: 403,
+        message: "Forbidden",
+        detail: "卓の GM / 参加プレイヤーのみ利用できます"
+      }
+    };
   }
 
   if (room) {
-    const synced = await ensureRoomStateMatchesRun(sbServiceFetch, env, tables, room, run);
+    const synced = await syncRoomClosedIfRunDone(sbServiceFetch, env, tables, room, run);
     if (synced.error) return { error: synced.error };
     room = synced.room;
   }
@@ -432,23 +749,58 @@ async function requireRoomParticipant(sbServiceFetch, env, tables, {
     room,
     run,
     memberIds,
-    isGm: SR.isGmOfRun(run, playerId),
+    role,
+    isGm: role === "gm",
     playerId
   };
 }
 
-async function openOrGetRoom(sbServiceFetch, env, tables, { playerId, runId, messageLimit = 200 }) {
-  const gate = await requireRoomParticipant(sbServiceFetch, env, tables, { playerId, runId });
+/** 旧名互換 */
+async function requireRoomParticipant(sbServiceFetch, env, tables, opts) {
+  return requireRoomAccess(sbServiceFetch, env, tables, {
+    ...opts,
+    capability: opts.capability || "read_room"
+  });
+}
+
+/**
+ * ensure: 無ければ作成。done の卓では新規作成しない（409）。
+ */
+async function openOrGetRoom(sbServiceFetch, env, tables, {
+  playerId,
+  runId,
+  messageLimit = 200,
+  userId = null
+}) {
+  const gate = await requireRoomAccess(sbServiceFetch, env, tables, {
+    playerId,
+    runId,
+    capability: "ensure_room"
+  });
   if (gate.error) return gate;
 
   let { room, run, memberIds } = gate;
   let created = false;
   if (!room) {
-    const createdResult = await createRoomWithDefaultScene(sbServiceFetch, env, tables, run.id);
+    if (String(run.status) === "done") {
+      return {
+        error: {
+          status: 409,
+          message: "Room not created for done run",
+          detail: "終了済みの卓に部屋は新規作成しません（ログなし）"
+        }
+      };
+    }
+    const createdResult = await createRoomWithDefaultScene(sbServiceFetch, env, tables, {
+      runId: run.id,
+      createdBy: playerId,
+      userId
+    });
     if (createdResult.error) return createdResult;
     room = createdResult.room;
     created = Boolean(createdResult.created);
-    const synced = await ensureRoomStateMatchesRun(sbServiceFetch, env, tables, room, run);
+  } else {
+    const synced = await syncRoomClosedIfRunDone(sbServiceFetch, env, tables, room, run);
     if (synced.error) return { error: synced.error };
     room = synced.room;
   }
@@ -465,23 +817,133 @@ async function openOrGetRoom(sbServiceFetch, env, tables, { playerId, runId, mes
   return { ...snap, created };
 }
 
+/**
+ * ステータス更新。membership（run_characters 現存）必須。
+ * PL は自キャラのみ。value はクランプしない。
+ */
+async function updateRoomStatus(sbServiceFetch, env, tables, {
+  room,
+  run,
+  role,
+  playerId,
+  characterId,
+  label,
+  value
+}) {
+  const characterIds = await fetchCharacterIdsForRun(sbServiceFetch, env, tables, run.id);
+  if (!characterIds.some((id) => String(id) === String(characterId))) {
+    return {
+      error: {
+        status: 403,
+        message: "Forbidden",
+        detail: "run_characters に居ないキャラのステータスは更新できません"
+      }
+    };
+  }
+
+  const { res: charRes, text: charText } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.characters}?select=id,player_id&id=eq.${encodeURIComponent(characterId)}&limit=1`
+  );
+  if (!charRes.ok) return { error: { status: charRes.status, detail: charText } };
+  const character = parseOne(charText);
+  if (!character?.id) return { error: { status: 404, message: "Character not found" } };
+
+  if (role === "pl" && String(character.player_id || "") !== String(playerId)) {
+    return {
+      error: {
+        status: 403,
+        message: "Forbidden",
+        detail: "PL は自分のキャラのステータスのみ変更できます"
+      }
+    };
+  }
+  if (role !== "gm" && role !== "pl") {
+    return { error: { status: 403, message: "Forbidden" } };
+  }
+
+  const labelText = String(label || "").trim();
+  if (!labelText) return { error: { status: 400, message: "label required" } };
+  const numericValue = Number(value);
+  if (!Number.isFinite(numericValue) || !Number.isInteger(numericValue)) {
+    return { error: { status: 400, message: "value must be an integer" } };
+  }
+
+  const now = new Date().toISOString();
+  const encodedRoom = encodeURIComponent(room.id);
+  const encodedChar = encodeURIComponent(characterId);
+  const encodedLabel = encodeURIComponent(labelText);
+  const { res: findRes, text: findText } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionRoomStatuses}?select=*&room_id=eq.${encodedRoom}&character_id=eq.${encodedChar}&label=eq.${encodedLabel}&limit=1`
+  );
+  if (!findRes.ok) return { error: { status: findRes.status, detail: findText } };
+  const existing = parseOne(findText);
+
+  if (existing?.id) {
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionRoomStatuses}?id=eq.${encodeURIComponent(existing.id)}`,
+      {
+        method: "PATCH",
+        headers: { Prefer: "return=representation" },
+        body: { value: numericValue, updated_by: playerId, updated_at: now }
+      }
+    );
+    if (!res.ok) return { error: { status: res.status, detail: text } };
+    return { status: parseOne(text) };
+  }
+
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionRoomStatuses}`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: [{
+        room_id: room.id,
+        character_id: characterId,
+        label: labelText,
+        value: numericValue,
+        max_value: null,
+        sort_order: 0,
+        updated_by: playerId,
+        created_at: now,
+        updated_at: now
+      }]
+    }
+  );
+  if (!res.ok) return { error: { status: res.status, detail: text } };
+  return { status: parseOne(text) };
+}
+
 module.exports = {
   fetchRunForRoom,
   fetchMemberIds,
+  fetchCharacterIdsForRun,
   fetchRoomByRunId,
   fetchRoomById,
   fetchScenes,
-  fetchCharacterStates,
+  fetchStatuses,
   fetchMessages,
   fetchSecretsForMessages,
-  nextMessageSeq,
+  fetchDocumentTitles,
+  fetchDocumentByMessageId,
   insertMessage,
   insertSecret,
-  seedMissingCharacterStates,
+  insertDocument,
+  deleteMessage,
+  postDocumentMessage,
+  seedMissingStatuses,
   createRoomWithDefaultScene,
-  ensureRoomStateMatchesRun,
+  syncRoomClosedIfRunDone,
+  closeRoom,
   closeRoomsForRuns,
+  switchSceneRpc,
+  deleteSceneWithCurrentMove,
   buildRoomSnapshot,
+  requireRoomAccess,
   requireRoomParticipant,
-  openOrGetRoom
+  openOrGetRoom,
+  updateRoomStatus
 };

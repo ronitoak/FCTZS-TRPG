@@ -70,12 +70,14 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/upload",
     "/api/character_full",
     "/api/player_availability/session_block",
-    "/api/session_rooms",
-    "/api/session_rooms/open",
-    "/api/session_rooms/switch_scene",
-    "/api/session_scenes",
-    "/api/session_messages",
-    "/api/session_room_character_states"
+    "/api/session-rooms",
+    "/api/session-rooms/ensure",
+    "/api/session-rooms/close",
+    "/api/session-rooms/switch-scene",
+    "/api/session-scenes",
+    "/api/session-messages",
+    "/api/session-message-documents",
+    "/api/session-room-statuses"
   ];
 
   legacyRoutes.forEach(route => {
@@ -117,8 +119,11 @@ test("Workerは汎用ステータス／パラメータAPIを公開する", () =>
 test("WorkerはセッションルームAPIを公開する", () => {
   assert.match(workerSource, /sessionRooms:\s*"session_rooms"/);
   assert.match(workerSource, /sessionMessageSecrets:\s*"session_message_secrets"/);
-  assert.match(workerSource, /\/api\/session_rooms\/open/);
-  assert.match(workerSource, /\/api\/session_rooms\/switch_scene/);
+  assert.match(workerSource, /sessionMessageDocuments:\s*"session_message_documents"/);
+  assert.match(workerSource, /sessionRoomStatuses:\s*"session_room_statuses"/);
+  assert.match(workerSource, /\/api\/session-rooms\/ensure/);
+  assert.match(workerSource, /\/api\/session-rooms\/close/);
+  assert.match(workerSource, /\/api\/session-rooms\/switch-scene/);
   assert.match(workerSource, /session_message_secrets/);
   assert.match(workerSource, /closeRoomsForRuns/);
 });

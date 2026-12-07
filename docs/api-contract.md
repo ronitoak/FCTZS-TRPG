@@ -37,7 +37,7 @@
 | 5 | GET | `/api/sessions` | 開催予定（列限定） |
 | 6 | GET | `/api/characters` | キャラ一覧（列限定） |
 | 6b | GET | `/api/character_status_params?character_id=` | 汎用ステータス／パラメータ行（Issue #6）。書込は POST upsert / DELETE 洗替。作成時は `POST /api/character_full` の `status_params` |
-| 6c | GET | `/api/session_rooms?run_id=` | セッションルーム復元（Issue #7）。Bearer + 名簿連携必須。参加者のみ。秘匿結果は GM 応答にだけ付く |
+| 6c | GET | `/api/session-rooms?run_id=` | セッションルーム復元（Issue #7/#19）。Bearer + 名簿連携必須。参加者のみ。秘匿結果は GM 応答にだけ付く |
 | 7 | GET | `/api/comments/recent/with_names` | 最近コメント。失敗時は `/api/comments/recent` |
 
 クエリは PostgREST 風（`id=eq...`, `order=...`）を Worker が中継する画面がある。新規クライアントは **パス＋必要最小限の query** に留める。
@@ -172,38 +172,43 @@ Web 実装: [`js/home.js`](../js/home.js) の `resolvePlayerLinkBanner`。
 
 ---
 
-## セッションルーム（Issue #7 / Ticket 2）
+## セッションルーム（Issue #7 / #19）
 
 SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。Dashboard 適用後に Worker をデプロイする。  
-同期の配信は Supabase Realtime（自作 WS / Durable Objects なし）。書込は Worker（Service Role）経由。クライアント直 INSERT は RLS で不可。
+同期の配信は Supabase Realtime（自作 WS / Durable Objects なし）。書込は Worker（Service Role）経由。クライアント直 INSERT は RLS で不可。  
+命名・権限は決定版定義（`issue-7-spec.md`）に統一。
 
 共通条件:
 
 - Bearer JWT + 名簿連携（`resolveCallerPlayerId`）必須
-- 当該卓の GM（`runs.gm_id`）または PL（`run_players`）のみ。観戦不可
-- `session_rooms.state === 'closed'` または `runs.status === 'done'` のとき書込系は 409
-- 秘匿ダイス結果は `session_message_secrets` に分離。非 GM の JSON に `dice_result` 数値を載せない
-- シーン一覧の `background_r2_key` は GM に全件、PL には現在シーンのみ
+- ロールは `getRoomRole` → `'gm' | 'pl' | null`。capability 表で判定。観戦不可
+- `session_rooms.status === 'closed'` または `runs.status === 'done'` のとき書込系は 409。closed は終端（再開なし）
+- done の卓では部屋を新規作成しない（ensure は 409）
+- 秘匿ダイス結果は `session_message_secrets`（jsonb）に分離。非 GM の JSON に `dice_result` キーを載せない
+- シーン一覧の `image_key` は GM に全件、PL には現在シーンのみ
+- 進行中のメッセージ取得は `kind=system` を返さない。`include_system=1` は closed 時のみ
+- 発言（chat）本文上限 2000 字。超過は 400（切り捨てない）
+- 発言者（`sender_character_id` / `speaker_label`）はクライアント指定可。`sender_player_id` のみサーバー固定
 
 | Method | Path | 内容 |
 |--------|------|------|
-| POST | `/api/session_rooms/open` | `{ run_id }`。無ければ Room + 初期シーン「本編」を作成しスナップショット返却（リロード復元用に messages / scenes / character_states 含む） |
-| GET | `/api/session_rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404 |
-| POST | `/api/session_rooms/switch_scene` | GM のみ。`{ room_id, scene_id }`。`current_scene_id` 更新 + `system` メッセージ |
-| GET | `/api/session_scenes?room_id=` | シーン一覧（PL は現在シーンのみ） |
-| POST | `/api/session_scenes` | GM のみ。`{ room_id, name, sort_order?, background_r2_key? }`（画像アップロード自体は Ticket 5） |
-| PATCH | `/api/session_scenes?id=` | GM のみ。名前 / 並び / 背景キー |
-| DELETE | `/api/session_scenes?id=` | GM のみ。現在シーン・最後の1件は 409 |
-| GET | `/api/session_messages?room_id=` | ログ。`after_seq` / `limit` 可。秘匿は GM のみ結果付き |
-| POST | `/api/session_messages` | 参加者。Ticket 2 時点は `kind=speech` のみ（ダイスは Ticket 3） |
-| GET | `/api/session_room_character_states?room_id=` | 部屋内ステータス |
-| PATCH | `/api/session_room_character_states` | `{ room_id, character_id, status_list }`。GM=任意、PL=自分のキャラのみ |
+| POST | `/api/session-rooms/ensure` | `{ run_id }`。無ければ Room + 初期シーン「本編」＋ statuses スナップショット。done は新規作成せず 409 |
+| GET | `/api/session-rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404 |
+| POST | `/api/session-rooms/close` | GM のみ。`{ room_id }`。`status=closed` |
+| POST | `/api/session-rooms/switch-scene` | GM のみ。`{ room_id, scene_id }`。RPC `switch_session_scene`（原子） |
+| GET | `/api/session-scenes?room_id=` | シーン一覧（PL は現在シーンのみ） |
+| POST | `/api/session-scenes` | GM のみ。`{ room_id, name, sort_order? }`（image_key 更新は #10） |
+| PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない） |
+| DELETE | `/api/session-scenes?id=` | GM のみ。現在シーン削除時は最小 sort_order へ自動移動＋隠し system（残り無しは NULL） |
+| GET | `/api/session-messages?room_id=` | ログ。`after_seq` / `limit` / `include_system`（closed のみ）。秘匿は GM のみ結果付き。document は title のみ |
+| POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice は #8）。document は title/body を別表へ対で保存 |
+| GET | `/api/session-message-documents?message_id=` | 資料本文。参加者のみ（closed 後も可） |
+| PATCH | `/api/session-room-statuses` | `{ room_id, character_id, label, value }`。membership 必須。GM=全キャラ、PL=自キャラ。値はクランプしない |
 
-卓を `PATCH /api/runs` で `status=done` にしたとき、対応 Room を `closed` にする。
+卓を `PATCH /api/runs` で `status=done` にしたとき、対応 Room を `closed` にする（再オープンはしない）。
 
-Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_character_states` を JWT + `room_id` フィルタで購読。`session_message_secrets` は Publication に載せない。
+Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` を JWT + `room_id` フィルタで購読。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
 
----
 
 ## 互換のために残すレガシー入口
 

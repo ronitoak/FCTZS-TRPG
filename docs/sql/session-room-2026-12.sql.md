@@ -1,52 +1,73 @@
-# セッションルーム（Room / Scene / Message）
+# セッションルーム（Room / Scene / Message）— Issue #7 / #19
 
-Issue #7 / セッションルーム Ticket 2。
+決定版定義（`issue-7-spec.md`）準拠。Supabase Dashboard の SQL Editor で実行してください（エージェントは DB を直接操作しません）。  
+**Worker デプロイ前に適用してください。**
 
-Supabase Dashboard の SQL Editor で実行してください（エージェントは DB を直接操作しません）。
-Worker デプロイ前に適用してください。
+> Issue #7 初版 SQL を既に適用済みの場合は、下の「A. 破壊的マイグレーション」を実行してから「B. 決定版スキーマ」を実行してください。  
+> 部屋 UI（#9）未公開のため、既存ルームデータの破棄を許容します。Staging でデータが無い場合も同じ手順で問題ありません。
 
-## 設計
+## 設計（命名は定義どおり）
 
 | テーブル | 役割 |
 |----------|------|
-| `session_rooms` | 卓（`runs`）と 1:1。現在シーン・`open`/`closed`・メッセージ連番カウンタ |
-| `session_scenes` | 部屋内シーン（名前・並び・R2 キー）。初期シーン名は「本編」 |
-| `session_messages` | 発言 / 公開ダイス / 秘匿ダイス / システム（シーン切替）。公開列のみ |
-| `session_message_secrets` | 秘匿ダイスの数値・成否。**GM のみ SELECT** |
-| `session_room_character_states` | 部屋内ステータス（シートへは書き戻さない） |
+| `session_rooms` | 卓（`runs`）と 1:1。`status` open/closed・`last_seq`・現在シーン |
+| `session_scenes` | 名前・`image_key`（R2）・並び |
+| `session_messages` | chat / dice / secret_dice / system / document。秘匿結果・資料本文は別表 |
+| `session_message_secrets` | 秘匿ダイス結果（jsonb）。**GM のみ SELECT**。Realtime 非掲載 |
+| `session_message_documents` | 資料 title/body。参加者 SELECT。Realtime 非掲載 |
+| `session_room_statuses` | ステータス行スナップショット（label/value/max_value）。シートへ書き戻さない |
 
-### 権限方針
+### 権限
 
-- 新しいロールは作らない。`runs.gm_id` / `run_players` を `players.user_id = auth.uid()` で判定
-- **SELECT**: 当該卓の GM / PL のみ（シーンは PL に現在シーンだけ）
-- **秘匿結果**: `session_message_secrets` は GM のみ
-- **書込**: クライアント直書きは不可。Worker（Service Role）経由のみ
-- Realtime: 下記 Publication。秘匿テーブルは載せない（数値漏洩防止）。GM は Worker API で秘匿を取得
+- Worker: `getRoomRole` → capability 表で判定（観戦者ロールは v1 なし）
+- RLS: `is_session_room_participant` / `is_session_room_gm` に集約
+- `session_messages` の authenticated SELECT は **`kind <> 'system'`**（隠し system）
+- 書込ポリシーは authenticated に付けない（Service Role のみ）
 
-### Realtime（Dashboard 作業）
+### Realtime（Dashboard）
 
-1. Database → Publications → `supabase_realtime` に次を追加:
-   - `session_rooms`
-   - `session_scenes`
-   - `session_messages`
-   - `session_room_character_states`
-2. **追加しない**: `session_message_secrets`
-3. クライアントは JWT 付きで `room_id` フィルタの channel を購読する（RLS が参加者以外を遮断）
+Publication `supabase_realtime` に追加: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses`  
+**追加しない**: `session_message_secrets` / `session_message_documents`
 
-推奨チャネル設計（フロント Ticket 4 向けメモ）:
+---
 
-| イベント源 | filter | 用途 |
-|------------|--------|------|
-| `session_messages` | `room_id=eq.<id>` | チャット追加 |
-| `session_rooms` | `id=eq.<id>` | `current_scene_id` / `state` 変更 |
-| `session_room_character_states` | `room_id=eq.<id>` | ステータス増減 |
-| `session_scenes` | `room_id=eq.<id>` | GM 向けシーン CRUD（PL は RLS で現在シーンのみ） |
+## A. 破壊的マイグレーション（#7 初版 → 決定版）
 
-## SQL
+```sql
+-- 旧 Realtime / ポリシー / 関数 / テーブルを撤去（データ破棄）
+DO $$
+BEGIN
+  BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.session_rooms; EXCEPTION WHEN undefined_object THEN NULL; WHEN undefined_table THEN NULL; END;
+  BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.session_scenes; EXCEPTION WHEN undefined_object THEN NULL; WHEN undefined_table THEN NULL; END;
+  BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.session_messages; EXCEPTION WHEN undefined_object THEN NULL; WHEN undefined_table THEN NULL; END;
+  BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.session_room_character_states; EXCEPTION WHEN undefined_object THEN NULL; WHEN undefined_table THEN NULL; END;
+END $$;
+
+DROP TABLE IF EXISTS public.session_message_documents CASCADE;
+DROP TABLE IF EXISTS public.session_message_secrets CASCADE;
+DROP TABLE IF EXISTS public.session_messages CASCADE;
+DROP TABLE IF EXISTS public.session_room_statuses CASCADE;
+DROP TABLE IF EXISTS public.session_room_character_states CASCADE;
+DROP TABLE IF EXISTS public.session_scenes CASCADE;
+DROP TABLE IF EXISTS public.session_rooms CASCADE;
+
+DROP FUNCTION IF EXISTS public.fctzs_next_session_message_seq(uuid);
+DROP FUNCTION IF EXISTS public.switch_session_scene(uuid, uuid, text);
+DROP FUNCTION IF EXISTS public.delete_session_scene(uuid, uuid, text);
+DROP FUNCTION IF EXISTS public.assign_session_message_seq();
+DROP FUNCTION IF EXISTS public.is_session_room_participant(uuid);
+DROP FUNCTION IF EXISTS public.is_session_room_gm(uuid);
+DROP FUNCTION IF EXISTS public.fctzs_session_room_run_id(uuid);
+-- 旧ヘルパーは残しても害はないが、participant 集約は新関数を正とする
+```
+
+---
+
+## B. 決定版スキーマ
 
 ```sql
 -- ---------------------------------------------------------------------------
--- ヘルパー: 卓の参加者 / GM（Auth UUID 経由。新ロールは作らない）
+-- Auth → player / 参加者判定（RLS 用に集約）
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.fctzs_auth_player_id()
 RETURNS text
@@ -61,7 +82,19 @@ AS $$
   LIMIT 1;
 $$;
 
-CREATE OR REPLACE FUNCTION public.fctzs_is_run_gm(p_run_id text)
+CREATE OR REPLACE FUNCTION public.fctzs_session_room_run_id(p_room_id uuid)
+RETURNS text
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT sr.run_id
+  FROM public.session_rooms AS sr
+  WHERE sr.id = p_room_id;
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_session_room_gm(p_room_id uuid)
 RETURNS boolean
 LANGUAGE sql
 STABLE
@@ -70,7 +103,42 @@ SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1
-    FROM public.runs AS r
+    FROM public.session_rooms AS sr
+    JOIN public.runs AS r ON r.id = sr.run_id
+    WHERE sr.id = p_room_id
+      AND r.gm_id IS NOT NULL
+      AND r.gm_id = public.fctzs_auth_player_id()
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_session_room_participant(p_room_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    public.is_session_room_gm(p_room_id)
+    OR EXISTS (
+      SELECT 1
+      FROM public.session_rooms AS sr
+      JOIN public.run_players AS rp ON rp.run_id = sr.run_id
+      WHERE sr.id = p_room_id
+        AND rp.player_id = public.fctzs_auth_player_id()
+    );
+$$;
+
+-- 旧名互換エイリアス（既存ポリシー移行用）
+CREATE OR REPLACE FUNCTION public.fctzs_is_run_gm(p_run_id text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.runs AS r
     WHERE r.id = p_run_id
       AND r.gm_id IS NOT NULL
       AND r.gm_id = public.fctzs_auth_player_id()
@@ -87,33 +155,24 @@ AS $$
   SELECT
     public.fctzs_is_run_gm(p_run_id)
     OR EXISTS (
-      SELECT 1
-      FROM public.run_players AS rp
+      SELECT 1 FROM public.run_players AS rp
       WHERE rp.run_id = p_run_id
         AND rp.player_id = public.fctzs_auth_player_id()
     );
 $$;
 
-CREATE OR REPLACE FUNCTION public.fctzs_session_room_run_id(p_room_id uuid)
-RETURNS text
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT sr.run_id
-  FROM public.session_rooms AS sr
-  WHERE sr.id = p_room_id;
-$$;
-
 REVOKE ALL ON FUNCTION public.fctzs_auth_player_id() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.fctzs_session_room_run_id(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.is_session_room_gm(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.is_session_room_participant(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.fctzs_is_run_gm(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.fctzs_is_run_participant(text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.fctzs_session_room_run_id(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.fctzs_auth_player_id() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.fctzs_session_room_run_id(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_session_room_gm(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_session_room_participant(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.fctzs_is_run_gm(text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.fctzs_is_run_participant(text) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.fctzs_session_room_run_id(uuid) TO authenticated;
 
 -- ---------------------------------------------------------------------------
 -- session_rooms
@@ -121,18 +180,17 @@ GRANT EXECUTE ON FUNCTION public.fctzs_session_room_run_id(uuid) TO authenticate
 CREATE TABLE IF NOT EXISTS public.session_rooms (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   run_id text NOT NULL REFERENCES public.runs (id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
   current_scene_id uuid NULL,
-  state text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
-  next_message_seq integer NOT NULL DEFAULT 0 CHECK (next_message_seq >= 0),
+  last_seq bigint NOT NULL DEFAULT 0,
+  created_by text NULL,
+  user_id uuid NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT session_rooms_run_id_unique UNIQUE (run_id)
 );
 
-CREATE INDEX IF NOT EXISTS session_rooms_state_idx
-  ON public.session_rooms (state);
-
-COMMENT ON TABLE public.session_rooms IS 'セッションルーム。卓(runs)と1:1。Ticket 2 / Issue #7';
+CREATE INDEX IF NOT EXISTS session_rooms_status_idx ON public.session_rooms (status);
 
 -- ---------------------------------------------------------------------------
 -- session_scenes
@@ -141,8 +199,9 @@ CREATE TABLE IF NOT EXISTS public.session_scenes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
   name text NOT NULL CHECK (char_length(trim(name)) > 0),
+  image_key text NULL,
   sort_order integer NOT NULL DEFAULT 0,
-  background_r2_key text NULL,
+  created_by text NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -150,9 +209,6 @@ CREATE TABLE IF NOT EXISTS public.session_scenes (
 CREATE INDEX IF NOT EXISTS session_scenes_room_sort_idx
   ON public.session_scenes (room_id, sort_order, created_at);
 
-COMMENT ON TABLE public.session_scenes IS 'ルーム内シーン。背景は R2 キーのみ保持';
-
--- 現在シーン FK（シーン作成後に張る）
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -167,92 +223,274 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
--- session_messages（公開列。秘匿数値は secrets へ分離）
+-- session_messages
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.session_messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
-  seq integer NOT NULL CHECK (seq > 0),
-  kind text NOT NULL CHECK (kind IN ('speech', 'dice_public', 'dice_secret', 'system')),
-  speaker_character_id text NULL REFERENCES public.characters (id) ON DELETE SET NULL,
-  speaker_name text NULL,
-  speaker_color text NULL,
-  speaker_icon_url text NULL,
+  seq bigint NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('chat', 'dice', 'secret_dice', 'system', 'document')),
   body text NULL,
+  sender_player_id text NULL,
+  sender_character_id text NULL REFERENCES public.characters (id) ON DELETE SET NULL,
+  speaker_label text NULL,
   dice_command text NULL,
-  dice_result text NULL,
-  is_secret boolean NOT NULL DEFAULT false,
-  created_by_player_id text NULL REFERENCES public.players (player_id) ON DELETE SET NULL,
+  dice_result jsonb NULL,
+  system_scene_id uuid NULL REFERENCES public.session_scenes (id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT session_messages_room_seq_unique UNIQUE (room_id, seq),
-  CONSTRAINT session_messages_secret_kind_check CHECK (
-    (kind = 'dice_secret' AND is_secret = true AND dice_result IS NULL)
-    OR (kind <> 'dice_secret' AND is_secret = false)
+  CONSTRAINT session_messages_chat_body_check CHECK (
+    kind <> 'chat' OR char_length(trim(body)) > 0
+  ),
+  CONSTRAINT session_messages_document_body_null_check CHECK (
+    kind <> 'document' OR body IS NULL
+  ),
+  CONSTRAINT session_messages_secret_result_null_check CHECK (
+    kind <> 'secret_dice' OR dice_result IS NULL
   )
 );
 
-CREATE INDEX IF NOT EXISTS session_messages_room_seq_idx
-  ON public.session_messages (room_id, seq);
-
-COMMENT ON TABLE public.session_messages IS 'ルームチャット。dice_secret の数値は session_message_secrets のみ';
+CREATE INDEX IF NOT EXISTS session_messages_room_kind_seq_idx
+  ON public.session_messages (room_id, kind, seq);
 
 -- ---------------------------------------------------------------------------
--- session_message_secrets（GM のみ読取）
+-- session_message_secrets
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.session_message_secrets (
   message_id uuid PRIMARY KEY REFERENCES public.session_messages (id) ON DELETE CASCADE,
   room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
-  dice_result text NOT NULL CHECK (char_length(trim(dice_result)) > 0),
+  dice_result jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS session_message_secrets_room_idx
   ON public.session_message_secrets (room_id);
 
-COMMENT ON TABLE public.session_message_secrets IS '秘匿ダイス結果。非 GM には一切見せない';
-
 -- ---------------------------------------------------------------------------
--- session_room_character_states（部屋内ステータス）
+-- session_message_documents
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.session_room_character_states (
+CREATE TABLE IF NOT EXISTS public.session_message_documents (
+  message_id uuid PRIMARY KEY REFERENCES public.session_messages (id) ON DELETE CASCADE,
   room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
-  character_id text NOT NULL REFERENCES public.characters (id) ON DELETE CASCADE,
-  status_list jsonb NOT NULL DEFAULT '[]'::jsonb,
-  seeded_from_character_at timestamptz NULL,
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (room_id, character_id),
-  CONSTRAINT session_room_character_states_status_list_is_array CHECK (jsonb_typeof(status_list) = 'array')
+  title text NOT NULL CHECK (char_length(trim(title)) BETWEEN 1 AND 100),
+  body text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 20000),
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 
-COMMENT ON TABLE public.session_room_character_states IS '部屋内ステータス。シート本体へは v1 で書き戻さない';
+CREATE INDEX IF NOT EXISTS session_message_documents_room_idx
+  ON public.session_message_documents (room_id);
 
 -- ---------------------------------------------------------------------------
--- 連番採番（Worker / 将来 RPC 用）
+-- session_room_statuses（行単位スナップショット）
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.fctzs_next_session_message_seq(p_room_id uuid)
-RETURNS integer
+CREATE TABLE IF NOT EXISTS public.session_room_statuses (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
+  character_id text NOT NULL REFERENCES public.characters (id) ON DELETE CASCADE,
+  label text NOT NULL CHECK (char_length(trim(label)) > 0),
+  value integer NOT NULL,
+  max_value integer NULL,
+  sort_order integer NOT NULL DEFAULT 0,
+  updated_by text NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT session_room_statuses_unique UNIQUE (room_id, character_id, label)
+);
+
+CREATE INDEX IF NOT EXISTS session_room_statuses_room_char_idx
+  ON public.session_room_statuses (room_id, character_id, sort_order);
+
+-- ---------------------------------------------------------------------------
+-- seq 採番トリガー（定義 §3）
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.assign_session_message_seq()
+RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_seq integer;
+  v_seq bigint;
 BEGIN
   UPDATE public.session_rooms
-  SET next_message_seq = next_message_seq + 1,
+  SET last_seq = last_seq + 1,
       updated_at = now()
-  WHERE id = p_room_id
-  RETURNING next_message_seq INTO v_seq;
+  WHERE id = NEW.room_id
+  RETURNING last_seq INTO v_seq;
 
   IF v_seq IS NULL THEN
-    RAISE EXCEPTION 'session_room not found: %', p_room_id;
+    RAISE EXCEPTION 'session_room not found: %', NEW.room_id;
   END IF;
-  RETURN v_seq;
+
+  NEW.seq := v_seq;
+  RETURN NEW;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.fctzs_next_session_message_seq(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.fctzs_next_session_message_seq(uuid) TO service_role;
+DROP TRIGGER IF EXISTS trg_assign_session_message_seq ON public.session_messages;
+CREATE TRIGGER trg_assign_session_message_seq
+  BEFORE INSERT ON public.session_messages
+  FOR EACH ROW
+  EXECUTE FUNCTION public.assign_session_message_seq();
+
+-- ---------------------------------------------------------------------------
+-- シーン切替 RPC（原子）
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.switch_session_scene(
+  p_room_id uuid,
+  p_scene_id uuid,
+  p_actor_player_id text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_room public.session_rooms%ROWTYPE;
+  v_scene public.session_scenes%ROWTYPE;
+  v_message public.session_messages%ROWTYPE;
+  v_body text;
+BEGIN
+  SELECT * INTO v_room
+  FROM public.session_rooms
+  WHERE id = p_room_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'room not found';
+  END IF;
+  IF v_room.status <> 'open' THEN
+    RAISE EXCEPTION 'room is closed';
+  END IF;
+
+  SELECT * INTO v_scene
+  FROM public.session_scenes
+  WHERE id = p_scene_id AND room_id = p_room_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'scene not found';
+  END IF;
+
+  UPDATE public.session_rooms
+  SET current_scene_id = v_scene.id,
+      updated_at = now()
+  WHERE id = p_room_id
+  RETURNING * INTO v_room;
+
+  v_body := '場面を' || trim(v_scene.name) || 'に切り替えました';
+
+  INSERT INTO public.session_messages (
+    room_id, kind, body, sender_player_id, sender_character_id, speaker_label,
+    dice_command, dice_result, system_scene_id
+  ) VALUES (
+    p_room_id, 'system', v_body, NULL, NULL, NULL,
+    NULL, NULL, v_scene.id
+  )
+  RETURNING * INTO v_message;
+
+  RETURN jsonb_build_object(
+    'room', to_jsonb(v_room),
+    'scene', to_jsonb(v_scene),
+    'message', to_jsonb(v_message)
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.switch_session_scene(uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.switch_session_scene(uuid, uuid, text) TO service_role;
+
+-- ---------------------------------------------------------------------------
+-- シーン削除 RPC（現在シーンなら最小 sort_order へ移動＋隠し system）
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.delete_session_scene(
+  p_room_id uuid,
+  p_scene_id uuid,
+  p_actor_player_id text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_room public.session_rooms%ROWTYPE;
+  v_target public.session_scenes%ROWTYPE;
+  v_next public.session_scenes%ROWTYPE;
+  v_message public.session_messages%ROWTYPE;
+  v_is_current boolean;
+  v_body text;
+  v_has_next boolean := false;
+  v_has_message boolean := false;
+BEGIN
+  SELECT * INTO v_room
+  FROM public.session_rooms
+  WHERE id = p_room_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'room not found';
+  END IF;
+  IF v_room.status <> 'open' THEN
+    RAISE EXCEPTION 'room is closed';
+  END IF;
+
+  SELECT * INTO v_target
+  FROM public.session_scenes
+  WHERE id = p_scene_id AND room_id = p_room_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'scene not found';
+  END IF;
+
+  v_is_current := (v_room.current_scene_id IS NOT NULL AND v_room.current_scene_id = v_target.id);
+
+  DELETE FROM public.session_scenes WHERE id = v_target.id;
+
+  IF v_is_current THEN
+    SELECT * INTO v_next
+    FROM public.session_scenes
+    WHERE room_id = p_room_id
+    ORDER BY sort_order ASC, created_at ASC
+    LIMIT 1;
+    v_has_next := FOUND;
+
+    UPDATE public.session_rooms
+    SET current_scene_id = CASE WHEN v_has_next THEN v_next.id ELSE NULL END,
+        updated_at = now()
+    WHERE id = p_room_id
+    RETURNING * INTO v_room;
+
+    IF v_has_next THEN
+      v_body := '場面を' || trim(v_next.name) || 'に切り替えました';
+    ELSE
+      v_body := '場面を（背景なし）に切り替えました';
+    END IF;
+
+    INSERT INTO public.session_messages (
+      room_id, kind, body, sender_player_id, sender_character_id, speaker_label,
+      dice_command, dice_result, system_scene_id
+    ) VALUES (
+      p_room_id, 'system', v_body, NULL, NULL, NULL,
+      NULL, NULL, CASE WHEN v_has_next THEN v_next.id ELSE NULL END
+    )
+    RETURNING * INTO v_message;
+    v_has_message := FOUND;
+  ELSE
+    SELECT * INTO v_room FROM public.session_rooms WHERE id = p_room_id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'room', to_jsonb(v_room),
+    'deleted_scene_id', p_scene_id,
+    'current_scene', CASE WHEN v_has_next THEN to_jsonb(v_next) ELSE NULL END,
+    'message', CASE WHEN v_has_message THEN to_jsonb(v_message) ELSE NULL END
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.delete_session_scene(uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.delete_session_scene(uuid, uuid, text) TO service_role;
 
 -- ---------------------------------------------------------------------------
 -- RLS
@@ -261,23 +499,22 @@ ALTER TABLE public.session_rooms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.session_scenes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.session_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.session_message_secrets ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.session_room_character_states ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.session_message_documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.session_room_statuses ENABLE ROW LEVEL SECURITY;
 
--- session_rooms: 参加者のみ SELECT
-DROP POLICY IF EXISTS fctzs_session_rooms_participant_select ON public.session_rooms;
-CREATE POLICY fctzs_session_rooms_participant_select ON public.session_rooms
+DROP POLICY IF EXISTS fctzs_session_rooms_select_participant ON public.session_rooms;
+CREATE POLICY fctzs_session_rooms_select_participant ON public.session_rooms
   FOR SELECT TO authenticated
-  USING (public.fctzs_is_run_participant(run_id));
+  USING (public.is_session_room_participant(id));
 
--- session_scenes: GM は全件、PL は現在シーンのみ（背景キー漏洩防止）
-DROP POLICY IF EXISTS fctzs_session_scenes_participant_select ON public.session_scenes;
-CREATE POLICY fctzs_session_scenes_participant_select ON public.session_scenes
+DROP POLICY IF EXISTS fctzs_session_scenes_select_participant ON public.session_scenes;
+CREATE POLICY fctzs_session_scenes_select_participant ON public.session_scenes
   FOR SELECT TO authenticated
   USING (
-    public.fctzs_is_run_participant(public.fctzs_session_room_run_id(room_id))
-    AND (
-      public.fctzs_is_run_gm(public.fctzs_session_room_run_id(room_id))
-      OR id = (
+    public.is_session_room_gm(room_id)
+    OR (
+      public.is_session_room_participant(room_id)
+      AND id = (
         SELECT sr.current_scene_id
         FROM public.session_rooms AS sr
         WHERE sr.id = session_scenes.room_id
@@ -285,39 +522,44 @@ CREATE POLICY fctzs_session_scenes_participant_select ON public.session_scenes
     )
   );
 
--- session_messages: 参加者のみ（秘匿行は公開メタのみ。数値列は常に NULL）
-DROP POLICY IF EXISTS fctzs_session_messages_participant_select ON public.session_messages;
-CREATE POLICY fctzs_session_messages_participant_select ON public.session_messages
+DROP POLICY IF EXISTS fctzs_session_messages_select_participant ON public.session_messages;
+CREATE POLICY fctzs_session_messages_select_participant ON public.session_messages
   FOR SELECT TO authenticated
-  USING (public.fctzs_is_run_participant(public.fctzs_session_room_run_id(room_id)));
+  USING (
+    public.is_session_room_participant(room_id)
+    AND kind <> 'system'
+  );
 
--- session_message_secrets: GM のみ
 DROP POLICY IF EXISTS fctzs_session_message_secrets_gm_select ON public.session_message_secrets;
 CREATE POLICY fctzs_session_message_secrets_gm_select ON public.session_message_secrets
   FOR SELECT TO authenticated
-  USING (public.fctzs_is_run_gm(public.fctzs_session_room_run_id(room_id)));
+  USING (public.is_session_room_gm(room_id));
 
--- character_states: 参加者のみ
-DROP POLICY IF EXISTS fctzs_session_room_character_states_participant_select ON public.session_room_character_states;
-CREATE POLICY fctzs_session_room_character_states_participant_select ON public.session_room_character_states
+DROP POLICY IF EXISTS fctzs_session_message_documents_select_participant ON public.session_message_documents;
+CREATE POLICY fctzs_session_message_documents_select_participant ON public.session_message_documents
   FOR SELECT TO authenticated
-  USING (public.fctzs_is_run_participant(public.fctzs_session_room_run_id(room_id)));
+  USING (public.is_session_room_participant(room_id));
 
--- 書込ポリシーは付けない（Worker Service Role のみ）
+DROP POLICY IF EXISTS fctzs_session_room_statuses_select_participant ON public.session_room_statuses;
+CREATE POLICY fctzs_session_room_statuses_select_participant ON public.session_room_statuses
+  FOR SELECT TO authenticated
+  USING (public.is_session_room_participant(room_id));
 
 GRANT SELECT ON public.session_rooms TO authenticated;
 GRANT SELECT ON public.session_scenes TO authenticated;
 GRANT SELECT ON public.session_messages TO authenticated;
 GRANT SELECT ON public.session_message_secrets TO authenticated;
-GRANT SELECT ON public.session_room_character_states TO authenticated;
+GRANT SELECT ON public.session_message_documents TO authenticated;
+GRANT SELECT ON public.session_room_statuses TO authenticated;
 
 GRANT ALL ON public.session_rooms TO service_role;
 GRANT ALL ON public.session_scenes TO service_role;
 GRANT ALL ON public.session_messages TO service_role;
 GRANT ALL ON public.session_message_secrets TO service_role;
-GRANT ALL ON public.session_room_character_states TO service_role;
+GRANT ALL ON public.session_message_documents TO service_role;
+GRANT ALL ON public.session_room_statuses TO service_role;
 
--- Realtime publication（既に入っていればエラーになる場合あり。その行だけスキップ可）
+-- Realtime publication（secrets / documents は載せない）
 DO $$
 BEGIN
   BEGIN
@@ -333,7 +575,7 @@ BEGIN
   EXCEPTION WHEN duplicate_object THEN NULL;
   END;
   BEGIN
-    ALTER PUBLICATION supabase_realtime ADD TABLE public.session_room_character_states;
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.session_room_statuses;
   EXCEPTION WHEN duplicate_object THEN NULL;
   END;
 END $$;
@@ -353,19 +595,18 @@ FROM pg_policy
 WHERE polrelid::regclass::text LIKE 'session_%'
 ORDER BY 1, 2;
 
--- 秘匿が Realtime に載っていないこと
 SELECT schemaname, tablename
 FROM pg_publication_tables
 WHERE pubname = 'supabase_realtime'
   AND tablename LIKE 'session_%'
 ORDER BY tablename;
+-- secrets / documents が無いこと
 ```
 
-## Staging での権限検証メモ
+## Staging メモ
 
-1. 非参加者 JWT で `session_rooms` / `session_messages` を SELECT → 0 件
-2. PL JWT で `session_message_secrets` を SELECT → 0 件（数字が出ない）
-3. PL JWT で `session_scenes` → `current_scene_id` の行のみ
-4. GM JWT で secrets / 全シーンが読める
-5. authenticated で INSERT を試みる → ポリシーなしで拒否
+1. 非参加者 JWT で SELECT → 0 件
+2. PL JWT で secrets → 0 件、messages に system が混ざらない
+3. closed 後に `include_system` は Worker API 経由のみ（RLS は常に system 除外）
+4. authenticated 直 INSERT は拒否
 ```

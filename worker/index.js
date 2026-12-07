@@ -87,7 +87,8 @@ const SUPABASE_TABLES = Object.freeze({
   sessionScenes: "session_scenes",
   sessionMessages: "session_messages",
   sessionMessageSecrets: "session_message_secrets",
-  sessionRoomCharacterStates: "session_room_character_states"
+  sessionMessageDocuments: "session_message_documents",
+  sessionRoomStatuses: "session_room_statuses"
 });
 
 const R2_ALLOWED_TYPES = Object.freeze(["character", "scenario", "run", "general"]);
@@ -3140,8 +3141,8 @@ async function handleGet(request, env, url) {
       return proxyJson(res, text);
     }
 
-    // ---- セッションルーム（Issue #7）読取 ----
-    if (request.method === "GET" && url.pathname === "/api/session_rooms") {
+    // ---- セッションルーム（Issue #7 / #19）読取 ----
+    if (request.method === "GET" && url.pathname === "/api/session-rooms") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
       const runId = url.searchParams.get("run_id");
@@ -3150,13 +3151,18 @@ async function handleGet(request, env, url) {
       if (!runId && !roomId) return jsonErr("run_id or id required", 400);
 
       const tables = sessionRoomTables();
-      const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
         runId,
-        roomId
+        roomId,
+        capability: "read_room"
       });
       if (gate.error) return sessionRoomError(gate.error);
-      if (!gate.room) return jsonErr("Room not found", 404, { detail: "POST /api/session_rooms/open で作成してください" });
+      if (!gate.room) {
+        return jsonErr("Room not found", 404, {
+          detail: "POST /api/session-rooms/ensure で作成してください"
+        });
+      }
 
       const snap = await SessionRoomApi.buildRoomSnapshot(sbServiceFetch, env, tables, {
         room: gate.room,
@@ -3170,21 +3176,23 @@ async function handleGet(request, env, url) {
       return jsonOk(snap.snapshot);
     }
 
-    if (request.method === "GET" && url.pathname === "/api/session_scenes") {
+    if (request.method === "GET" && url.pathname === "/api/session-scenes") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
       const roomId = url.searchParams.get("room_id");
       if (!roomId) return jsonErr("room_id required", 400);
       const tables = sessionRoomTables();
-      const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
-        roomId
+        roomId,
+        capability: "read_room"
       });
       if (gate.error) return sessionRoomError(gate.error);
       const scenesResult = await SessionRoomApi.fetchScenes(sbServiceFetch, env, tables, gate.room.id);
       if (scenesResult.error) return sessionRoomError(scenesResult.error);
       return jsonOk({
         room_id: gate.room.id,
+        role: gate.role,
         is_gm: gate.isGm,
         current_scene_id: gate.room.current_scene_id,
         scenes: SessionRoom.filterScenesForViewer(
@@ -3195,61 +3203,92 @@ async function handleGet(request, env, url) {
       });
     }
 
-    if (request.method === "GET" && url.pathname === "/api/session_messages") {
+    if (request.method === "GET" && url.pathname === "/api/session-messages") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
       const roomId = url.searchParams.get("room_id");
       if (!roomId) return jsonErr("room_id required", 400);
       const afterSeq = Number(url.searchParams.get("after_seq") || 0);
       const limit = Number(url.searchParams.get("limit") || 200);
+      const includeSystemFlag = ["1", "true", "yes"].includes(
+        String(url.searchParams.get("include_system") || "").toLowerCase()
+      );
       const tables = sessionRoomTables();
-      const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
-        roomId
+        roomId,
+        capability: "read_room"
       });
       if (gate.error) return sessionRoomError(gate.error);
+      const includeSystem = SessionRoom.shouldIncludeSystemMessages(gate.room, includeSystemFlag);
+      if (includeSystemFlag && !includeSystem) {
+        return jsonErr("include_system only allowed when room is closed", 400);
+      }
       const messagesResult = await SessionRoomApi.fetchMessages(sbServiceFetch, env, tables, gate.room.id, {
         afterSeq,
-        limit
+        limit,
+        includeSystem
       });
       if (messagesResult.error) return sessionRoomError(messagesResult.error);
       let secrets = new Map();
-      if (gate.isGm) {
+      if (SessionRoom.roleCan(gate.role, "read_secrets")) {
         const secretIds = messagesResult.messages
-          .filter((row) => row.is_secret || row.kind === "dice_secret")
+          .filter((row) => String(row.kind) === "secret_dice")
           .map((row) => row.id);
         secrets = await SessionRoomApi.fetchSecretsForMessages(sbServiceFetch, env, tables, secretIds);
       }
-      const messages = SessionRoom.presentMessagesForViewer(messagesResult.messages, secrets, gate.isGm);
+      const documentIds = messagesResult.messages
+        .filter((row) => String(row.kind) === "document")
+        .map((row) => row.id);
+      const titles = await SessionRoomApi.fetchDocumentTitles(
+        sbServiceFetch,
+        env,
+        tables,
+        documentIds
+      );
+      const messages = SessionRoom.presentMessagesForViewer(
+        messagesResult.messages,
+        secrets,
+        gate.isGm,
+        titles
+      );
       if (!gate.isGm) {
         const leaks = SessionRoom.findSecretLeaksInPayload({ messages });
         if (leaks.length) return jsonErr("Secret leak prevented", 500, { detail: leaks.join(",") });
       }
-      return jsonOk({ room_id: gate.room.id, is_gm: gate.isGm, messages });
-    }
-
-    if (request.method === "GET" && url.pathname === "/api/session_room_character_states") {
-      const linked = await requireLinkedPlayer(request, env);
-      if (linked.response) return linked.response;
-      const roomId = url.searchParams.get("room_id");
-      if (!roomId) return jsonErr("room_id required", 400);
-      const tables = sessionRoomTables();
-      const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
-        playerId: linked.playerId,
-        roomId
-      });
-      if (gate.error) return sessionRoomError(gate.error);
-      const statesResult = await SessionRoomApi.fetchCharacterStates(sbServiceFetch, env, tables, gate.room.id);
-      if (statesResult.error) return sessionRoomError(statesResult.error);
       return jsonOk({
         room_id: gate.room.id,
-        character_states: statesResult.states.map((row) => ({
-          room_id: row.room_id,
-          character_id: row.character_id,
-          status_list: SessionRoom.normalizeStatusList(row.status_list),
-          seeded_from_character_at: row.seeded_from_character_at,
-          updated_at: row.updated_at
-        }))
+        role: gate.role,
+        is_gm: gate.isGm,
+        include_system: includeSystem,
+        messages
+      });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/session-message-documents") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      const messageId = url.searchParams.get("message_id");
+      if (!messageId) return jsonErr("message_id required", 400);
+      const tables = sessionRoomTables();
+      const docResult = await SessionRoomApi.fetchDocumentByMessageId(
+        sbServiceFetch,
+        env,
+        tables,
+        messageId
+      );
+      if (docResult.error) return sessionRoomError(docResult.error);
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId: docResult.document.room_id,
+        capability: "read_document"
+      });
+      if (gate.error) return sessionRoomError(gate.error);
+      return jsonOk({
+        message_id: docResult.document.message_id,
+        room_id: docResult.document.room_id,
+        title: docResult.document.title,
+        body: docResult.document.body
       });
     }
 
@@ -3578,8 +3617,8 @@ async function handlePost(request, env, ctx, url) {
       return new Response(JSON.stringify({ linked: true, player }), { status: 200, headers: jsonHeaders });
     }
 
-    // ---- セッションルーム（Issue #7）書込 ----
-    if (url.pathname === "/api/session_rooms/open") {
+    // ---- セッションルーム（Issue #7 / #19）書込 ----
+    if (url.pathname === "/api/session-rooms/ensure") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
       let body;
@@ -3593,13 +3632,45 @@ async function handlePost(request, env, ctx, url) {
       const result = await SessionRoomApi.openOrGetRoom(sbServiceFetch, env, sessionRoomTables(), {
         playerId: linked.playerId,
         runId,
-        messageLimit: Number(body?.limit || 200)
+        messageLimit: Number(body?.limit || 200),
+        userId: linked.user?.id || null
       });
       if (result.error) return sessionRoomError(result.error);
       return jsonOk({ created: Boolean(result.created), ...result.snapshot }, result.created ? 201 : 200);
     }
 
-    if (url.pathname === "/api/session_rooms/switch_scene") {
+    if (url.pathname === "/api/session-rooms/close") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonErr("Invalid JSON", 400);
+      }
+      const roomId = String(body?.room_id || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const tables = sessionRoomTables();
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        capability: "close_room"
+      });
+      if (gate.error) return sessionRoomError(gate.error);
+      const closed = await SessionRoomApi.closeRoom(sbServiceFetch, env, tables, gate.room.id);
+      if (closed.error) return sessionRoomError(closed.error);
+      return jsonOk({
+        room: {
+          id: closed.room.id,
+          run_id: closed.room.run_id,
+          current_scene_id: closed.room.current_scene_id,
+          status: closed.room.status
+        },
+        already_closed: Boolean(closed.alreadyClosed)
+      });
+    }
+
+    if (url.pathname === "/api/session-rooms/switch-scene") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
       let body;
@@ -3612,62 +3683,78 @@ async function handlePost(request, env, ctx, url) {
       const sceneId = String(body?.scene_id || "").trim();
       if (!roomId || !sceneId) return jsonErr("room_id and scene_id required", 400);
       const tables = sessionRoomTables();
-      const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
-        roomId
+        roomId,
+        capability: "switch_scene"
       });
       if (gate.error) return sessionRoomError(gate.error);
-      if (!gate.isGm) return jsonErr("Forbidden", 403, { detail: "シーン切替は GM のみです" });
       if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
         return jsonErr("Room is read-only", 409, { detail: "終了後の部屋ではシーンを切り替えられません" });
       }
-      const scenesResult = await SessionRoomApi.fetchScenes(sbServiceFetch, env, tables, gate.room.id);
-      if (scenesResult.error) return sessionRoomError(scenesResult.error);
-      const scene = scenesResult.scenes.find((row) => String(row.id) === sceneId);
-      if (!scene) return jsonErr("Scene not found", 404);
-      const now = new Date().toISOString();
-      const { res: upRes, text: upText } = await sbServiceFetch(
-        env,
-        `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(gate.room.id)}`,
-        {
-          method: "PATCH",
-          headers: { Prefer: "return=representation" },
-          body: { current_scene_id: scene.id, updated_at: now }
-        }
-      );
-      if (!upRes.ok) return jsonErr("Scene switch failed", upRes.status, { detail: upText });
-      const updatedRoom = JSON.parse(upText)?.[0] || { ...gate.room, current_scene_id: scene.id };
-      const seqResult = await SessionRoomApi.nextMessageSeq(sbServiceFetch, env, tables, gate.room.id);
-      if (seqResult.error) return sessionRoomError(seqResult.error);
-      const messageInsert = await SessionRoomApi.insertMessage(sbServiceFetch, env, tables, {
-        room_id: gate.room.id,
-        seq: seqResult.seq,
-        kind: "system",
-        speaker_character_id: null,
-        speaker_name: null,
-        speaker_color: null,
-        speaker_icon_url: null,
-        body: SessionRoom.buildSystemSceneSwitchBody(scene.name),
-        dice_command: null,
-        dice_result: null,
-        is_secret: false,
-        created_by_player_id: linked.playerId,
-        created_at: now
+      const switched = await SessionRoomApi.switchSceneRpc(sbServiceFetch, env, tables, {
+        roomId: gate.room.id,
+        sceneId,
+        actorPlayerId: linked.playerId
       });
-      if (messageInsert.error) return sessionRoomError(messageInsert.error);
+      if (switched.error) {
+        // RPC 未適用時フォールバック
+        const scenesResult = await SessionRoomApi.fetchScenes(sbServiceFetch, env, tables, gate.room.id);
+        if (scenesResult.error) return sessionRoomError(scenesResult.error);
+        const scene = scenesResult.scenes.find((row) => String(row.id) === sceneId);
+        if (!scene) return jsonErr("Scene not found", 404);
+        const { res: upRes, text: upText } = await sbServiceFetch(
+          env,
+          `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(gate.room.id)}`,
+          {
+            method: "PATCH",
+            headers: { Prefer: "return=representation" },
+            body: { current_scene_id: scene.id, updated_at: new Date().toISOString() }
+          }
+        );
+        if (!upRes.ok) return jsonErr("Scene switch failed", upRes.status, { detail: upText });
+        const updatedRoom = JSON.parse(upText)?.[0] || { ...gate.room, current_scene_id: scene.id };
+        const messageInsert = await SessionRoomApi.insertMessage(sbServiceFetch, env, tables, {
+          room_id: gate.room.id,
+          kind: "system",
+          body: SessionRoom.buildSystemSceneSwitchBody(scene.name),
+          sender_player_id: null,
+          sender_character_id: null,
+          speaker_label: null,
+          dice_command: null,
+          dice_result: null,
+          system_scene_id: scene.id
+        });
+        if (messageInsert.error) return sessionRoomError(messageInsert.error);
+        return jsonOk({
+          room: {
+            id: updatedRoom.id,
+            run_id: updatedRoom.run_id,
+            current_scene_id: updatedRoom.current_scene_id,
+            status: updatedRoom.status
+          },
+          current_scene: scene,
+          message: SessionRoom.presentMessageForViewer(messageInsert.message, null, true)
+        });
+      }
+      const result = switched.result || {};
       return jsonOk({
-        room: {
-          id: updatedRoom.id,
-          run_id: updatedRoom.run_id,
-          current_scene_id: updatedRoom.current_scene_id,
-          state: updatedRoom.state
-        },
-        current_scene: scene,
-        message: SessionRoom.presentMessageForViewer(messageInsert.message, null, true)
+        room: result.room
+          ? {
+            id: result.room.id,
+            run_id: result.room.run_id,
+            current_scene_id: result.room.current_scene_id,
+            status: result.room.status
+          }
+          : null,
+        current_scene: result.scene || null,
+        message: result.message
+          ? SessionRoom.presentMessageForViewer(result.message, null, true)
+          : null
       });
     }
 
-    if (url.pathname === "/api/session_scenes") {
+    if (url.pathname === "/api/session-scenes") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
       let body;
@@ -3681,12 +3768,12 @@ async function handlePost(request, env, ctx, url) {
       if (!roomId) return jsonErr("room_id required", 400);
       if (!nameCheck.ok) return jsonErr(nameCheck.error, 400);
       const tables = sessionRoomTables();
-      const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
-        roomId
+        roomId,
+        capability: "edit_scenes"
       });
       if (gate.error) return sessionRoomError(gate.error);
-      if (!gate.isGm) return jsonErr("Forbidden", 403, { detail: "シーン編集は GM のみです" });
       if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
         return jsonErr("Room is read-only", 409);
       }
@@ -3696,10 +3783,7 @@ async function handlePost(request, env, ctx, url) {
       const sortOrder = body?.sort_order != null && Number.isFinite(Number(body.sort_order))
         ? Number(body.sort_order)
         : maxSort + 1;
-      // 背景キー設定は Ticket 5。ここではキー文字列の保存のみ許可（アップロードは別）。
-      const backgroundKey = body?.background_r2_key != null && String(body.background_r2_key).trim() !== ""
-        ? String(body.background_r2_key).trim()
-        : null;
+      // image_key のアップロード口は #10。ここでは受け付けない。
       const now = new Date().toISOString();
       const { res, text } = await sbServiceFetch(
         env,
@@ -3711,7 +3795,8 @@ async function handlePost(request, env, ctx, url) {
             room_id: gate.room.id,
             name: nameCheck.name,
             sort_order: sortOrder,
-            background_r2_key: backgroundKey,
+            image_key: null,
+            created_by: linked.playerId,
             created_at: now,
             updated_at: now
           }]
@@ -3722,7 +3807,7 @@ async function handlePost(request, env, ctx, url) {
       return jsonOk({ scene }, 201);
     }
 
-    if (url.pathname === "/api/session_messages") {
+    if (url.pathname === "/api/session-messages") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
       let body;
@@ -3732,40 +3817,65 @@ async function handlePost(request, env, ctx, url) {
         return jsonErr("Invalid JSON", 400);
       }
       const roomId = String(body?.room_id || "").trim();
-      const kind = String(body?.kind || "speech").trim();
+      const kind = String(body?.kind || "chat").trim();
       if (!roomId) return jsonErr("room_id required", 400);
-      if (kind !== "speech") {
+      if (kind !== "chat" && kind !== "document") {
         return jsonErr("Unsupported kind", 400, {
-          detail: "Ticket 2 では speech のみ。dice は Ticket 3、system は switch_scene を使ってください"
+          detail: "chat / document のみ。dice は #8、system は switch-scene を使ってください"
         });
       }
-      const speechCheck = SessionRoom.assertSpeechPayload(body?.body);
-      if (!speechCheck.ok) return jsonErr(speechCheck.error, 400);
       const tables = sessionRoomTables();
-      const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+      const capability = kind === "document" ? "post_document" : "post_chat";
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
-        roomId
+        roomId,
+        capability
       });
       if (gate.error) return sessionRoomError(gate.error);
       if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
         return jsonErr("Room is read-only", 409);
       }
-      const seqResult = await SessionRoomApi.nextMessageSeq(sbServiceFetch, env, tables, gate.room.id);
-      if (seqResult.error) return sessionRoomError(seqResult.error);
+
+      // 発言者はクライアント指定を許容（M-5 取り下げ）。sender_player_id のみサーバー固定。
+      const senderCharacterId = body?.sender_character_id
+        ? String(body.sender_character_id)
+        : null;
+      const speakerLabel = body?.speaker_label != null ? String(body.speaker_label) : null;
+
+      if (kind === "document") {
+        const docCheck = SessionRoom.assertDocumentPayload(body?.title, body?.body);
+        if (!docCheck.ok) return jsonErr(docCheck.error, 400);
+        const posted = await SessionRoomApi.postDocumentMessage(sbServiceFetch, env, tables, {
+          roomId: gate.room.id,
+          senderPlayerId: linked.playerId,
+          senderCharacterId,
+          speakerLabel,
+          title: docCheck.title,
+          body: docCheck.body
+        });
+        if (posted.error) return sessionRoomError(posted.error);
+        return jsonOk({
+          message: SessionRoom.presentMessageForViewer(
+            posted.message,
+            null,
+            gate.isGm,
+            posted.document?.title
+          )
+        }, 201);
+      }
+
+      const chatCheck = SessionRoom.assertChatPayload(body?.body);
+      if (!chatCheck.ok) return jsonErr(chatCheck.error, 400);
       const messageInsert = await SessionRoomApi.insertMessage(sbServiceFetch, env, tables, {
         room_id: gate.room.id,
-        seq: seqResult.seq,
-        kind: "speech",
-        speaker_character_id: body?.speaker_character_id ? String(body.speaker_character_id) : null,
-        speaker_name: body?.speaker_name != null ? String(body.speaker_name) : null,
-        speaker_color: body?.speaker_color != null ? String(body.speaker_color) : null,
-        speaker_icon_url: body?.speaker_icon_url != null ? String(body.speaker_icon_url) : null,
-        body: speechCheck.body,
+        kind: "chat",
+        sender_player_id: linked.playerId,
+        sender_character_id: senderCharacterId,
+        speaker_label: speakerLabel,
+        body: chatCheck.body,
         dice_command: null,
         dice_result: null,
-        is_secret: false,
-        created_by_player_id: linked.playerId,
-        created_at: new Date().toISOString()
+        system_scene_id: null
       });
       if (messageInsert.error) return sessionRoomError(messageInsert.error);
       return jsonOk({
@@ -4737,7 +4847,7 @@ async function handlePost(request, env, ctx, url) {
 async function handlePatch(request, env, ctx, url) {
   if (request.method === "PATCH") {
     // セッションルーム: シーン編集 / 部屋内ステータス（Issue #7）
-    if (url.pathname === "/api/session_scenes") {
+    if (url.pathname === "/api/session-scenes") {
       try {
         const linked = await requireLinkedPlayer(request, env);
         if (linked.response) return linked.response;
@@ -4752,12 +4862,12 @@ async function handlePatch(request, env, ctx, url) {
         if (!sceneRes.ok) return jsonErr("Scene lookup failed", sceneRes.status, { detail: sceneText });
         const scene = JSON.parse(sceneText)?.[0];
         if (!scene?.id) return jsonErr("Scene not found", 404);
-        const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+        const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
           playerId: linked.playerId,
-          roomId: scene.room_id
+          roomId: scene.room_id,
+          capability: "edit_scenes"
         });
         if (gate.error) return sessionRoomError(gate.error);
-        if (!gate.isGm) return jsonErr("Forbidden", 403, { detail: "シーン編集は GM のみです" });
         if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
           return jsonErr("Room is read-only", 409);
         }
@@ -4772,11 +4882,10 @@ async function handlePatch(request, env, ctx, url) {
           if (!Number.isFinite(sortOrder)) return jsonErr("sort_order invalid", 400);
           patch.sort_order = sortOrder;
         }
-        if (Object.prototype.hasOwnProperty.call(body, "background_r2_key")) {
-          const key = body.background_r2_key;
-          patch.background_r2_key = key == null || String(key).trim() === ""
-            ? null
-            : String(key).trim();
+        // image_key 更新は #10。ここでは受け付けない。
+        if (Object.prototype.hasOwnProperty.call(body, "image_key")
+          || Object.prototype.hasOwnProperty.call(body, "background_r2_key")) {
+          return jsonErr("image_key updates are handled by ticket #10", 400);
         }
         const { res, text } = await sbServiceFetch(
           env,
@@ -4790,63 +4899,38 @@ async function handlePatch(request, env, ctx, url) {
       }
     }
 
-    if (url.pathname === "/api/session_room_character_states") {
+    if (url.pathname === "/api/session-room-statuses") {
       try {
         const linked = await requireLinkedPlayer(request, env);
         if (linked.response) return linked.response;
         const body = await request.json();
         const roomId = String(body?.room_id || url.searchParams.get("room_id") || "").trim();
-        const characterId = String(body?.character_id || url.searchParams.get("character_id") || "").trim();
+        const characterId = String(body?.character_id || "").trim();
+        const label = body?.label;
         if (!roomId || !characterId) return jsonErr("room_id and character_id required", 400);
-        const statusList = SessionRoom.normalizeStatusList(body?.status_list);
+        if (body?.value === undefined) return jsonErr("value required", 400);
         const tables = sessionRoomTables();
-        const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+        const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
           playerId: linked.playerId,
-          roomId
+          roomId,
+          capability: "update_status"
         });
         if (gate.error) return sessionRoomError(gate.error);
         if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
           return jsonErr("Room is read-only", 409);
         }
-        if (!gate.isGm) {
-          const { res: charRes, text: charText } = await sbServiceFetch(
-            env,
-            `/rest/v1/${tables.characters}?select=id,player_id&id=eq.${encodeURIComponent(characterId)}&limit=1`
-          );
-          if (!charRes.ok) return jsonErr("Character lookup failed", charRes.status, { detail: charText });
-          const character = JSON.parse(charText)?.[0];
-          if (!character?.id) return jsonErr("Character not found", 404);
-          if (String(character.player_id || "") !== String(linked.playerId)) {
-            return jsonErr("Forbidden", 403, { detail: "PL は自分のキャラのステータスのみ変更できます" });
-          }
-        }
-        const now = new Date().toISOString();
-        const { res, text } = await sbServiceFetch(
-          env,
-          `/rest/v1/${tables.sessionRoomCharacterStates}?on_conflict=room_id,character_id`,
-          {
-            method: "POST",
-            headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-            body: [{
-              room_id: roomId,
-              character_id: characterId,
-              status_list: statusList,
-              updated_at: now
-            }]
-          }
-        );
-        if (!res.ok) return jsonErr("Character state update failed", res.status, { detail: text });
-        const row = JSON.parse(text)?.[0] || null;
+        const updated = await SessionRoomApi.updateRoomStatus(sbServiceFetch, env, tables, {
+          room: gate.room,
+          run: gate.run,
+          role: gate.role,
+          playerId: linked.playerId,
+          characterId,
+          label,
+          value: body.value
+        });
+        if (updated.error) return sessionRoomError(updated.error);
         return jsonOk({
-          character_state: row
-            ? {
-              room_id: row.room_id,
-              character_id: row.character_id,
-              status_list: SessionRoom.normalizeStatusList(row.status_list),
-              seeded_from_character_at: row.seeded_from_character_at,
-              updated_at: row.updated_at
-            }
-            : null
+          status: SessionRoom.normalizeStatusRows([updated.status])[0] || null
         });
       } catch (e) {
         return jsonErr(e.message, 500);
@@ -5035,8 +5119,8 @@ async function handlePatch(request, env, ctx, url) {
 
 async function handleDelete(request, env, url) {
   if (request.method === "DELETE") {
-    // セッションルーム: シーン削除（現在シーンと最後の1件は不可）
-    if (url.pathname === "/api/session_scenes") {
+    // セッションルーム: シーン削除（現在シーンは最小 sort_order へ自動移動＋隠し system）
+    if (url.pathname === "/api/session-scenes") {
       try {
         const linked = await requireLinkedPlayer(request, env);
         if (linked.response) return linked.response;
@@ -5050,30 +5134,38 @@ async function handleDelete(request, env, url) {
         if (!sceneRes.ok) return jsonErr("Scene lookup failed", sceneRes.status, { detail: sceneText });
         const scene = JSON.parse(sceneText)?.[0];
         if (!scene?.id) return jsonErr("Scene not found", 404);
-        const gate = await SessionRoomApi.requireRoomParticipant(sbServiceFetch, env, tables, {
+        const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
           playerId: linked.playerId,
-          roomId: scene.room_id
+          roomId: scene.room_id,
+          capability: "edit_scenes"
         });
         if (gate.error) return sessionRoomError(gate.error);
-        if (!gate.isGm) return jsonErr("Forbidden", 403, { detail: "シーン削除は GM のみです" });
         if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
           return jsonErr("Room is read-only", 409);
         }
-        if (String(gate.room.current_scene_id || "") === String(scene.id)) {
-          return jsonErr("Cannot delete current scene", 409, { detail: "先に別シーンへ切り替えてください" });
-        }
-        const scenesResult = await SessionRoomApi.fetchScenes(sbServiceFetch, env, tables, gate.room.id);
-        if (scenesResult.error) return sessionRoomError(scenesResult.error);
-        if (scenesResult.scenes.length <= 1) {
-          return jsonErr("Cannot delete the last scene", 409);
-        }
-        const { res, text } = await sbServiceFetch(
-          env,
-          `/rest/v1/${tables.sessionScenes}?id=eq.${encodeURIComponent(sceneId)}`,
-          { method: "DELETE", headers: { Prefer: "return=representation" } }
-        );
-        if (!res.ok) return jsonErr("Scene delete failed", res.status, { detail: text });
-        return jsonOk({ deleted: true, id: sceneId });
+        const deleted = await SessionRoomApi.deleteSceneWithCurrentMove(sbServiceFetch, env, tables, {
+          room: gate.room,
+          sceneId: scene.id,
+          actorPlayerId: linked.playerId
+        });
+        if (deleted.error) return sessionRoomError(deleted.error);
+        const result = deleted.result || {};
+        return jsonOk({
+          deleted: true,
+          id: sceneId,
+          room: result.room
+            ? {
+              id: result.room.id,
+              run_id: result.room.run_id,
+              current_scene_id: result.room.current_scene_id,
+              status: result.room.status
+            }
+            : null,
+          current_scene: result.current_scene || null,
+          message: result.message
+            ? SessionRoom.presentMessageForViewer(result.message, null, true)
+            : null
+        });
       } catch (e) {
         return jsonErr(e.message, 500);
       }

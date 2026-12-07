@@ -8,11 +8,31 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const SR = require("../worker/session-room.cjs");
+const SessionRoomApi = require("../worker/session-room-api.cjs");
 const CSP = require("../js/character_status_params.js");
 
 const root = join(__dirname, "..");
 const workerSource = readFileSync(join(root, "worker", "index.js"), "utf8");
+const apiSource = readFileSync(join(root, "worker", "session-room-api.cjs"), "utf8");
 const sqlDoc = readFileSync(join(root, "docs", "sql", "session-room-2026-12.sql.md"), "utf8");
+
+const TABLES = Object.freeze({
+  characters: "characters",
+  characterAttributes: "character_attributes",
+  characterSkills: "character_skills",
+  characterStatusParams: "character_status_params",
+  systemAttributes: "system_attributes",
+  sessionRoomStatuses: "session_room_statuses"
+});
+
+function okJson(rows) {
+  return { res: { ok: true, status: 200 }, text: JSON.stringify(rows) };
+}
+
+function sanFromLegacyRows(rows) {
+  const row = (rows || []).find((r) => r.label === "SAN");
+  return row ? { value: row.value, max: row.max_value } : null;
+}
 
 test("getRoomRole / capability: GM・PL のみ。観戦者なし", () => {
   const run = { id: "r1", gm_id: "p-gm" };
@@ -149,6 +169,126 @@ test("ステータス行正規化と CSP フォールバック共用", () => {
   const legacyRows = SR.statusRowsFromLegacyLists(lists);
   assert.ok(legacyRows.some((row) => row.label === "HP"));
   assert.ok(legacyRows.every((row) => Number.isFinite(row.value)));
+});
+
+test("M-9 フォールバック: クトゥルフ神話 25 → SAN {value:74,max:74}（POW70 CoC6）", async () => {
+  const paths = [];
+  const sbServiceFetch = async (_env, path) => {
+    paths.push(path);
+    if (path.includes(`/${TABLES.characters}?`)) {
+      return okJson([{ id: "c-mythos", system: "CoC6", name: "探索者" }]);
+    }
+    if (path.includes(`/${TABLES.characterAttributes}?`)) {
+      return okJson([
+        { character_id: "c-mythos", key: "POW", value_int: 70 },
+        { character_id: "c-mythos", key: "CON", value_int: 50 },
+        { character_id: "c-mythos", key: "SIZ", value_int: 50 }
+      ]);
+    }
+    if (path.includes(`/${TABLES.characterSkills}?`)) {
+      return okJson([{ character_id: "c-mythos", skill_key: "クトゥルフ神話", name: "クトゥルフ神話", value: 25 }]);
+    }
+    if (path.includes(`/${TABLES.systemAttributes}?`)) return okJson([]);
+    return okJson([]);
+  };
+
+  const byId = await SessionRoomApi.loadLegacyStatusRowsForCharacters(
+    sbServiceFetch,
+    {},
+    TABLES,
+    ["c-mythos"]
+  );
+  assert.ok(paths.some((p) => p.includes(`/${TABLES.characterSkills}?`)), "character_skills を読むこと");
+  assert.deepEqual(sanFromLegacyRows(byId.get("c-mythos")), { value: 74, max: 74 });
+
+  // 回帰: listsFromCharacter に skills を渡すと同一結果
+  const lists = CSP.listsFromCharacter({
+    character: { system: "CoC6" },
+    attrRows: [{ key: "POW", value_int: 70 }],
+    skills: [{ skill_key: "クトゥルフ神話", value: 25 }]
+  });
+  assert.deepEqual(lists.statuses.find((s) => s.label === "SAN"), { label: "SAN", value: 74, max: 74 });
+});
+
+test("M-9 フォールバック: 神話技能 0／未習得 → SAN max 99（POW70 CoC6）", async () => {
+  const sbZero = async (_env, path) => {
+    if (path.includes(`/${TABLES.characters}?`)) {
+      return okJson([{ id: "c-zero", system: "CoC6", name: "探索者" }]);
+    }
+    if (path.includes(`/${TABLES.characterAttributes}?`)) {
+      return okJson([{ character_id: "c-zero", key: "POW", value_int: 70 }]);
+    }
+    if (path.includes(`/${TABLES.characterSkills}?`)) {
+      return okJson([{ character_id: "c-zero", skill_key: "クトゥルフ神話", name: "クトゥルフ神話", value: 0 }]);
+    }
+    if (path.includes(`/${TABLES.systemAttributes}?`)) return okJson([]);
+    return okJson([]);
+  };
+  const zeroRows = await SessionRoomApi.loadLegacyStatusRowsForCharacters(sbZero, {}, TABLES, ["c-zero"]);
+  assert.deepEqual(sanFromLegacyRows(zeroRows.get("c-zero")), { value: 99, max: 99 });
+
+  const sbMissing = async (_env, path) => {
+    if (path.includes(`/${TABLES.characters}?`)) {
+      return okJson([{ id: "c-none", system: "CoC6", name: "探索者" }]);
+    }
+    if (path.includes(`/${TABLES.characterAttributes}?`)) {
+      return okJson([{ character_id: "c-none", key: "POW", value_int: 70 }]);
+    }
+    if (path.includes(`/${TABLES.characterSkills}?`)) return okJson([]);
+    if (path.includes(`/${TABLES.systemAttributes}?`)) return okJson([]);
+    return okJson([]);
+  };
+  const noneRows = await SessionRoomApi.loadLegacyStatusRowsForCharacters(sbMissing, {}, TABLES, ["c-none"]);
+  assert.deepEqual(sanFromLegacyRows(noneRows.get("c-none")), { value: 99, max: 99 });
+});
+
+test("M-9 フォールバックは session_room_statuses のみ書き、character_status_params は作らない", async () => {
+  const posted = [];
+  let storedStatuses = [];
+  const sbServiceFetch = async (_env, path, options = {}) => {
+    if (options.method === "POST") {
+      posted.push({ path, body: options.body });
+      if (path.includes(`/${TABLES.sessionRoomStatuses}`)) {
+        storedStatuses = (options.body || []).map((row, i) => ({ id: `s${i}`, ...row }));
+        return okJson(storedStatuses);
+      }
+      return { res: { ok: false, status: 500 }, text: "unexpected POST" };
+    }
+    if (path.includes(`/${TABLES.sessionRoomStatuses}?`) && path.includes("select=")) {
+      return okJson(storedStatuses);
+    }
+    if (path.includes(`/${TABLES.characterStatusParams}?`)) return okJson([]);
+    if (path.includes(`/${TABLES.characters}?`)) {
+      return okJson([{ id: "c1", system: "CoC6", name: "探索者" }]);
+    }
+    if (path.includes(`/${TABLES.characterAttributes}?`)) {
+      return okJson([{ character_id: "c1", key: "POW", value_int: 70 }]);
+    }
+    if (path.includes(`/${TABLES.characterSkills}?`)) {
+      return okJson([{ character_id: "c1", skill_key: "クトゥルフ神話", name: "クトゥルフ神話", value: 25 }]);
+    }
+    if (path.includes(`/${TABLES.systemAttributes}?`)) return okJson([]);
+    return okJson([]);
+  };
+
+  const result = await SessionRoomApi.seedMissingStatuses(
+    sbServiceFetch,
+    {},
+    TABLES,
+    "room-1",
+    ["c1"],
+    "p-gm"
+  );
+  assert.equal(result.error, undefined);
+  assert.equal(posted.length, 1);
+  assert.match(posted[0].path, new RegExp(`/${TABLES.sessionRoomStatuses}$`));
+  assert.ok(!posted.some((p) => p.path.includes(TABLES.characterStatusParams)));
+  assert.ok(apiSource.includes("characterSkills"), "legacy loader が character_skills を参照すること");
+  const san = (result.statuses || []).find((row) => row.label === "SAN");
+  assert.deepEqual(
+    { value: san?.value, max: san?.max_value },
+    { value: 74, max: 74 }
+  );
 });
 
 test("シーン切替システム文と初期シーン名・kind 命名", () => {

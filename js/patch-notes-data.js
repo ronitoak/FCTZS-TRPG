@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
+    type: "fix",
+    title: "未移行キャラの部屋スナップショット SAN 最大値にクトゥルフ神話技能を反映",
+    detail: "character_status_params が無いキャラのフォールバックで character_skills を読み、SAN 最大値を 99−《クトゥルフ神話》にする。シート側の character_status_params は作らない。"
+  },
+  {
+    date: "2026-12-07",
     type: "feature",
     title: "セッションルームのシーン背景を R2 にアップロードできるようにした",
     detail: "POST/DELETE /api/session-scenes/image で GM が open 中の部屋に PNG/JPEG/WebP（圧縮後 10MB）を保存する。キーは scenes/ 配下、スナップショットは image_url を返す。部屋画面の選択 UI は後続チケット。"

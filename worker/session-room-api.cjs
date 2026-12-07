@@ -619,6 +619,19 @@ async function loadLegacyStatusRowsForCharacters(sbServiceFetch, env, tables, ch
     attrsByCharacter.get(cid).push(row);
   }
 
+  // SAN max = 99 − 《クトゥルフ神話》のため skills を渡す（シートへは保存しない）
+  const { res: skillRes, text: skillText } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.characterSkills}?select=character_id,skill_key,name,value&character_id=in.(${encoded})`
+  );
+  const skills = skillRes.ok ? parseRows(skillText) : [];
+  const skillsByCharacter = new Map();
+  for (const row of skills) {
+    const cid = String(row.character_id);
+    if (!skillsByCharacter.has(cid)) skillsByCharacter.set(cid, []);
+    skillsByCharacter.get(cid).push(row);
+  }
+
   let systemAttrDefs = [];
   const { res: defRes, text: defText } = await sbServiceFetch(
     env,
@@ -632,7 +645,8 @@ async function loadLegacyStatusRowsForCharacters(sbServiceFetch, env, tables, ch
     const lists = CharacterStatusParams.listsFromCharacter({
       character,
       attrRows: attrsByCharacter.get(cid) || [],
-      systemAttrDefs: defs
+      systemAttrDefs: defs,
+      skills: skillsByCharacter.get(cid) || []
     });
     result.set(cid, SR.statusRowsFromLegacyLists(lists));
   }
@@ -1305,6 +1319,7 @@ module.exports = {
   loadPlaceholderContext,
   resolveEditionForRun,
   postDiceRoll,
+  loadLegacyStatusRowsForCharacters,
   seedMissingStatuses,
   createRoomWithDefaultScene,
   syncRoomClosedIfRunDone,

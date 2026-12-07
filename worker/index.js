@@ -588,6 +588,7 @@ function sessionRoomError(error) {
   const message = error.message || "Session room error";
   const extra = {};
   if (error.detail != null) extra.detail = error.detail;
+  if (error.reason != null) extra.reason = error.reason;
   return jsonErr(message, status, Object.keys(extra).length ? extra : null);
 }
 
@@ -3807,6 +3808,50 @@ async function handlePost(request, env, ctx, url) {
       return jsonOk({ scene }, 201);
     }
 
+    if (url.pathname === "/api/session-dice-rolls") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonErr("Invalid JSON", 400);
+      }
+      const roomId = String(body?.room_id || "").trim();
+      const command = body?.command != null ? String(body.command) : "";
+      if (!roomId) return jsonErr("room_id required", 400);
+      if (!command) return jsonErr("command required", 400);
+      const secret = Boolean(body?.secret);
+      const tables = sessionRoomTables();
+      const capability = secret ? "post_secret_dice" : "post_dice";
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        capability
+      });
+      if (gate.error) return sessionRoomError(gate.error);
+      if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
+        return jsonErr("Room is read-only", 409);
+      }
+      const senderCharacterId = body?.sender_character_id
+        ? String(body.sender_character_id)
+        : null;
+      const speakerLabel = body?.speaker_label != null ? String(body.speaker_label) : null;
+      const posted = await SessionRoomApi.postDiceRoll(sbServiceFetch, env, tables, {
+        room: gate.room,
+        run: gate.run,
+        role: gate.role,
+        playerId: linked.playerId,
+        command,
+        secret,
+        senderCharacterId,
+        speakerLabel
+      });
+      if (posted.error) return sessionRoomError(posted.error);
+      // ロールした本人（秘匿も GM のみ）には結果付きで返す。PL 向け配信は #7 の取得経路。
+      return jsonOk({ message: posted.message }, 201);
+    }
+
     if (url.pathname === "/api/session-messages") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
@@ -3821,7 +3866,7 @@ async function handlePost(request, env, ctx, url) {
       if (!roomId) return jsonErr("room_id required", 400);
       if (kind !== "chat" && kind !== "document") {
         return jsonErr("Unsupported kind", 400, {
-          detail: "chat / document のみ。dice は #8、system は switch-scene を使ってください"
+          detail: "chat / document のみ。dice は POST /api/session-dice-rolls、system は switch-scene を使ってください"
         });
       }
       const tables = sessionRoomTables();

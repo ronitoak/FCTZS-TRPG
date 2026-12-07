@@ -201,7 +201,8 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。Da
 | PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない） |
 | DELETE | `/api/session-scenes?id=` | GM のみ。現在シーン削除時は最小 sort_order へ自動移動＋隠し system（残り無しは NULL） |
 | GET | `/api/session-messages?room_id=` | ログ。`after_seq` / `limit` / `include_system`（closed のみ）。秘匿は GM のみ結果付き。document は title のみ |
-| POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice は #8）。document は title/body を別表へ対で保存 |
+| POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice / secret_dice は専用エンドポイント）。document は title/body を別表へ対で保存 |
+| POST | `/api/session-dice-rolls` | 参加者。`{ room_id, command, secret?, sender_character_id?, speaker_label? }`。サーバー側で振って `kind=dice` / `secret_dice` を保存。版は卓シナリオから自動決定。秘匿は GM のみ。エラー時は理由コード（`parse_error` / `unknown_placeholder` / `edition_unresolved` / `limit_exceeded`）付き 400 で行を作らない |
 | GET | `/api/session-message-documents?message_id=` | 資料本文。参加者のみ（closed 後も可） |
 | PATCH | `/api/session-room-statuses` | `{ room_id, character_id, label, value }`。membership 必須。GM=全キャラ、PL=自キャラ。値はクランプしない |
 

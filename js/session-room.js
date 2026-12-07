@@ -21,6 +21,7 @@
     snapshot: null,
     charactersById: new Map(),
     myCharacterIds: [],
+    runCharacterIds: [],
     scenarioSystem: "",
     messages: [],
     unread: 0,
@@ -133,15 +134,27 @@
     const settingsWrap = $("sr-settings-wrap");
     if (settingsWrap) settingsWrap.hidden = state.logMode || !(state.isGm && state.writable);
 
-    const sheet = $("sr-tool-char");
-    if (sheet) {
-      const charId = resolveActiveCharacterId();
-      if (charId) {
-        sheet.hidden = false;
-        sheet.href = `../character/detail.html?id=${encodeURIComponent(charId)}`;
-      } else {
-        sheet.hidden = true;
-      }
+    renderToolCharacterLinks();
+  }
+
+  /** run_characters の全キャラ。0件ならリンクを置かず、一覧自体を出さない。 */
+  function renderToolCharacterLinks() {
+    const menu = $("sr-tools-menu");
+    if (!menu) return;
+    menu.querySelectorAll("[data-sr-tool-char]").forEach((node) => node.remove());
+    const links = SessionRoomChat.listRunCharacterSheetLinks(
+      state.runCharacterIds,
+      state.charactersById
+    );
+    if (!links.length) return;
+    for (const link of links) {
+      const anchor = document.createElement("a");
+      anchor.dataset.srToolChar = link.id;
+      anchor.href = link.href;
+      anchor.target = link.target;
+      anchor.rel = link.rel;
+      anchor.textContent = link.label;
+      menu.appendChild(anchor);
     }
   }
 
@@ -747,8 +760,13 @@
   async function loadSupportingData() {
     const runs = await Utils.apiGet(`runs?id=${encodeURIComponent(state.runId)}`).catch(() => []);
     const run = Array.isArray(runs) ? runs[0] : null;
-    const characterIds = Array.isArray(run?.characters)
-      ? run.characters.map(String)
+    // シートリンクは run_characters のみ。NPC 名や、statuses にだけ残るキャラは含めない。
+    const fromRun = Array.isArray(run?.characters);
+    state.runCharacterIds = fromRun
+      ? SessionRoomChat.listRunCharacterSheetLinks(run.characters, new Map()).map((link) => link.id)
+      : [];
+    const characterIds = fromRun
+      ? state.runCharacterIds.slice()
       : [...new Set((state.snapshot?.statuses || []).map((s) => String(s.character_id)).filter(Boolean))];
 
     // スナップショットに残る削除済みキャラも列に出すため statuses 側の ID も拾う

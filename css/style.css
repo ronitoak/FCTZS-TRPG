@@ -4560,6 +4560,18 @@ body.session-room-page {
   z-index: 50;
 }
 
+/* 著者の display は UA の [hidden] より優先される。hidden で出す／隠す要素は none を勝たせる。 */
+.session-room-app[hidden],
+.session-room-dropdown[hidden],
+.session-room-dropdown a[hidden],
+.session-room-dropdown button[hidden],
+.session-room-log-filter[hidden],
+.session-room-palette[hidden],
+.session-room-chat-input[hidden],
+.session-room-scenes-create[hidden] {
+  display: none;
+}
+
 .session-room-dropdown a,
 .session-room-dropdown button {
   display: block;

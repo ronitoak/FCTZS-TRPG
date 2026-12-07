@@ -597,6 +597,52 @@ test("Issue #32: 資料投稿ダイアログと既存 document API 配線", () =
   assert.equal(SessionRoomChat.assertDocumentCompose("題", "").ok, false);
 });
 
+test("Issue #38: ヘッダーメニューの hidden が display に負けない", () => {
+  const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
+  const css = readFileSync(join(root, "css", "style.css"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+
+  assert.match(html, /id="sr-tools-menu" class="session-room-dropdown" hidden/);
+  assert.match(html, /id="sr-settings-menu" class="session-room-dropdown" hidden/);
+  assert.match(html, /id="sr-settings-wrap" hidden/);
+  assert.match(html, /id="sr-tool-char"[^>]*hidden/);
+  assert.match(html, /id="sr-app" class="session-room-app" hidden/);
+  assert.match(html, /id="sr-log-filter-wrap" class="session-room-log-filter" hidden/);
+  assert.match(html, /id="sr-palette" class="session-room-palette" hidden/);
+
+  const selectors = [
+    ".session-room-app[hidden]",
+    ".session-room-dropdown[hidden]",
+    ".session-room-dropdown a[hidden]",
+    ".session-room-dropdown button[hidden]",
+    ".session-room-log-filter[hidden]",
+    ".session-room-palette[hidden]",
+    ".session-room-chat-input[hidden]",
+    ".session-room-scenes-create[hidden]"
+  ];
+  const anchor = css.indexOf(selectors[0]);
+  assert.ok(anchor >= 0, selectors[0]);
+  const open = css.indexOf("{", anchor);
+  const close = css.indexOf("}", open);
+  const prelude = css.slice(css.lastIndexOf("}", open) + 1, open);
+  const body = css.slice(open, close);
+  for (const sel of selectors) {
+    assert.ok(prelude.includes(sel), `${sel} が hidden ガードに無い`);
+  }
+  assert.match(body, /display:\s*none\s*;/);
+  assert.doesNotMatch(body, /display:\s*(?:flex|block|grid|inline)/);
+
+  // 開閉は hidden のまま。closeMenus と片方ずつ開くモデルは変えない。
+  assert.match(roomSource, /function closeMenus\(\)/);
+  assert.match(roomSource, /\$\("sr-tools-menu"\)\) \$\("sr-tools-menu"\)\.hidden = true/);
+  assert.match(roomSource, /\$\("sr-settings-menu"\)\) \$\("sr-settings-menu"\)\.hidden = true/);
+  assert.match(roomSource, /const open = menu\?\.hidden;/);
+  assert.match(roomSource, /if \(menu\) menu\.hidden = !open;/);
+  assert.match(roomSource, /settingsWrap\) settingsWrap\.hidden = state\.logMode \|\| !\(state\.isGm && state\.writable\)/);
+  assert.doesNotMatch(roomSource, /sr-tools-menu[\s\S]{0,120}\.style\.display/);
+  assert.doesNotMatch(roomSource, /sr-settings-menu[\s\S]{0,120}\.style\.display/);
+});
+
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {
   assert.match(sqlDoc, /session_rooms/);
   assert.match(sqlDoc, /session_scenes/);

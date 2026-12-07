@@ -1,6 +1,6 @@
 # Worker API 契約（Web / Flutter 共通正本）
 
-最終更新: 2026-08-30  
+最終更新: 2026-12-07  
 実装: [`worker/index.js`](../worker/index.js)  
 静的契約テスト: [`tests/contracts.test.cjs`](../tests/contracts.test.cjs)
 
@@ -37,6 +37,7 @@
 | 5 | GET | `/api/sessions` | 開催予定（列限定） |
 | 6 | GET | `/api/characters` | キャラ一覧（列限定） |
 | 6b | GET | `/api/character_status_params?character_id=` | 汎用ステータス／パラメータ行（Issue #6）。書込は POST upsert / DELETE 洗替。作成時は `POST /api/character_full` の `status_params` |
+| 6c | GET | `/api/session_rooms?run_id=` | セッションルーム復元（Issue #7）。Bearer + 名簿連携必須。参加者のみ。秘匿結果は GM 応答にだけ付く |
 | 7 | GET | `/api/comments/recent/with_names` | 最近コメント。失敗時は `/api/comments/recent` |
 
 クエリは PostgREST 風（`id=eq...`, `order=...`）を Worker が中継する画面がある。新規クライアントは **パス＋必要最小限の query** に留める。
@@ -168,6 +169,39 @@ Web 実装: [`js/home.js`](../js/home.js) の `resolvePlayerLinkBanner`。
 | `CREATE_NOTIFY_ENABLED` | `"false"` / `"0"` で無効化 |
 | `DISCORD_USE_TEST_WEBHOOK` | `"true"` のとき実 DM せず `DISCORD_TEST_WEBHOOK_URL` へプレビュー |
 | `DISCORD_BOT_TOKEN` | 本番 DM に必要（宛先の `discord_id` は名簿から取得） |
+
+---
+
+## セッションルーム（Issue #7 / Ticket 2）
+
+SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。Dashboard 適用後に Worker をデプロイする。  
+同期の配信は Supabase Realtime（自作 WS / Durable Objects なし）。書込は Worker（Service Role）経由。クライアント直 INSERT は RLS で不可。
+
+共通条件:
+
+- Bearer JWT + 名簿連携（`resolveCallerPlayerId`）必須
+- 当該卓の GM（`runs.gm_id`）または PL（`run_players`）のみ。観戦不可
+- `session_rooms.state === 'closed'` または `runs.status === 'done'` のとき書込系は 409
+- 秘匿ダイス結果は `session_message_secrets` に分離。非 GM の JSON に `dice_result` 数値を載せない
+- シーン一覧の `background_r2_key` は GM に全件、PL には現在シーンのみ
+
+| Method | Path | 内容 |
+|--------|------|------|
+| POST | `/api/session_rooms/open` | `{ run_id }`。無ければ Room + 初期シーン「本編」を作成しスナップショット返却（リロード復元用に messages / scenes / character_states 含む） |
+| GET | `/api/session_rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404 |
+| POST | `/api/session_rooms/switch_scene` | GM のみ。`{ room_id, scene_id }`。`current_scene_id` 更新 + `system` メッセージ |
+| GET | `/api/session_scenes?room_id=` | シーン一覧（PL は現在シーンのみ） |
+| POST | `/api/session_scenes` | GM のみ。`{ room_id, name, sort_order?, background_r2_key? }`（画像アップロード自体は Ticket 5） |
+| PATCH | `/api/session_scenes?id=` | GM のみ。名前 / 並び / 背景キー |
+| DELETE | `/api/session_scenes?id=` | GM のみ。現在シーン・最後の1件は 409 |
+| GET | `/api/session_messages?room_id=` | ログ。`after_seq` / `limit` 可。秘匿は GM のみ結果付き |
+| POST | `/api/session_messages` | 参加者。Ticket 2 時点は `kind=speech` のみ（ダイスは Ticket 3） |
+| GET | `/api/session_room_character_states?room_id=` | 部屋内ステータス |
+| PATCH | `/api/session_room_character_states` | `{ room_id, character_id, status_list }`。GM=任意、PL=自分のキャラのみ |
+
+卓を `PATCH /api/runs` で `status=done` にしたとき、対応 Room を `closed` にする。
+
+Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_character_states` を JWT + `room_id` フィルタで購読。`session_message_secrets` は Publication に載せない。
 
 ---
 

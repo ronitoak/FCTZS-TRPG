@@ -69,7 +69,13 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/vote/quotes",
     "/api/upload",
     "/api/character_full",
-    "/api/player_availability/session_block"
+    "/api/player_availability/session_block",
+    "/api/session_rooms",
+    "/api/session_rooms/open",
+    "/api/session_rooms/switch_scene",
+    "/api/session_scenes",
+    "/api/session_messages",
+    "/api/session_room_character_states"
   ];
 
   legacyRoutes.forEach(route => {
@@ -106,6 +112,15 @@ test("Workerは汎用ステータス／パラメータAPIを公開する", () =>
   assert.match(workerSource, /characterStatusParams:\s*"character_status_params"/);
   assert.match(workerSource, /\/api\/character_status_params/);
   assert.match(workerSource, /status_params:\s*statusParams/);
+});
+
+test("WorkerはセッションルームAPIを公開する", () => {
+  assert.match(workerSource, /sessionRooms:\s*"session_rooms"/);
+  assert.match(workerSource, /sessionMessageSecrets:\s*"session_message_secrets"/);
+  assert.match(workerSource, /\/api\/session_rooms\/open/);
+  assert.match(workerSource, /\/api\/session_rooms\/switch_scene/);
+  assert.match(workerSource, /session_message_secrets/);
+  assert.match(workerSource, /closeRoomsForRuns/);
 });
 
 test("Workerは詳細画面向けのID scope queryを維持する", () => {

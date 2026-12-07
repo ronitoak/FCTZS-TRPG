@@ -1,7 +1,7 @@
 # セキュリティ確認チェックリスト
 
-最終更新: 2026-07-19  
-コード側の境界（JWT実検証・所有者フィールド上書き・予定同期のWorker化・R2制限）とあわせて、Dashboard で DB 実効を確認する。
+最終更新: 2026-12-07  
+コード側の境界（JWT実検証・所有者フィールド上書き・予定同期のWorker化・R2制限・セッションルーム参加者判定）とあわせて、Dashboard で DB 実効を確認する。
 
 ## 1. 寛容ポリシーが残っていないこと
 
@@ -31,7 +31,9 @@ WHERE n.nspname = 'public'
     'players', 'player_profiles', 'player_availability',
     'characters', 'character_attributes', 'character_skills', 'character_scenarios',
     'scenarios', 'scenario_interests', 'runs', 'run_players', 'run_characters', 'sessions',
-    'recruitments', 'recruitment_applicants', 'comments', 'posts'
+    'recruitments', 'recruitment_applicants', 'comments', 'posts',
+    'session_rooms', 'session_scenes', 'session_messages',
+    'session_message_secrets', 'session_room_character_states'
   )
 ORDER BY c.relname;
 
@@ -123,6 +125,7 @@ ORDER BY tablename;
 | 所有者フィールドのサーバー解決 | 募集 / 応募 / 予定 / プロフィール / キャラ作成 |
 | R2 MIME・拡張子・5MB・type 制限 | `/api/upload` |
 | Discord テストWebhook切替 | `DISCORD_USE_TEST_WEBHOOK` + `DISCORD_TEST_WEBHOOK_URL` |
+| セッションルーム参加者判定・秘匿分離 | `/api/session_rooms*`（Issue #7）。SQL: `docs/sql/session-room-2026-12.sql.md` |
 | legacy `worker/worker.js` | 非デプロイスタブ（`wrangler.toml` は `index.js`）。詳細は [`legacy-api-retirement.md`](./legacy-api-retirement.md) |
 
 ## 7. 四半期煙テスト

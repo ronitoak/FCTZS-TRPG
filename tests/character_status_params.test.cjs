@@ -199,8 +199,8 @@ test("recalculateDerivedStatuses: HP は減った量を維持し、SAN は現在
   assert.deepEqual(after.statuses.find((s) => s.label === "独自"), { label: "独自", value: 3, max: 5 });
 });
 
-test("recalculateDerivedStatuses: SAN max は神話技能に追随し、現在値が超えたら切り詰める", () => {
-  const after = CSP.recalculateDerivedStatuses("CoC7", {
+test("recalculateDerivedStatuses: SAN keep は超過・負値を維持し max だけ差し替える", () => {
+  const over = CSP.recalculateDerivedStatuses("CoC7", {
     statuses: [{ label: "SAN", value: 80, max: 90 }],
     params: [
       { label: "STR", value: 50 }, { label: "CON", value: 60 }, { label: "POW", value: 50 },
@@ -208,8 +208,39 @@ test("recalculateDerivedStatuses: SAN max は神話技能に追随し、現在�
       { label: "INT", value: 70 }, { label: "EDU", value: 80 }
     ]
   }, { skills: [{ name: "クトゥルフ神話", value: 30 }] });
-  // max = 99−30 = 69、現在値 80 → 69 に切る（POW は使わない）
-  assert.deepEqual(after.statuses[0], { label: "SAN", value: 69, max: 69 });
+  // max = 99−30 = 69、現在値 80 は keep（切り詰めない）
+  assert.deepEqual(over.statuses[0], { label: "SAN", value: 80, max: 69 });
+
+  const negative = CSP.recalculateDerivedStatuses("CoC7", {
+    statuses: [{ label: "SAN", value: -5, max: 99 }],
+    params: [
+      { label: "STR", value: 50 }, { label: "CON", value: 60 }, { label: "POW", value: 50 },
+      { label: "DEX", value: 40 }, { label: "APP", value: 45 }, { label: "SIZ", value: 65 },
+      { label: "INT", value: 70 }, { label: "EDU", value: 80 }
+    ]
+  }, { skills: [] });
+  assert.deepEqual(negative.statuses[0], { label: "SAN", value: -5, max: 99 });
+});
+
+test("recalculateDerivedStatuses: preserve_deficit は超過・負値を符号付きで維持する", () => {
+  const params = [
+    { label: "STR", value: 50 }, { label: "CON", value: 70 }, { label: "POW", value: 55 },
+    { label: "DEX", value: 40 }, { label: "APP", value: 45 }, { label: "SIZ", value: 65 },
+    { label: "INT", value: 70 }, { label: "EDU", value: 80 }
+  ];
+  // HP 18/12（一時的装甲）→ max 13 で deficit −6 を維持 → 19/13
+  const excess = CSP.recalculateDerivedStatuses("CoC7", {
+    statuses: [{ label: "HP", value: 18, max: 12 }],
+    params
+  });
+  assert.deepEqual(excess.statuses[0], { label: "HP", value: 19, max: 13 });
+
+  // HP −3/12（致命傷）→ max 13 で deficit 15 を維持 → −2/13
+  const lethal = CSP.recalculateDerivedStatuses("CoC7", {
+    statuses: [{ label: "HP", value: -3, max: 12 }],
+    params
+  });
+  assert.deepEqual(lethal.statuses[0], { label: "HP", value: -2, max: 13 });
 });
 
 test("コードパスは HP/MP/SAN 名に必須依存しない（任意ラベルで往復可能）", () => {

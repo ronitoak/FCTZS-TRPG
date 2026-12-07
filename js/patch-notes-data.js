@@ -8,56 +8,8 @@ window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
     type: "feature",
-    title: "セッションルームで資料を投稿できるようにした",
-    detail: "チャット入力横の「資料」からタイトルと本文の投稿ダイアログを開く。上限超過は切り捨てずエラー表示。終了済みの部屋では投稿できない。"
-  },
-  {
-    date: "2026-12-07",
-    type: "fix",
-    title: "セッションルームのダイス表示・パレット・発言者選択を修正",
-    detail: "汎用ダイス結果の [object Object] 表示を解消。部屋パレットをシート側と共用化しダメージ DB・7版幸運フォールバックを一致。PL の発言者は自分のキャラと地の文のみ。"
-  },
-  {
-    date: "2026-12-07",
-    type: "fix",
-    title: "終了済み・未閉室の卓でもセッションルームログを開けるようにした",
-    detail: "ログ閲覧時の includeSystem を部屋 closed のときだけ付けるよう修正。卓 done・部屋 open のままでは 400 になっていた問題を解消する（system 目印は closed 時のみ）。"
-  },
-  {
-    date: "2026-12-07",
-    type: "feature",
-    title: "終了後のセッションルームログを見返せるようにした",
-    detail: "卓詳細の「セッションルームのログを見る」から部屋ページを読み取り専用で開く。判定のみフィルター・続き読み込み・場面切替の目印表示に対応。進行中の卓ではログを出さず部屋へ誘導する。"
-  },
-  {
-    date: "2026-12-07",
-    type: "fix",
-    title: "未移行キャラの部屋スナップショット SAN 最大値にクトゥルフ神話技能を反映",
-    detail: "character_status_params が無いキャラのフォールバックで character_skills を読み、SAN 最大値を 99−《クトゥルフ神話》にする。シート側の character_status_params は作らない。"
-  },
-  {
-    date: "2026-12-07",
-    type: "feature",
-    title: "セッションルーム画面を追加した",
-    detail: "tools/session-room から卓の部屋を開ける。フローティングチャット・ステータスアイコン・シーン切替／画像・サーバー側ダイス・Realtime 同期に対応。卓詳細の「部屋を開く／ログを見る」から入る。正気度パレットは CC<={SAN}。"
-  },
-  {
-    date: "2026-12-07",
-    type: "feature",
-    title: "セッションルームのシーン背景を R2 にアップロードできるようにした",
-    detail: "POST/DELETE /api/session-scenes/image で GM が open 中の部屋に PNG/JPEG/WebP（圧縮後 10MB）を保存する。キーは scenes/ 配下、スナップショットは image_url を返す。部屋画面の選択 UI は後続チケット。"
-  },
-  {
-    date: "2026-12-07",
-    type: "feature",
-    title: "セッションルームでサーバー側 CoC ダイスを振れるようにした",
-    detail: "POST /api/session-dice-rolls で CC/CCB/CCP と汎用式をサーバー側で判定する。乱数は WebCrypto、秘匿結果は GM のみ。部屋のチャットパレット UI は後続チケット。"
-  },
-  {
-    date: "2026-12-07",
-    type: "improvement",
-    title: "セッションルーム基盤を決定版定義へ揃えた",
-    detail: "資料メッセージ・隠し system・シーン切替 RPC・close 終端・発言 2000 字・ステータス membership など Issue #19 の必須修正と命名統一を反映した。部屋画面・ダイス UI は後続チケット。"
+    title: "セッションルームの実装",
+    detail: "セッションルーム機能のたたき台を実装しました。開発中です。"
   },
   {
     date: "2026-12-07",
@@ -76,12 +28,6 @@ window.PATCH_NOTES = Object.freeze([
     type: "fix",
     title: "クトゥルフの SAN 最大値を神話技能連動にした",
     detail: "CoC6/CoC7 の SAN 最大値を「99−クトゥルフ神話技能」で計算するよう直しました。技能が無い場合は 0 扱いです。現在値の初期値は従来どおり POW 基準で、最大値を超えません。"
-  },
-  {
-    date: "2026-12-07",
-    type: "improvement",
-    title: "セッションルーム用の Room／Scene／Message 基盤を追加した",
-    detail: "卓と1対1のセッションルーム表と、参加者のみ読取・秘匿結果は GM のみの権限を用意した。部屋画面・ダイス UI は後続チケット。"
   },
   {
     date: "2026-12-07",

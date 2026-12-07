@@ -536,6 +536,59 @@
     }
   }
 
+  function setDocumentComposeError(message) {
+    const el = $("sr-doc-compose-error");
+    if (!el) return;
+    if (message) {
+      el.hidden = false;
+      el.textContent = message;
+    } else {
+      el.hidden = true;
+      el.textContent = "";
+    }
+  }
+
+  function openDocumentComposeModal() {
+    if (!state.writable) return;
+    setDocumentComposeError("");
+    if ($("sr-doc-compose-title")) $("sr-doc-compose-title").value = "";
+    if ($("sr-doc-compose-body")) $("sr-doc-compose-body").value = "";
+    $("sr-document-compose-modal")?.showModal();
+    $("sr-doc-compose-title")?.focus();
+  }
+
+  async function submitDocumentCompose() {
+    if (!state.writable) return;
+    const titleRaw = $("sr-doc-compose-title")?.value ?? "";
+    const bodyRaw = $("sr-doc-compose-body")?.value ?? "";
+    const checked = SessionRoomChat.assertDocumentCompose(titleRaw, bodyRaw);
+    if (!checked.ok) {
+      setDocumentComposeError(checked.error);
+      return;
+    }
+    setDocumentComposeError("");
+    const speaker = resolveSpeakerPayload();
+    const submitBtn = $("sr-doc-compose-submit");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await SessionRoomApi.postDocument(state.roomId, {
+        title: checked.title,
+        body: checked.body,
+        senderCharacterId: speaker.senderCharacterId,
+        speakerLabel: speaker.speakerLabel
+      });
+      $("sr-document-compose-modal")?.close();
+      Utils.showToast("資料を投稿しました", "success");
+      await pullNewMessages();
+    } catch (err) {
+      console.error(err);
+      const parsed = SessionRoomApi.parseApiError(err);
+      setDocumentComposeError(parsed.detail || parsed.error || "資料の投稿に失敗しました");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  }
+
   async function pullNewMessages() {
     if (!state.roomId) return;
     const lastSeq = state.messages.reduce((max, m) => Math.max(max, Number(m.seq) || 0), 0);
@@ -966,6 +1019,14 @@
       }
       if (t.id === "sr-send") {
         await sendCurrentInput();
+        return;
+      }
+      if (t.id === "sr-doc-compose-btn") {
+        openDocumentComposeModal();
+        return;
+      }
+      if (t.id === "sr-doc-compose-submit") {
+        await submitDocumentCompose();
         return;
       }
       if (t.id === "sr-load-older") {

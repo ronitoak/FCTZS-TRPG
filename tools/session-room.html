@@ -66,6 +66,7 @@
               <input type="checkbox" id="sr-secret"> 秘匿
             </label>
             <input id="sr-input" class="session-room-input" type="text" placeholder="発言、またはダイスコマンド" autocomplete="off">
+            <button type="button" id="sr-doc-compose-btn" class="session-room-doc-compose-btn">資料</button>
             <button type="button" id="sr-send" class="session-room-send">送信</button>
           </div>
           <p id="sr-closed-note" class="session-room-closed-note" hidden>この部屋は終了済みです（読み取り専用）</p>
@@ -106,6 +107,21 @@
       <div id="sr-document-body" class="session-room-document-body"></div>
       <div class="modal-actions">
         <button type="button" class="btn-secondary" data-close-modal>閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="sr-document-compose-modal" class="modal">
+    <div class="modal-content session-room-modal">
+      <h3>資料を投稿</h3>
+      <label class="session-room-doc-compose-label" for="sr-doc-compose-title">タイトル（100字以内）</label>
+      <input id="sr-doc-compose-title" class="form-control session-room-doc-compose-title" type="text" autocomplete="off">
+      <label class="session-room-doc-compose-label" for="sr-doc-compose-body">本文（20,000字以内）</label>
+      <textarea id="sr-doc-compose-body" class="form-control session-room-doc-compose-body" rows="12"></textarea>
+      <p id="sr-doc-compose-error" class="session-room-doc-compose-error" hidden role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close-modal>キャンセル</button>
+        <button type="button" id="sr-doc-compose-submit" class="btn-primary">投稿</button>
       </div>
     </div>
   </dialog>

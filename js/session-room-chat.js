@@ -5,6 +5,8 @@
  */
 (function (global) {
   const CHAT_BODY_MAX = 2000;
+  const DOCUMENT_TITLE_MAX = 100;
+  const DOCUMENT_BODY_MAX = 20000;
   // Issue #8 表示ラベル表に合わせる（hard → 「ハード」）
   const OUTCOME_JA = Object.freeze({
     critical: "クリティカル",
@@ -14,6 +16,34 @@
     failure: "失敗",
     fumble: "ファンブル"
   });
+
+  /**
+   * 資料投稿のクライアント側検証（Worker の assertDocumentPayload と同条件）。
+   * 超過時は切り捨てずエラーにする。
+   */
+  function assertDocumentCompose(title, body) {
+    const titleText = title != null ? String(title).trim() : "";
+    const bodyText = body != null ? String(body) : "";
+    if (!titleText) {
+      return { ok: false, error: "タイトルを入力してください" };
+    }
+    if (titleText.length > DOCUMENT_TITLE_MAX) {
+      return {
+        ok: false,
+        error: `タイトルは${DOCUMENT_TITLE_MAX}字以内にしてください（現在 ${titleText.length} 字）`
+      };
+    }
+    if (!bodyText || bodyText.length < 1) {
+      return { ok: false, error: "本文を入力してください" };
+    }
+    if (bodyText.length > DOCUMENT_BODY_MAX) {
+      return {
+        ok: false,
+        error: `本文は${DOCUMENT_BODY_MAX.toLocaleString("ja-JP")}字以内にしてください（現在 ${bodyText.length.toLocaleString("ja-JP")} 字）`
+      };
+    }
+    return { ok: true, title: titleText, body: bodyText };
+  }
 
   function looksLikeDiceCommand(text) {
     const raw = String(text || "").trim();
@@ -258,7 +288,10 @@
 
   const api = Object.freeze({
     CHAT_BODY_MAX,
+    DOCUMENT_TITLE_MAX,
+    DOCUMENT_BODY_MAX,
     OUTCOME_JA,
+    assertDocumentCompose,
     looksLikeDiceCommand,
     formatDiceResult,
     formatMessageTime,

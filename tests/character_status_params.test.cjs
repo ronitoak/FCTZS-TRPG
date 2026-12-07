@@ -251,6 +251,64 @@ test("コードパスは HP/MP/SAN 名に必須依存しない（任意ラベル
   assert.deepEqual(CSP.normalizeRows(CSP.rowsFromLists("x", lists)), lists);
 });
 
+test("attributeSyncFromParams: value_emotion を送らず既知ラベルだけ upsert する", () => {
+  const rows = CSP.attributeSyncFromParams("c-1", "CoC7", [
+    { label: "STR", value: 50 },
+    { label: "独自", value: 9 },
+    { label: "POW", value: 55 }
+  ]);
+  assert.deepEqual(rows, [
+    { character_id: "c-1", key: "STR", value_int: 50 },
+    { character_id: "c-1", key: "POW", value_int: 55 }
+  ]);
+  assert.ok(rows.every((r) => !Object.prototype.hasOwnProperty.call(r, "value_emotion")));
+});
+
+test("attributeKeysAbsentFromParams: 消えた既知ラベルと別名キーを返す", () => {
+  const keys = CSP.attributeKeysAbsentFromParams("CoC7", [
+    { label: "STR", value: 50 },
+    { label: "CON", value: 60 },
+    { label: "POW", value: 55 },
+    { label: "APP", value: 45 },
+    { label: "SIZ", value: 65 },
+    { label: "INT", value: 70 },
+    { label: "EDU", value: 80 }
+    // DEX 欠落
+  ]);
+  assert.ok(keys.includes("DEX"));
+  assert.ok(keys.includes("dex"));
+  assert.equal(keys.includes("STR"), false);
+
+  const emo = CSP.attributeKeysAbsentFromParams("エモクロアTRPG", [
+    { label: "器用", value: 3 },
+    { label: "精神", value: 2 },
+    { label: "五感", value: 2 },
+    { label: "知力", value: 4 },
+    { label: "魅力", value: 1 },
+    { label: "社会", value: 2 },
+    { label: "運勢", value: 3 }
+    // 身体 欠落
+  ]);
+  assert.ok(emo.includes("身体"));
+  assert.ok(emo.includes("STRENGTH"));
+  assert.ok(emo.includes("strength"));
+});
+
+test("patchParamsFromAbilities: 既存 params だけ更新し削除ラベルは復活させない", () => {
+  const patched = CSP.patchParamsFromAbilities(
+    [
+      { label: "STR", value: 40 },
+      { label: "独自", value: 1 }
+    ],
+    { STR: 55, CON: 60, 独自: 9 }
+  );
+  assert.deepEqual(patched, [
+    { label: "STR", value: 55 },
+    { label: "独自", value: 9 }
+  ]);
+  assert.equal(patched.some((p) => p.label === "CON"), false);
+});
+
 test("appendSanToAbilityItems: CoC は保存済み SAN 行があるときだけ能力値へ足す", () => {
   const params = [
     { label: "STR", value: 50 },

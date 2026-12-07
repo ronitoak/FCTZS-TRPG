@@ -10,6 +10,7 @@ const crypto = require("node:crypto");
 
 const SD = require("../worker/session-dice.cjs");
 const SR = require("../worker/session-room.cjs");
+const SessionRoomChat = require("../js/session-room-chat.js");
 
 const root = join(__dirname, "..");
 const diceSource = readFileSync(join(root, "worker", "session-dice.cjs"), "utf8");
@@ -65,8 +66,49 @@ test("文法: 汎用＋比較と個数指定は parse_error。全角スペース
 
   const zenkaku = SD.parseDiceCommand("CC<={STR}　【STR】");
   assert.equal(zenkaku.ok, true);
-  assert.equal(zenkaku.label, "【STR】");
+  assert.equal(zenkaku.label, "STR");
   assert.equal(zenkaku.targetExpr, "{STR}");
+});
+
+test("Issue #41: 全体を包む【】は保存時に1組だけ外す。途中の括弧はそのまま", () => {
+  const bracketed = SD.parseDiceCommand("CC<=60 【目星】");
+  assert.equal(bracketed.ok, true);
+  assert.equal(bracketed.type, "coc_check");
+  assert.equal(bracketed.label, "目星");
+  assert.equal(bracketed.rawCommand, "CC<=60 【目星】");
+
+  const plain = SD.parseDiceCommand("CC<=60 目星");
+  assert.equal(plain.ok, true);
+  assert.equal(plain.label, "目星");
+
+  const fullwidth = SD.parseDiceCommand("CC<={STR}　【目星】");
+  assert.equal(fullwidth.ok, true);
+  assert.equal(fullwidth.label, "目星");
+  assert.equal(fullwidth.targetExpr, "{STR}");
+
+  const middle = SD.parseDiceCommand("CC<=60 目星【補足】");
+  assert.equal(middle.ok, true);
+  assert.equal(middle.label, "目星【補足】");
+
+  const adjacent = SD.parseDiceCommand("CC<=60 【A】【B】");
+  assert.equal(adjacent.ok, true);
+  assert.equal(adjacent.label, "【A】【B】");
+
+  const generic = SD.parseDiceCommand("1d3+1d4 【ダメージ判定】");
+  assert.equal(generic.ok, true);
+  assert.equal(generic.type, "generic");
+  assert.equal(generic.label, "ダメージ判定");
+
+  const rolled = SD.rollParsedCommand(bracketed, {
+    edition: "coc7",
+    rollParts: { unit: 2, tensCandidates: [40] }
+  });
+  assert.equal(rolled.ok, true);
+  assert.equal(rolled.dice_result.label, "目星");
+
+  const rolledGeneric = SD.rollParsedCommand(generic, { forcedRolls: [1, 2] });
+  assert.equal(rolledGeneric.ok, true);
+  assert.equal(rolledGeneric.dice_result.label, "ダメージ判定");
 });
 
 test("7版判定の境界: critical / fumble / special / hard / success", () => {
@@ -249,7 +291,58 @@ test("dice_command は未展開の原文のまま（ロール結果の target �
   });
   assert.equal(parsed.rawCommand, raw);
   assert.equal(rolled.dice_result.target, 60);
-  assert.equal(rolled.dice_result.label, "【STR×5】");
+  assert.equal(rolled.dice_result.label, "STR×5");
+});
+
+test("Issue #41: 保存ラベルは表示で【】を1組だけ付ける。過去の括弧込みも二重にしない", () => {
+  const fresh = SessionRoomChat.formatDiceResult({
+    type: "coc_check",
+    target: 60,
+    roll: 42,
+    outcome: "success",
+    label: "目星"
+  });
+  assert.equal(fresh, "1d100<=60 【目星】 ＞ 42 ＞ 成功");
+
+  const legacy = SessionRoomChat.formatDiceResult({
+    type: "coc_check",
+    target: 60,
+    roll: 42,
+    outcome: "success",
+    label: "【目星】"
+  });
+  assert.equal(legacy, "1d100<=60 【目星】 ＞ 42 ＞ 成功");
+
+  const generic = SessionRoomChat.formatDiceResult({
+    type: "generic",
+    label: "ダメージ判定",
+    total: 5,
+    terms: [
+      { sign: 1, dice: { count: 1, sides: 3, rolls: [2] } },
+      { sign: 1, dice: { count: 1, sides: 4, rolls: [3] } }
+    ]
+  });
+  assert.equal(generic, "1d3(2)+1d4(3) = 5 【ダメージ判定】");
+
+  const legacyGeneric = SessionRoomChat.formatDiceResult({
+    type: "generic",
+    label: "【ダメージ判定】",
+    total: 5,
+    terms: [
+      { sign: 1, dice: { count: 1, sides: 3, rolls: [2] } },
+      { sign: 1, dice: { count: 1, sides: 4, rolls: [3] } }
+    ]
+  });
+  assert.equal(legacyGeneric, "1d3(2)+1d4(3) = 5 【ダメージ判定】");
+
+  const middle = SessionRoomChat.formatDiceResult({
+    type: "coc_check",
+    target: 60,
+    roll: 10,
+    outcome: "special",
+    label: "目星【補足】"
+  });
+  assert.equal(middle, "1d100<=60 【目星【補足】】 ＞ 10 ＞ スペシャル");
 });
 
 test("秘匿: PL 向け表現に dice_result キーが出ない。GM には出る", () => {

@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
+    type: "feature",
+    title: "セッションルームでサーバー側 CoC ダイスを振れるようにした",
+    detail: "POST /api/session-dice-rolls で CC/CCB/CCP と汎用式をサーバー側で判定する。乱数は WebCrypto、秘匿結果は GM のみ。部屋のチャットパレット UI は後続チケット。"
+  },
+  {
+    date: "2026-12-07",
     type: "improvement",
     title: "セッションルーム基盤を決定版定義へ揃えた",
     detail: "資料メッセージ・隠し system・シーン切替 RPC・close 終端・発言 2000 字・ステータス membership など Issue #19 の必須修正と命名統一を反映した。部屋画面・ダイス UI は後続チケット。"

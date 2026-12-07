@@ -7,6 +7,7 @@
 "use strict";
 
 const SR = require("./session-room.cjs");
+const SD = require("./session-dice.cjs");
 const CharacterStatusParams = require("../js/character_status_params.js");
 
 function parseRows(text) {
@@ -26,12 +27,243 @@ function parseOne(text) {
 async function fetchRunForRoom(sbServiceFetch, env, tables, runId) {
   const { res, text } = await sbServiceFetch(
     env,
-    `/rest/v1/${tables.runs}?select=id,title,gm_id,status,user_id&id=eq.${encodeURIComponent(runId)}&limit=1`
+    `/rest/v1/${tables.runs}?select=id,title,gm_id,status,user_id,scenario_id&id=eq.${encodeURIComponent(runId)}&limit=1`
   );
   if (!res.ok) return { error: { status: res.status, detail: text } };
   const run = parseOne(text);
   if (!run?.id) return { error: { status: 404, message: "Run not found" } };
   return { run };
+}
+
+async function fetchScenarioSystem(sbServiceFetch, env, tables, scenarioId) {
+  if (!scenarioId) return { system: null };
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.scenarios}?select=id,system&id=eq.${encodeURIComponent(scenarioId)}&limit=1`
+  );
+  if (!res.ok) return { system: null, error: { status: res.status, detail: text } };
+  const row = parseOne(text);
+  return { system: row?.system != null ? String(row.system) : null };
+}
+
+/**
+ * プレースホルダ解決用のキャラ／部屋コンテキストを集める。
+ */
+async function loadPlaceholderContext(sbServiceFetch, env, tables, {
+  roomId,
+  characterId
+}) {
+  if (!characterId) {
+    return {
+      hasCharacter: false,
+      characterSystem: null,
+      placeholderMap: Object.create(null)
+    };
+  }
+
+  const cid = encodeURIComponent(characterId);
+  const [
+    charResult,
+    skillResult,
+    statusParamsResult,
+    roomStatusResult,
+    attrResult
+  ] = await Promise.all([
+    sbServiceFetch(env, `/rest/v1/${tables.characters}?select=id,system,name&id=eq.${cid}&limit=1`),
+    sbServiceFetch(
+      env,
+      `/rest/v1/${tables.characterSkillList}?select=character_id,name,display_value,override_value,base_value&character_id=eq.${cid}`
+    ),
+    sbServiceFetch(
+      env,
+      `/rest/v1/${tables.characterStatusParams}?select=character_id,kind,label,value,max_value,sort_order&character_id=eq.${cid}&order=kind.asc,sort_order.asc`
+    ),
+    sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionRoomStatuses}?select=*&room_id=eq.${encodeURIComponent(roomId)}&character_id=eq.${cid}`
+    ),
+    sbServiceFetch(
+      env,
+      `/rest/v1/${tables.characterAttributes}?select=character_id,key,value_int&character_id=eq.${cid}`
+    )
+  ]);
+
+  const character = charResult.res.ok ? parseOne(charResult.text) : null;
+  if (!character?.id) {
+    return {
+      hasCharacter: false,
+      characterSystem: null,
+      placeholderMap: Object.create(null)
+    };
+  }
+
+  let skills = skillResult.res.ok ? parseRows(skillResult.text) : [];
+  if (!skills.length) {
+    const fallback = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.characterSkills}?select=character_id,name,value&character_id=eq.${cid}`
+    );
+    skills = fallback.res.ok ? parseRows(fallback.text) : [];
+  }
+
+  const statusParams = statusParamsResult.res.ok ? parseRows(statusParamsResult.text) : [];
+  const params = statusParams.filter((row) => String(row.kind) === "param");
+  const sheetStatuses = statusParams.filter((row) => String(row.kind) === "status");
+  const roomStatuses = roomStatusResult.res.ok ? parseRows(roomStatusResult.text) : [];
+  const attributes = attrResult.res.ok ? parseRows(attrResult.text) : [];
+
+  const placeholderMap = SD.buildPlaceholderMap({
+    skills,
+    params,
+    roomStatuses,
+    sheetStatuses,
+    attributes
+  });
+
+  return {
+    hasCharacter: true,
+    characterSystem: character.system != null ? String(character.system) : null,
+    placeholderMap
+  };
+}
+
+/**
+ * 卓シナリオ system → キャラ system の順で CoC 版を決める。
+ */
+async function resolveEditionForRun(sbServiceFetch, env, tables, {
+  run,
+  characterSystem = null
+}) {
+  let scenarioSystem = null;
+  if (run?.scenario_id) {
+    const scenario = await fetchScenarioSystem(sbServiceFetch, env, tables, run.scenario_id);
+    if (scenario.system != null) scenarioSystem = scenario.system;
+  }
+  return {
+    ...SD.resolveEdition({ scenarioSystem, characterSystem }),
+    scenarioSystem
+  };
+}
+
+/**
+ * ダイスロール投稿。エラー時はメッセージ行を作らない。
+ * 秘匿は messages(dice_result=NULL) + secrets を対で作り、secrets 失敗時は messages を削除。
+ */
+async function postDiceRoll(sbServiceFetch, env, tables, {
+  room,
+  run,
+  role,
+  playerId,
+  command,
+  secret = false,
+  senderCharacterId = null,
+  speakerLabel = null,
+  rng = globalThis.crypto
+}) {
+  const isSecret = Boolean(secret);
+  if (isSecret && !SR.roleCan(role, "post_secret_dice")) {
+    return { error: { status: 403, message: "Forbidden", detail: "秘匿ロールは GM のみです" } };
+  }
+  if (!isSecret && !SR.roleCan(role, "post_dice")) {
+    return { error: { status: 403, message: "Forbidden" } };
+  }
+  if (!SR.isRoomWritable(room, run)) {
+    return { error: { status: 409, message: "Room is read-only" } };
+  }
+
+  const rawCommand = command != null ? String(command) : "";
+  const parsed = SD.parseDiceCommand(rawCommand);
+  if (!parsed.ok) {
+    return {
+      error: {
+        status: 400,
+        message: parsed.message || "Dice command error",
+        detail: parsed.reason,
+        reason: parsed.reason
+      }
+    };
+  }
+
+  const ctx = await loadPlaceholderContext(sbServiceFetch, env, tables, {
+    roomId: room.id,
+    characterId: senderCharacterId
+  });
+
+  let edition = null;
+  if (parsed.type === "coc_check") {
+    const editionResult = await resolveEditionForRun(sbServiceFetch, env, tables, {
+      run,
+      characterSystem: ctx.characterSystem
+    });
+    if (!editionResult.ok) {
+      return {
+        error: {
+          status: 400,
+          message: editionResult.message || "edition unresolved",
+          detail: editionResult.reason,
+          reason: editionResult.reason
+        }
+      };
+    }
+    edition = editionResult.edition;
+  }
+
+  const rolled = SD.rollParsedCommand(parsed, {
+    edition,
+    placeholderMap: ctx.placeholderMap,
+    hasCharacter: ctx.hasCharacter,
+    rng
+  });
+  if (!rolled.ok) {
+    return {
+      error: {
+        status: 400,
+        message: rolled.message || "Dice roll error",
+        detail: rolled.reason,
+        reason: rolled.reason
+      }
+    };
+  }
+
+  const kind = isSecret ? "secret_dice" : "dice";
+  const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+    room_id: room.id,
+    kind,
+    body: null,
+    sender_player_id: playerId,
+    sender_character_id: senderCharacterId,
+    speaker_label: speakerLabel,
+    dice_command: parsed.rawCommand,
+    dice_result: isSecret ? null : rolled.dice_result,
+    system_scene_id: null
+  });
+  if (messageInsert.error) return messageInsert;
+
+  if (isSecret) {
+    const secretInsert = await insertSecret(
+      sbServiceFetch,
+      env,
+      tables,
+      messageInsert.message.id,
+      room.id,
+      rolled.dice_result
+    );
+    if (secretInsert.error) {
+      await deleteMessage(sbServiceFetch, env, tables, messageInsert.message.id);
+      return { error: secretInsert.error };
+    }
+  }
+
+  const presented = SR.presentMessageForViewer(
+    messageInsert.message,
+    isSecret ? rolled.dice_result : null,
+    true
+  );
+  return {
+    message: presented,
+    dice_result: rolled.dice_result,
+    kind
+  };
 }
 
 async function fetchMemberIds(sbServiceFetch, env, tables, runId) {
@@ -919,6 +1151,7 @@ async function updateRoomStatus(sbServiceFetch, env, tables, {
 
 module.exports = {
   fetchRunForRoom,
+  fetchScenarioSystem,
   fetchMemberIds,
   fetchCharacterIdsForRun,
   fetchRoomByRunId,
@@ -934,6 +1167,9 @@ module.exports = {
   insertDocument,
   deleteMessage,
   postDocumentMessage,
+  loadPlaceholderContext,
+  resolveEditionForRun,
+  postDiceRoll,
   seedMissingStatuses,
   createRoomWithDefaultScene,
   syncRoomClosedIfRunDone,

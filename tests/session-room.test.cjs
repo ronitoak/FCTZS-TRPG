@@ -167,6 +167,7 @@ test("Worker は決定版のセッションルーム API ルートを公開す�
     "/api/session-rooms",
     "/api/session-scenes",
     "/api/session-messages",
+    "/api/session-dice-rolls",
     "/api/session-message-documents",
     "/api/session-room-statuses",
     "sessionRooms:",

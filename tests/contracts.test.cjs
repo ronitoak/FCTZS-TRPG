@@ -76,6 +76,7 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/session-rooms/switch-scene",
     "/api/session-scenes",
     "/api/session-messages",
+    "/api/session-dice-rolls",
     "/api/session-message-documents",
     "/api/session-room-statuses"
   ];
@@ -124,6 +125,7 @@ test("WorkerはセッションルームAPIを公開する", () => {
   assert.match(workerSource, /\/api\/session-rooms\/ensure/);
   assert.match(workerSource, /\/api\/session-rooms\/close/);
   assert.match(workerSource, /\/api\/session-rooms\/switch-scene/);
+  assert.match(workerSource, /\/api\/session-dice-rolls/);
   assert.match(workerSource, /session_message_secrets/);
   assert.match(workerSource, /closeRoomsForRuns/);
 });

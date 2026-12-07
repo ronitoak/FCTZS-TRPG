@@ -114,6 +114,22 @@
     });
   }
 
+  async function postDocument(roomId, {
+    title,
+    body,
+    senderCharacterId = null,
+    speakerLabel = null
+  }) {
+    return Utils.apiPost("session-messages", {
+      room_id: roomId,
+      kind: "document",
+      title,
+      body,
+      sender_character_id: senderCharacterId,
+      speaker_label: speakerLabel
+    });
+  }
+
   async function postDice(roomId, {
     command,
     secret = false,
@@ -204,6 +220,7 @@
     clearSceneImage,
     fetchMessages,
     postChat,
+    postDocument,
     postDice,
     fetchDocument,
     patchStatus,

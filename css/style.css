@@ -4927,6 +4927,39 @@ body.session-room-page {
   cursor: pointer;
 }
 
+.session-room-doc-compose-btn {
+  background: transparent;
+  border: 1px solid #5a4c8a;
+  color: #d8d0f0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.session-room-doc-compose-label {
+  display: block;
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+
+.session-room-doc-compose-title {
+  width: 100%;
+}
+
+.session-room-doc-compose-body {
+  width: 100%;
+  min-height: 12rem;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.session-room-doc-compose-error {
+  margin: 10px 0 0;
+  color: #c0392b;
+  font-size: 13px;
+}
+
 .session-room-closed-note {
   margin: 0;
   padding: 10px;

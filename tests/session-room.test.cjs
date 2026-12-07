@@ -558,6 +558,45 @@ test("Issue #31 R: maxlength 除去・モバイル境界 767px・hard ラベル"
   assert.match(roomSource, /ステータスは整数で入力してください/);
 });
 
+test("Issue #32: 資料投稿ダイアログと既存 document API 配線", () => {
+  const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+  const apiClient = readFileSync(join(root, "js", "session-room-api.js"), "utf8");
+
+  assert.match(html, /id="sr-doc-compose-btn"/);
+  assert.match(html, /id="sr-document-compose-modal"[^>]*class="modal"/);
+  assert.match(html, /id="sr-doc-compose-title"/);
+  assert.match(html, /id="sr-doc-compose-body"/);
+  assert.match(html, /id="sr-doc-compose-error"/);
+  assert.match(html, /id="sr-doc-compose-submit"/);
+  // 切り捨て防止のため maxlength は付けない（超過はエラー表示）
+  assert.doesNotMatch(html, /id="sr-doc-compose-title"[^>]*maxlength=/);
+  assert.doesNotMatch(html, /id="sr-doc-compose-body"[^>]*maxlength=/);
+
+  assert.match(apiClient, /function postDocument\(/);
+  assert.match(apiClient, /kind:\s*"document"/);
+  assert.match(apiClient, /postDocument,/);
+  // 新規 API パスを増やさない（既存 session-messages）
+  assert.doesNotMatch(apiClient, /session-message-documents["'].*POST|apiPost\(\s*"session-message-documents/);
+
+  assert.match(roomSource, /openDocumentComposeModal|sr-doc-compose-btn/);
+  assert.match(roomSource, /submitDocumentCompose|sr-doc-compose-submit/);
+  assert.match(roomSource, /SessionRoomApi\.postDocument/);
+  assert.match(roomSource, /assertDocumentCompose/);
+  // closed / 読取専用時は入力行ごと隠す（資料入口も含む）
+  assert.match(roomSource, /sr-chat-input-row"\)\) \$?\("sr-chat-input-row"\)\.hidden = closed|sr-chat-input-row.*\.hidden = closed/);
+
+  assert.equal(SessionRoomChat.DOCUMENT_TITLE_MAX, SR.DOCUMENT_TITLE_MAX);
+  assert.equal(SessionRoomChat.DOCUMENT_BODY_MAX, SR.DOCUMENT_BODY_MAX);
+  assert.equal(SessionRoomChat.assertDocumentCompose("題", "本文").ok, true);
+  assert.equal(SessionRoomChat.assertDocumentCompose("あ".repeat(100), "本文").ok, true);
+  assert.equal(SessionRoomChat.assertDocumentCompose("あ".repeat(101), "本文").ok, false);
+  assert.equal(SessionRoomChat.assertDocumentCompose("題", "あ".repeat(20000)).ok, true);
+  assert.equal(SessionRoomChat.assertDocumentCompose("題", "あ".repeat(20001)).ok, false);
+  assert.equal(SessionRoomChat.assertDocumentCompose("  ", "本文").ok, false);
+  assert.equal(SessionRoomChat.assertDocumentCompose("題", "").ok, false);
+});
+
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {
   assert.match(sqlDoc, /session_rooms/);
   assert.match(sqlDoc, /session_scenes/);

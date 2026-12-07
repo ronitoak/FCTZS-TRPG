@@ -270,6 +270,19 @@
       </div>`;
     }).join("") || `<p class="u-muted">ステータスがありません</p>`;
 
+    const note = $("sr-status-permission-note");
+    if (note) {
+      if (editable) {
+        note.hidden = true;
+        note.textContent = "";
+      } else {
+        note.hidden = false;
+        note.textContent = state.isGm
+          ? "このキャラのステータスは操作できません"
+          : "GM のみ操作できます（自分のキャラ以外）";
+      }
+    }
+
     const modal = $("sr-status-modal");
     modal.dataset.characterId = String(characterId);
     modal.showModal();
@@ -399,34 +412,17 @@
   function fillSpeakerSelect() {
     const select = $("sr-speaker");
     if (!select) return;
-    const options = [];
-    options.push(`<option value="narration">地の文</option>`);
-    if (state.isGm) {
-      options.push(`<option value="npc">NPC名…</option>`);
-    }
-    const preferred = state.myCharacterIds.length
-      ? state.myCharacterIds
-      : [...state.charactersById.keys()];
-    const seen = new Set();
-    for (const id of preferred) {
-      const c = state.charactersById.get(id);
-      if (!c) continue;
-      seen.add(id);
-      options.push(`<option value="char:${Utils.escapeHtml(id)}">${Utils.escapeHtml(c.name || id)}</option>`);
-    }
-    for (const [id, c] of state.charactersById) {
-      if (seen.has(id)) continue;
-      options.push(`<option value="char:${Utils.escapeHtml(id)}">${Utils.escapeHtml(c.name || id)}</option>`);
-    }
-    select.innerHTML = options.join("");
+    const built = SessionRoomChat.buildSpeakerOptions({
+      isGm: state.isGm,
+      myCharacterIds: state.myCharacterIds,
+      charactersById: state.charactersById
+    });
+    select.innerHTML = built.map((opt) => (
+      `<option value="${Utils.escapeHtml(opt.value)}">${Utils.escapeHtml(opt.label)}</option>`
+    )).join("");
 
     let initial = "narration";
-    if (state.myCharacterIds.length === 1) initial = `char:${state.myCharacterIds[0]}`;
-    else if (state.myCharacterIds.length > 1) initial = `char:${state.myCharacterIds[0]}`;
-    else if (!state.isGm && state.playerName) {
-      // キャラなし PL はプレイヤー名で発言（セレクトは地の文のまま、送信時に playerName）
-      initial = "narration";
-    }
+    if (state.myCharacterIds.length >= 1) initial = `char:${state.myCharacterIds[0]}`;
     select.value = state.selectedSpeaker && [...select.options].some((o) => o.value === state.selectedSpeaker)
       ? state.selectedSpeaker
       : initial;
@@ -452,13 +448,14 @@
     }
     if (value.startsWith("char:")) {
       const id = value.slice(5);
+      // PL は自分のキャラ以外を選べない（M-3）。万一選択が残っていても拒否する
+      if (!state.isGm && !state.myCharacterIds.map(String).includes(String(id))) {
+        return { senderCharacterId: null, speakerLabel: "地の文" };
+      }
       const c = state.charactersById.get(id);
       return { senderCharacterId: id, speakerLabel: c?.name || "キャラ" };
     }
-    // 地の文。キャラなし PL はプレイヤー名
-    if (!state.isGm && state.myCharacterIds.length === 0 && state.playerName) {
-      return { senderCharacterId: null, speakerLabel: state.playerName };
-    }
+    // 地の文（キャラなし PL も定義どおり「地の文」。Issue #31 R-3）
     return { senderCharacterId: null, speakerLabel: "地の文" };
   }
 
@@ -487,7 +484,8 @@
       }
       palette.dataset.hasItems = "1";
       palette.hidden = false;
-      palette.innerHTML = commands.slice(0, 40).map((cmd) => {
+      // 上限打ち切りなし（シート書き出しと一致。Issue #31 R-4）
+      palette.innerHTML = commands.map((cmd) => {
         const short = cmd.length > 28 ? `${cmd.slice(0, 26)}…` : cmd;
         return `<button type="button" class="session-room-palette-btn" data-command="${Utils.escapeHtml(cmd)}" title="${Utils.escapeHtml(cmd)}">${Utils.escapeHtml(short)}</button>`;
       }).join("");
@@ -1051,8 +1049,15 @@
       if (!input) return;
       const row = input.closest(".session-room-status-row");
       const characterId = $("sr-status-modal")?.dataset.characterId;
-      const value = Number(input.value);
-      if (!row || !characterId || !Number.isFinite(value)) return;
+      if (!row || !characterId) return;
+      const raw = String(input.value ?? "").trim();
+      // 空欄は送信しない。整数以外はエラー（Issue #31 R-6）
+      if (raw === "") return;
+      if (!/^-?\d+$/.test(raw)) {
+        Utils.showToast("ステータスは整数で入力してください", "error");
+        return;
+      }
+      const value = Number(raw);
       await sendStatusValue(characterId, row.dataset.label, value);
     });
 

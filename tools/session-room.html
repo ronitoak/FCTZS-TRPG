@@ -65,7 +65,7 @@
             <label id="sr-secret-wrap" class="session-room-secret-wrap" hidden>
               <input type="checkbox" id="sr-secret"> 秘匿
             </label>
-            <input id="sr-input" class="session-room-input" type="text" maxlength="2000" placeholder="発言、またはダイスコマンド" autocomplete="off">
+            <input id="sr-input" class="session-room-input" type="text" placeholder="発言、またはダイスコマンド" autocomplete="off">
             <button type="button" id="sr-send" class="session-room-send">送信</button>
           </div>
           <p id="sr-closed-note" class="session-room-closed-note" hidden>この部屋は終了済みです（読み取り専用）</p>
@@ -113,6 +113,7 @@
   <dialog id="sr-status-modal" class="modal">
     <div class="modal-content session-room-modal">
       <h3 id="sr-status-title">ステータス</h3>
+      <p id="sr-status-permission-note" class="session-room-status-permission-note u-muted" hidden></p>
       <div id="sr-status-rows" class="session-room-status-rows"></div>
       <p class="session-room-status-note">部屋内のみ変更（シートへは書き戻さない）</p>
       <div class="modal-actions">
@@ -128,6 +129,7 @@
   <script src="../js/site-config.js"></script>
   <script src="../js/utils.js"></script>
   <script src="../js/session-room-api.js"></script>
+  <script src="../js/ccfolia-palette.js"></script>
   <script src="../js/session-room-chat.js"></script>
   <script src="../js/session-room.js"></script>
 </body>

@@ -5035,6 +5035,11 @@ body.session-room-page {
   padding: 4px 6px;
 }
 
+.session-room-status-permission-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+
 .session-room-status-note {
   font-size: 12px;
   color: var(--text-muted, #666);
@@ -5053,7 +5058,7 @@ body.session-room-page {
   margin-right: 4px;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .session-room-chat {
     left: 0 !important;
     right: 0 !important;

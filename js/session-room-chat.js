@@ -1,14 +1,15 @@
 "use strict";
 
 /**
- * セッションルームのチャット描画・投稿・パレット（Issue #9）。
+ * セッションルームのチャット描画・投稿・パレット（Issue #9 / #31）。
  */
-(() => {
+(function (global) {
   const CHAT_BODY_MAX = 2000;
+  // Issue #8 表示ラベル表に合わせる（hard → 「ハード」）
   const OUTCOME_JA = Object.freeze({
     critical: "クリティカル",
     special: "スペシャル",
-    hard: "ハード成功",
+    hard: "ハード",
     success: "成功",
     failure: "失敗",
     fumble: "ファンブル"
@@ -33,13 +34,17 @@
       return `1d100<=${diceResult.target}${label} ＞ ${diceResult.roll} ＞ ${outcome}`;
     }
     if (diceResult.type === "generic") {
+      // #8 §8.2: term は { sign, dice: { count, sides, rolls } } または { sign, const }
       const parts = (Array.isArray(diceResult.terms) ? diceResult.terms : []).map((term, index) => {
         const sign = term.sign < 0 ? "-" : (index === 0 ? "" : "+");
-        if (term.dice) {
-          const rolls = Array.isArray(term.rolls) ? term.rolls.join(",") : "";
-          return `${sign}${term.dice}${rolls ? `(${rolls})` : ""}`;
+        if (term.dice && typeof term.dice === "object") {
+          const count = Number(term.dice.count) || 0;
+          const sides = Number(term.dice.sides) || 0;
+          const rolls = Array.isArray(term.dice.rolls) ? term.dice.rolls.join(",") : "";
+          return `${sign}${count}d${sides}${rolls ? `(${rolls})` : ""}`;
         }
-        return `${sign}${term.const ?? term.value ?? 0}`;
+        const constVal = term.const ?? term.value ?? 0;
+        return `${sign}${constVal}`;
       });
       const label = diceResult.label ? ` 【${diceResult.label}】` : "";
       return `${parts.join("") || "?"} = ${diceResult.total}${label}`;
@@ -173,73 +178,65 @@
   }
 
   /**
-   * CoC 系パレット行をシート側 generateCcfoliaData と同じ方針で組み立てる。
-   * 正気度は常に CC<={SAN}（Issue #9 §6.4）。
+   * 発言者セレクトの候補（Issue #31 M-3）。
+   * PL: 自分のキャラ＋地の文のみ。GM: 地の文＋NPC＋卓の全キャラ。
    */
+  function buildSpeakerOptions({
+    isGm = false,
+    myCharacterIds = [],
+    charactersById = new Map()
+  } = {}) {
+    const options = [{ value: "narration", label: "地の文" }];
+    if (isGm) {
+      options.push({ value: "npc", label: "NPC名…" });
+    }
+
+    const pushChar = (id) => {
+      const key = String(id);
+      const c = charactersById.get(key) || charactersById.get(id);
+      if (!c) return false;
+      options.push({ value: `char:${key}`, label: c.name || key });
+      return true;
+    };
+
+    if (isGm) {
+      // GM: 自分のキャラを先に、続けて卓の全キャラ（代行発言）
+      const preferred = (myCharacterIds && myCharacterIds.length)
+        ? myCharacterIds
+        : [...charactersById.keys()];
+      const seen = new Set();
+      for (const id of preferred) {
+        if (seen.has(String(id))) continue;
+        if (pushChar(id)) seen.add(String(id));
+      }
+      for (const id of charactersById.keys()) {
+        if (seen.has(String(id))) continue;
+        if (pushChar(id)) seen.add(String(id));
+      }
+    } else {
+      // PL: 自分のキャラ＋地の文のみ（Issue #31 M-3）
+      const seen = new Set();
+      for (const id of myCharacterIds || []) {
+        if (seen.has(String(id))) continue;
+        if (pushChar(id)) seen.add(String(id));
+      }
+    }
+    return options;
+  }
+
   function buildCocPaletteCommands(character, {
     skills = [],
     statusParams = [],
     attributes = []
   } = {}) {
-    const system = String(character?.system || "");
-    const isCoc6 = system === "CoC6" || system === "クトゥルフ神話TRPG(6版)";
-    const isCoc7 = system === "CoC7" || system === "新クトゥルフ神話TRPG(7版)";
-    if (!isCoc6 && !isCoc7) return [];
-
-    const attrMap = new Map();
-    for (const row of attributes || []) {
-      if (row?.key != null) attrMap.set(String(row.key).toUpperCase(), Number(row.value_int));
-    }
-    const paramMap = new Map();
-    for (const row of statusParams || []) {
-      if (!row || String(row.kind) !== "param") continue;
-      if (row.label != null) paramMap.set(String(row.label), Number(row.value));
-    }
-    const cocStat = (key) => {
-      if (paramMap.has(key) && Number.isFinite(paramMap.get(key))) return paramMap.get(key);
-      const fromAttr = attrMap.get(key);
-      return Number.isFinite(fromAttr) ? fromAttr : 0;
-    };
-
-    const int = cocStat("INT");
-    const pow = cocStat("POW");
-    const edu = cocStat("EDU");
-    const commands = [];
-    commands.push(`CC<={SAN} 【正気度ロール】`);
-
-    if (isCoc6) {
-      commands.push(`CCB<=${int * 5} 【アイデア】`);
-      commands.push(`CCB<=${pow * 5} 【幸運】`);
-      commands.push(`CCB<=${edu * 5} 【知識】`);
-      for (const s of skills || []) {
-        const v = s.display_value ?? s.override_value ?? s.base_value;
-        if (v != null && s.name) commands.push(`CCB<=${v} 【${s.name}】`);
-      }
-      ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"].forEach((k) => {
-        commands.push(`CCB<={${k}}*5 【${k} × 5】`);
-      });
-    } else {
-      commands.push(`CC<=${int} 【アイデア】`);
-      const luck = [...(statusParams || [])].find((r) => String(r.label) === "幸運");
-      if (luck && Number.isFinite(Number(luck.value))) {
-        commands.push(`CC<={幸運} 【幸運】`);
-      } else {
-        commands.push(`CC<=${pow} 【幸運】`);
-      }
-      commands.push(`CC<=${edu} 【知識】`);
-      for (const s of skills || []) {
-        const v = s.display_value ?? s.override_value ?? s.base_value;
-        if (v != null && s.name) commands.push(`CC<=${v} 【${s.name}】`);
-      }
-      ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"].forEach((k) => {
-        commands.push(`CC<={${k}}　【${k}】`);
-      });
-    }
-
-    commands.push(`1d3 【ダメージ判定】`);
-    commands.push(`1d4 【ダメージ判定】`);
-    commands.push(`1d6 【ダメージ判定】`);
-    return commands;
+    const palette = global.CcfoliaPalette;
+    if (!palette) return [];
+    return palette.buildCocPaletteCommandsFromRows({
+      character,
+      skills,
+      statusParams,
+      attributes
+    });
   }
 
   async function loadPaletteCommands(characterId) {
@@ -259,8 +256,9 @@
     });
   }
 
-  window.SessionRoomChat = Object.freeze({
+  const api = Object.freeze({
     CHAT_BODY_MAX,
+    OUTCOME_JA,
     looksLikeDiceCommand,
     formatDiceResult,
     formatMessageTime,
@@ -268,7 +266,13 @@
     renderMessageHtml,
     renderMessagesHtml,
     mergeMessages,
+    buildSpeakerOptions,
     buildCocPaletteCommands,
     loadPaletteCommands
   });
-})();
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+  global.SessionRoomChat = api;
+})(typeof window !== "undefined" ? window : globalThis);

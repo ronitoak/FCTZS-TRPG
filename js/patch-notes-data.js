@@ -8,6 +8,12 @@ window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
     type: "fix",
+    title: "セッションルームのダイス表示・パレット・発言者選択を修正",
+    detail: "汎用ダイス結果の [object Object] 表示を解消。部屋パレットをシート側と共用化しダメージ DB・7版幸運フォールバックを一致。PL の発言者は自分のキャラと地の文のみ。"
+  },
+  {
+    date: "2026-12-07",
+    type: "fix",
     title: "終了済み・未閉室の卓でもセッションルームログを開けるようにした",
     detail: "ログ閲覧時の includeSystem を部屋 closed のときだけ付けるよう修正。卓 done・部屋 open のままでは 400 になっていた問題を解消する（system 目印は closed 時のみ）。"
   },

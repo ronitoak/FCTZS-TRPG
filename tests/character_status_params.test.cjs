@@ -1,0 +1,146 @@
+/**
+ * Issue #6: 汎用ステータス／パラメータ構造の純粋ロジックを固定する。
+ * 外部APIや実ブラウザには接続しない。
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const CSP = require("../js/character_status_params.js");
+
+test("normalizeRows: kind で振り分け、sort_order 順に並べ、空ラベルを捨てる", () => {
+  const lists = CSP.normalizeRows([
+    { kind: "param", label: "INT", value: 70, sort_order: 1 },
+    { kind: "status", label: "HP", value: 10, max_value: 12, sort_order: 0 },
+    { kind: "status", label: "SAN", value: 55, max_value: 99, sort_order: 1 },
+    { kind: "param", label: "STR", value: 50, sort_order: 0 },
+    { kind: "status", label: "  ", value: 1, max_value: 1, sort_order: 2 },
+    { kind: "unknown", label: "X", value: 1, sort_order: 0 }
+  ]);
+  assert.deepEqual(lists.statuses, [
+    { label: "HP", value: 10, max: 12 },
+    { label: "SAN", value: 55, max: 99 }
+  ]);
+  assert.deepEqual(lists.params, [
+    { label: "STR", value: 50 },
+    { label: "INT", value: 70 }
+  ]);
+});
+
+test("rowsFromLists -> normalizeRows で往復できる (任意ラベル・任意項目数)", () => {
+  const lists = {
+    statuses: [
+      { label: "体力", value: 8, max: 10 },
+      { label: "気力", value: 3, max: null }
+    ],
+    params: [
+      { label: "筋力", value: 14 },
+      { label: "敏捷", value: 12 },
+      { label: "独自パラメータ", value: 1 }
+    ]
+  };
+  const rows = CSP.rowsFromLists("c-999", lists);
+  assert.equal(rows.length, 5);
+  assert.ok(rows.every(r => r.character_id === "c-999"));
+  assert.deepEqual(CSP.normalizeRows(rows), lists);
+});
+
+test("deriveLegacyLists CoC6: HP/MP/SAN は既存ココフォリア計算と一致する", () => {
+  const lists = CSP.deriveLegacyLists({
+    system: "CoC6",
+    abilities: { STR: 50, CON: 60, POW: 55, DEX: 40, APP: 45, SIZ: 65, INT: 70, EDU: 80 }
+  });
+  // HP = ceil((60+65)/2) = 63, MP = POW = 55, SAN = POW*5 = 275
+  assert.deepEqual(lists.statuses, [
+    { label: "HP", value: 63, max: 63 },
+    { label: "MP", value: 55, max: 55 },
+    { label: "SAN", value: 275, max: 275 }
+  ]);
+  assert.deepEqual(
+    lists.params.map(p => p.label),
+    ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"]
+  );
+});
+
+test("deriveLegacyLists CoC7: HP/MP/SAN・幸運・BLD・MOV が既存計算と一致する", () => {
+  const lists = CSP.deriveLegacyLists({
+    system: "CoC7",
+    abilities: { STR: 50, CON: 60, POW: 55, DEX: 40, APP: 45, SIZ: 65, INT: 70, EDU: 80, LUCK: 45 }
+  });
+  // HP = floor((60+65)/10) = 12, MP = floor(55/5) = 11, SAN = 55
+  assert.deepEqual(lists.statuses.slice(0, 3), [
+    { label: "HP", value: 12, max: 12 },
+    { label: "MP", value: 11, max: 11 },
+    { label: "SAN", value: 55, max: 55 }
+  ]);
+  assert.deepEqual(lists.statuses[3], { label: "幸運", value: 45, max: 45 });
+  // STR+SIZ = 115 -> BLD 0, STR< SIZ かつ DEX < SIZ -> MOV 8
+  assert.deepEqual(lists.params.at(-2), { label: "BLD", value: 0 });
+  assert.deepEqual(lists.params.at(-1), { label: "MOV", value: 8 });
+});
+
+test("deriveLegacyLists CoC7: 幸運が無いキャラには幸運ステータスを作らない", () => {
+  const lists = CSP.deriveLegacyLists({
+    system: "CoC7",
+    abilities: { STR: 50, CON: 60, POW: 55, DEX: 40, APP: 45, SIZ: 65, INT: 70, EDU: 80 }
+  });
+  assert.equal(lists.statuses.length, 3);
+});
+
+test("deriveLegacyLists エモクロア: HP=身体+10, MP=精神+知力, 共鳴 1/9", () => {
+  const lists = CSP.deriveLegacyLists({
+    system: "エモクロアTRPG",
+    abilities: { "身体": 3, "精神": 2, "知力": 4, "器用": 3, "五感": 2, "魅力": 1, "社会": 2, "運勢": 3 }
+  });
+  assert.deepEqual(lists.statuses, [
+    { label: "HP", value: 13, max: 13 },
+    { label: "MP", value: 6, max: 6 },
+    { label: "共鳴", value: 1, max: 9 }
+  ]);
+  assert.equal(lists.params.length, 8);
+  assert.equal(lists.params.at(-1).label, "運勢");
+});
+
+test("listsFromCharacter: 旧列 ability_* と属性行の両方から換算できる", () => {
+  const fromColumns = CSP.listsFromCharacter({
+    character: {
+      system: "CoC6",
+      ability_str: 50, ability_con: 60, ability_pow: 55, ability_dex: 40,
+      ability_app: 45, ability_siz: 65, ability_int: 70, ability_edu: 80
+    },
+    attrRows: [],
+    systemAttrDefs: []
+  });
+  assert.deepEqual(fromColumns.statuses[0], { label: "HP", value: 63, max: 63 });
+
+  const fromRows = CSP.listsFromCharacter({
+    character: { system: "CoC6" },
+    attrRows: [
+      { key: "STR", value_int: 50 }, { key: "CON", value_int: 60 },
+      { key: "POW", value_int: 55 }, { key: "DEX", value_int: 40 },
+      { key: "APP", value_int: 45 }, { key: "SIZ", value_int: 65 },
+      { key: "INT", value_int: 70 }, { key: "EDU", value_int: 80 }
+    ],
+    systemAttrDefs: []
+  });
+  assert.deepEqual(fromRows, fromColumns);
+});
+
+test("listsFromCharacter: その他システムはマスタの int 属性をパラメータにする", () => {
+  const lists = CSP.listsFromCharacter({
+    character: { system: "SW2.5" },
+    attrRows: [
+      { key: "dex", value_int: 12 },
+      { key: "agi", value_int: 9 }
+    ],
+    systemAttrDefs: [
+      { key: "dex", label: "器用度", kind: "int", sort_order: 0 },
+      { key: "agi", label: "敏捷度", kind: "int", sort_order: 1 },
+      { key: "note", label: "備考", kind: "emotion", sort_order: 2 }
+    ]
+  });
+  assert.deepEqual(lists.statuses, []);
+  assert.deepEqual(lists.params, [
+    { label: "器用度", value: 12 },
+    { label: "敏捷度", value: 9 }
+  ]);
+});

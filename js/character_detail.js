@@ -376,7 +376,8 @@ function generateCcfoliaData() {
     else if (sum >= 47 && sum <= 56) db = "+3d6";
 
     const commands = [];
-    commands.push(`1d100<={SAN} 【正気度ロール】`);
+    // Issue #9 §6.4: 汎用式の比較は #8 で拒否されるため CC 記法にする
+    commands.push(`CC<={SAN} 【正気度ロール】`);
     commands.push(`CCB<=${int * 5} 【アイデア】`);
     commands.push(`CCB<=${pow * 5} 【幸運】`);
     commands.push(`CCB<=${edu * 5} 【知識】`);

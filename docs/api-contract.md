@@ -203,7 +203,7 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。Da
 | DELETE | `/api/session-scenes/image?room_id=&scene_id=` | GM・open のみ。`image_key` を NULL にし旧 R2 オブジェクトを削除 |
 | PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない。専用 image エンドポイントを使う） |
 | DELETE | `/api/session-scenes?id=` | GM のみ。現在シーン削除時は最小 sort_order へ自動移動＋隠し system（残り無しは NULL）。削除成功後に旧 `image_key` の R2 も削除 |
-| GET | `/api/session-messages?room_id=` | ログ。`after_seq` / `limit` / `include_system`（closed のみ）。秘匿は GM のみ結果付き。document は title のみ |
+| GET | `/api/session-messages?room_id=` | ログ。`latest=1`（最新 N・既定） / `before_seq`（過去方向） / `after_seq`（前方追従） / `limit` / `include_system`（closed のみ）。`after_seq` と `before_seq`／`latest` は排他。秘匿は GM のみ結果付き。document は title のみ |
 | POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice / secret_dice は専用エンドポイント）。document は title/body を別表へ対で保存 |
 | POST | `/api/session-dice-rolls` | 参加者。`{ room_id, command, secret?, sender_character_id?, speaker_label? }`。サーバー側で振って `kind=dice` / `secret_dice` を保存。版は卓シナリオから自動決定。秘匿は GM のみ。エラー時は理由コード（`parse_error` / `unknown_placeholder` / `edition_unresolved` / `limit_exceeded`）付き 400 で行を作らない |
 | GET | `/api/session-message-documents?message_id=` | 資料本文。参加者のみ（closed 後も可） |

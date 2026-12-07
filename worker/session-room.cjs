@@ -99,7 +99,12 @@ function filterScenesForViewer(scenes, currentSceneId, isGm) {
   const currentId = currentSceneId != null ? String(currentSceneId) : "";
   return list
     .filter((scene) => scene && String(scene.id) === currentId)
-    .map((scene) => ({ ...scene }));
+    .map((scene) => {
+      // PL にはシーン名を出さない（Issue #9 §4 / #7 取得仕様）
+      const copy = { ...scene };
+      delete copy.name;
+      return copy;
+    });
 }
 
 /** JPEG は .jpg に正規化する。 */

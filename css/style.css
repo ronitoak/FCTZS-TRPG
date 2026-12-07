@@ -4464,3 +4464,568 @@ body.session-board-page--focus .session-board-workspace {
   color: var(--text-muted);
 }
 
+
+/* ========== セッションルーム（Issue #9） ========== */
+body.session-room-page {
+  margin: 0;
+  min-height: 100vh;
+  background: #1a1626;
+  color: #eee;
+}
+
+.session-room-gate {
+  max-width: 480px;
+  margin: 12vh auto;
+  padding: 24px;
+  background: #241d38;
+  border: 1px solid #5a4c8a;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.session-room-gate-message {
+  margin: 0 0 16px;
+  line-height: 1.6;
+}
+
+.session-room-gate-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.session-room-app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.session-room-header {
+  height: 48px;
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: #241d38;
+  border-bottom: 1px solid #4a3f6b;
+  z-index: 40;
+  position: relative;
+}
+
+.session-room-back {
+  color: #cbbfff;
+  text-decoration: none;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.session-room-title {
+  font-weight: bold;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(48vw, 420px);
+}
+
+.session-room-header-spacer { flex: 1; }
+
+.session-room-header-btn {
+  background: #372c54;
+  color: #eee;
+  border: 1px solid #5a4c8a;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.session-room-menu-wrap { position: relative; }
+
+.session-room-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 180px;
+  background: #2c2350;
+  border: 1px solid #5a4c8a;
+  border-radius: 8px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 50;
+}
+
+.session-room-dropdown a,
+.session-room-dropdown button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: #eee;
+  padding: 8px 10px;
+  border-radius: 6px;
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.session-room-dropdown a:hover,
+.session-room-dropdown button:hover {
+  background: #3a3160;
+}
+
+.session-room-dropdown-danger { color: #ffb3c2; }
+
+.session-room-main {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+
+.session-room-scene {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 30% 20%, #4b3a6e 0%, #241d38 55%, #120e1f 100%);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  z-index: 1;
+}
+
+.session-room-scene-name {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 15;
+  font-size: 14px;
+  color: #e8e2ff;
+  text-shadow: 0 1px 4px #000;
+}
+
+.session-room-scene-error {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 15;
+  font-size: 12px;
+  color: #ffb3c2;
+  text-shadow: 0 1px 3px #000;
+}
+
+.session-room-cast {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 20;
+  max-height: 70%;
+  overflow: auto;
+}
+
+.session-room-cast-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.session-room-cast-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background-color: #5b4a8a;
+  background-size: cover;
+  background-position: center;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+
+.session-room-cast-member.is-self .session-room-cast-icon {
+  width: 56px;
+  height: 56px;
+  flex-basis: 56px;
+  border-color: #ffd76a;
+}
+
+.session-room-cast-status {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #f2efff;
+  text-shadow: 0 1px 3px #000;
+}
+
+.session-room-cast-status b {
+  color: #ffd76a;
+  font-weight: normal;
+}
+
+.session-room-chat {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 360px;
+  height: 78%;
+  background: rgba(22, 18, 38, 0.94);
+  border: 1px solid #5a4c8a;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  z-index: 25;
+  resize: both;
+  overflow: hidden;
+  min-width: 320px;
+  max-width: 560px;
+}
+
+.session-room-chat.is-left {
+  right: auto;
+  left: 12px;
+}
+
+.session-room-chat.is-minimized {
+  height: auto !important;
+  resize: none;
+}
+
+.session-room-chat.is-minimized .session-room-chat-body {
+  display: none;
+}
+
+.session-room-chat-head {
+  flex: 0 0 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: #2c2350;
+  font-size: 12px;
+}
+
+.session-room-chat-head-spacer { flex: 1; }
+
+.session-room-chat-ctrl {
+  background: none;
+  border: 1px solid #5a4c8a;
+  color: #ddd;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.session-room-unread {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #c45b7a;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.session-room-chat-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.session-room-load-older {
+  flex: 0 0 auto;
+  margin: 6px 10px 0;
+  background: #372c54;
+  border: 1px solid #5a4c8a;
+  color: #ddd;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.session-room-chat-log {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.session-room-empty-log {
+  color: #9d8fd0;
+  text-align: center;
+  margin: 24px 0;
+}
+
+.session-room-line { margin-bottom: 8px; }
+.session-room-line-name { font-weight: bold; color: #a8e6a1; }
+.session-room-line-name.is-gm { color: #ffb3c2; }
+.session-room-line-body { color: #ddd6f5; white-space: pre-wrap; word-break: break-word; }
+.session-room-line-cmd,
+.session-room-line-dice { color: #ffe9a8; word-break: break-word; }
+.session-room-line-secret { color: #c9c2dd; font-style: italic; }
+
+.session-room-doc-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #5a4c8a;
+  background: #2a2148;
+  color: #eee;
+  cursor: pointer;
+}
+
+.session-room-doc-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #4a3f6b;
+  font-size: 11px;
+}
+
+.session-room-doc-title { font-weight: bold; }
+.session-room-doc-by { display: block; margin-top: 4px; font-size: 11px; color: #9d8fd0; }
+
+.session-room-palette {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-top: 1px solid #3c3263;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 88px;
+  overflow: auto;
+}
+
+.session-room-palette-btn {
+  background: #372c54;
+  border: 1px solid #5a4c8a;
+  color: #eee;
+  border-radius: 12px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.session-room-chat-input {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid #3c3263;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.session-room-speaker,
+.session-room-npc-name,
+.session-room-input {
+  background: #171230;
+  border: 1px solid #5a4c8a;
+  color: #eee;
+  border-radius: 6px;
+  padding: 6px;
+  font-size: 13px;
+}
+
+.session-room-input { flex: 1; min-width: 120px; }
+
+.session-room-secret-wrap {
+  font-size: 12px;
+  color: #c9c2dd;
+  white-space: nowrap;
+}
+
+.session-room-send {
+  background: #6a55b8;
+  border: none;
+  color: #fff;
+  border-radius: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.session-room-closed-note {
+  margin: 0;
+  padding: 10px;
+  text-align: center;
+  color: #9d8fd0;
+  font-size: 13px;
+  border-top: 1px solid #3c3263;
+}
+
+.session-room-modal { max-width: 560px; }
+
+.session-room-scenes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+
+.session-room-scene-row {
+  border: 1px solid var(--border-color, #ddd);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.session-room-scene-row.is-current {
+  border-color: #6a55b8;
+  background: #f7f4ff;
+}
+
+.session-room-scene-row-main {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.session-room-scene-current {
+  font-size: 11px;
+  background: #6a55b8;
+  color: #fff;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.session-room-scene-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.session-room-scene-row-actions button {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid #5a4c8a;
+  background: #372c54;
+  color: #eee;
+  cursor: pointer;
+}
+
+.session-room-scene-row-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.session-room-scenes-create {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.session-room-status-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.session-room-status-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.session-room-status-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-room-status-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid #5a4c8a;
+  background: #372c54;
+  color: #eee;
+  cursor: pointer;
+}
+
+.session-room-status-input {
+  width: 72px;
+  padding: 4px 6px;
+}
+
+.session-room-status-note {
+  font-size: 12px;
+  color: var(--text-muted, #666);
+}
+
+.session-room-document-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 50vh;
+  overflow: auto;
+  margin: 12px 0;
+}
+
+.session-room-entry {
+  display: inline-flex;
+  margin-right: 4px;
+}
+
+@media (max-width: 768px) {
+  .session-room-chat {
+    left: 0 !important;
+    right: 0 !important;
+    top: auto !important;
+    bottom: 0 !important;
+    width: auto !important;
+    height: 55% !important;
+    max-width: none;
+    resize: none;
+    border-radius: 10px 10px 0 0;
+  }
+
+  .session-room-chat-ctrl { display: none; }
+
+  .session-room-cast {
+    flex-direction: row;
+    bottom: auto;
+    top: 44%;
+    left: 8px;
+    right: 8px;
+    max-height: none;
+    overflow-x: auto;
+  }
+
+  .session-room-cast-status {
+    white-space: nowrap;
+  }
+
+  .session-room-title {
+    max-width: 36vw;
+  }
+}

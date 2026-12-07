@@ -49,6 +49,13 @@ test("PL のシーン一覧に他シーンの image_key を含めない", () => 
   assert.equal(forPl.length, 1);
   assert.equal(forPl[0].id, "s1");
   assert.equal(forPl[0].image_key, "scenes/r/s1/a.webp");
+  assert.equal(Object.prototype.hasOwnProperty.call(forPl[0], "name"), false);
+});
+
+test("fetchMessages 契約: latest / before_seq / after_seq を Worker が公開する", () => {
+  assert.match(workerSource, /before_seq/);
+  assert.match(workerSource, /latestFlag|latest =/);
+  assert.match(workerSource, /after_seq and before_seq are mutually exclusive/);
 });
 
 test("秘匿結果は非 GM のメッセージ表現にキーごと出ない", () => {

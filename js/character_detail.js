@@ -342,9 +342,6 @@ function generateCcfoliaData() {
     const con = cocStat("CON");
     const siz = cocStat("SIZ");
     const pow = cocStat("POW");
-    const int = cocStat("INT");
-    const edu = cocStat("EDU");
-    const str = cocStat("STR");
 
     data.initiative = dex;
 
@@ -363,39 +360,13 @@ function generateCcfoliaData() {
       });
     }
 
-    const keys = ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"];
-
-    const sum = str + siz;
-    let db = "0";
-    if (sum >= 2 && sum <= 12) db = "-1d6";
-    else if (sum >= 13 && sum <= 16) db = "-1d4";
-    else if (sum >= 17 && sum <= 24) db = "0";
-    else if (sum >= 25 && sum <= 32) db = "+1d4";
-    else if (sum >= 33 && sum <= 40) db = "+1d6";
-    else if (sum >= 41 && sum <= 46) db = "+2d6";
-    else if (sum >= 47 && sum <= 56) db = "+3d6";
-
-    const commands = [];
-    // Issue #9 §6.4: 汎用式の比較は #8 で拒否されるため CC 記法にする
-    commands.push(`CC<={SAN} 【正気度ロール】`);
-    commands.push(`CCB<=${int * 5} 【アイデア】`);
-    commands.push(`CCB<=${pow * 5} 【幸運】`);
-    commands.push(`CCB<=${edu * 5} 【知識】`);
-
-    (currentSkillRows || []).forEach(s => {
-      const v = s.display_value ?? s.override_value ?? s.base_value;
-      if (v != null) commands.push(`CCB<=${v} 【${s.name}】`);
-    });
-
-    const dbSuffix = db === "0" ? "" : db;
-    commands.push(`1d3${dbSuffix} 【ダメージ判定】`);
-    commands.push(`1d4${dbSuffix} 【ダメージ判定】`);
-    commands.push(`1d6${dbSuffix} 【ダメージ判定】`);
-
-    keys.forEach(k => {
-      commands.push(`CCB<={${k}}*5 【${k} × 5】`);
-    });
-    data.commands = commands.join("\n");
+    // パレット行はシート／部屋共用モジュールが正（Issue #31 M-2）
+    const palette = window.CcfoliaPalette;
+    data.commands = (palette?.buildCocPaletteCommands({
+      system: c.system,
+      cocStat,
+      skills: currentSkillRows || []
+    }) || []).join("\n");
 
   } else if (c.system === "CoC7" || c.system === "新クトゥルフ神話TRPG(7版)") {
     const dex = cocStat("DEX");
@@ -403,8 +374,6 @@ function generateCcfoliaData() {
     const con = cocStat("CON");
     const pow = cocStat("POW");
     const siz = cocStat("SIZ");
-    const int = cocStat("INT");
-    const edu = cocStat("EDU");
     const luck = findStatusValue("幸運")
       ?? toIntOrNull(resolveAttrEntry("LUCK")?.value_int)
       ?? toIntOrNull(resolveAttrEntry("幸運")?.value_int);
@@ -413,7 +382,6 @@ function generateCcfoliaData() {
 
     const sum = str + siz;
     let bld = findParamValue("BLD");
-    let db = "0";
     if (bld == null) {
       if (sum >= 2 && sum <= 64) { bld = -2; }
       else if (sum >= 65 && sum <= 84) { bld = -1; }
@@ -424,13 +392,6 @@ function generateCcfoliaData() {
       else if (sum >= 285 && sum <= 364) { bld = 4; }
       else { bld = 0; }
     }
-    if (sum >= 2 && sum <= 64) db = "-2";
-    else if (sum >= 65 && sum <= 84) db = "-1";
-    else if (sum >= 85 && sum <= 124) db = "0";
-    else if (sum >= 125 && sum <= 164) db = "+1d4";
-    else if (sum >= 165 && sum <= 204) db = "+1d6";
-    else if (sum >= 205 && sum <= 284) db = "+2d6";
-    else if (sum >= 285 && sum <= 364) db = "+3d6";
 
     if (!usedStored) {
       const hp = Math.floor((con + siz) / 10);
@@ -452,32 +413,13 @@ function generateCcfoliaData() {
       data.params.push({ label: "MOV", value: String(calcCoc7Mov(str, dex, siz)) });
     }
 
-    const keys = ["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"];
-
-    const commands = [];
-    commands.push(`CC<={SAN} 【正気度ロール】`);
-    commands.push(`CC<=${int} 【アイデア】`);
-    if (luck != null) {
-      commands.push(`CC<={幸運} 【幸運】`);
-    } else {
-      commands.push(`CC<=${pow} 【幸運】`);
-    }
-    commands.push(`CC<=${edu} 【知識】`);
-
-    (currentSkillRows || []).forEach(s => {
-      const v = s.display_value ?? s.override_value ?? s.base_value;
-      if (v != null) commands.push(`CC<=${v} 【${s.name}】`);
-    });
-
-    const dbSuffix = db === "0" ? "" : db;
-    commands.push(`1d3${dbSuffix} 【ダメージ判定】`);
-    commands.push(`1d4${dbSuffix} 【ダメージ判定】`);
-    commands.push(`1d6${dbSuffix} 【ダメージ判定】`);
-
-    keys.forEach(k => {
-      commands.push(`CC<={${k}}　【${k}】`);
-    });
-    data.commands = commands.join("\n");
+    const palette = window.CcfoliaPalette;
+    data.commands = (palette?.buildCocPaletteCommands({
+      system: c.system,
+      cocStat,
+      luck,
+      skills: currentSkillRows || []
+    }) || []).join("\n");
 
   } else if (c.system === "エモクロアTRPG" || c.system === "ガイアケアTRPG") {
     const isGaia = c.system === "ガイアケアTRPG";

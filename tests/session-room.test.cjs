@@ -10,6 +10,8 @@ const { join } = require("node:path");
 const SR = require("../worker/session-room.cjs");
 const SessionRoomApi = require("../worker/session-room-api.cjs");
 const CSP = require("../js/character_status_params.js");
+const CcfoliaPalette = require("../js/ccfolia-palette.js");
+const SessionRoomChat = require("../js/session-room-chat.js");
 
 const root = join(__dirname, "..");
 const workerSource = readFileSync(join(root, "worker", "index.js"), "utf8");
@@ -413,6 +415,147 @@ test("Issue #30: ログ取得の includeSystem は部屋 closed のときだけ�
 
   // 本チケットでは卓終了時の部屋自動クローズはしない
   assert.doesNotMatch(detailSource, /completeRun[\s\S]{0,400}session-rooms\/close/);
+});
+
+test("Issue #31 M-1: 汎用ダイス結果が [object Object] にならない", () => {
+  const one = SessionRoomChat.formatDiceResult({
+    type: "generic",
+    label: "",
+    total: 6,
+    terms: [
+      { sign: 1, dice: { count: 1, sides: 6, rolls: [4] } },
+      { sign: 1, const: 2 }
+    ]
+  });
+  assert.equal(one, "1d6(4)+2 = 6");
+  assert.doesNotMatch(one, /\[object Object\]/);
+
+  const two = SessionRoomChat.formatDiceResult({
+    type: "generic",
+    total: 8,
+    terms: [{ sign: 1, dice: { count: 2, sides: 6, rolls: [3, 5] } }]
+  });
+  assert.equal(two, "2d6(3,5) = 8");
+
+  const hard = SessionRoomChat.formatDiceResult({
+    type: "coc_check",
+    target: 60,
+    roll: 25,
+    outcome: "hard",
+    label: "目星"
+  });
+  assert.match(hard, /ハード/);
+  assert.doesNotMatch(hard, /ハード成功/);
+});
+
+test("Issue #31 M-2: 部屋パレットがシート側と一致（DB suffix・幸運フォールバック）", () => {
+  const coc6 = CcfoliaPalette.buildCocPaletteCommandsFromRows({
+    character: { system: "CoC6" },
+    skills: [{ name: "目星", display_value: 50 }],
+    statusParams: [
+      { kind: "param", label: "STR", value: 15 },
+      { kind: "param", label: "SIZ", value: 15 },
+      { kind: "param", label: "INT", value: 10 },
+      { kind: "param", label: "POW", value: 10 },
+      { kind: "param", label: "EDU", value: 10 }
+    ],
+    attributes: []
+  });
+  assert.equal(coc6[0], "CC<={SAN} 【正気度ロール】");
+  assert.ok(coc6.includes("1d3+1d4 【ダメージ判定】"), "CoC6 STR15+SIZ15 → DB +1d4");
+  assert.ok(coc6.includes("1d4+1d4 【ダメージ判定】"));
+  assert.ok(coc6.includes("1d6+1d4 【ダメージ判定】"));
+  // ダメージ行は能力×5より前（シート順）
+  const dmgIdx = coc6.indexOf("1d3+1d4 【ダメージ判定】");
+  const strIdx = coc6.indexOf("CCB<={STR}*5 【STR × 5】");
+  assert.ok(dmgIdx >= 0 && strIdx > dmgIdx);
+
+  const sameViaShared = CcfoliaPalette.buildCocPaletteCommands({
+    system: "CoC6",
+    cocStat: (k) => ({ STR: 15, SIZ: 15, INT: 10, POW: 10, EDU: 10, CON: 10, DEX: 10, APP: 10 }[k] || 0),
+    skills: [{ name: "目星", display_value: 50 }]
+  });
+  assert.deepEqual(coc6, sameViaShared);
+
+  // 7版: status に幸運が無く LUCK 属性のみ → CC<={幸運}
+  const coc7LuckAttr = CcfoliaPalette.buildCocPaletteCommandsFromRows({
+    character: { system: "CoC7" },
+    skills: [],
+    statusParams: [
+      { kind: "param", label: "STR", value: 50 },
+      { kind: "param", label: "SIZ", value: 50 },
+      { kind: "param", label: "INT", value: 60 },
+      { kind: "param", label: "POW", value: 55 },
+      { kind: "param", label: "EDU", value: 70 }
+    ],
+    attributes: [{ key: "LUCK", value_int: 45 }]
+  });
+  assert.ok(coc7LuckAttr.includes("CC<={幸運} 【幸運】"));
+  assert.ok(!coc7LuckAttr.includes("CC<=55 【幸運】"));
+  // STR50+SIZ50 = 100 → DB 0（suffix なし）
+  assert.ok(coc7LuckAttr.includes("1d3 【ダメージ判定】"));
+  assert.ok(coc7LuckAttr.includes("1d6 【ダメージ判定】"));
+
+  // 7版: 幸運も LUCK も無い → POW フォールバック
+  const coc7Pow = CcfoliaPalette.buildCocPaletteCommandsFromRows({
+    character: { system: "CoC7" },
+    skills: [],
+    statusParams: [
+      { kind: "param", label: "POW", value: 40 },
+      { kind: "param", label: "INT", value: 50 },
+      { kind: "param", label: "EDU", value: 50 },
+      { kind: "param", label: "STR", value: 50 },
+      { kind: "param", label: "SIZ", value: 50 }
+    ],
+    attributes: []
+  });
+  assert.ok(coc7Pow.includes("CC<=40 【幸運】"));
+});
+
+test("Issue #31 M-3: PL 発言者は自分のキャラ＋地の文のみ", () => {
+  const chars = new Map([
+    ["c-mine", { id: "c-mine", name: "自分" }],
+    ["c-other", { id: "c-other", name: "他人" }]
+  ]);
+  const pl = SessionRoomChat.buildSpeakerOptions({
+    isGm: false,
+    myCharacterIds: ["c-mine"],
+    charactersById: chars
+  });
+  assert.deepEqual(pl.map((o) => o.value), ["narration", "char:c-mine"]);
+  assert.ok(!pl.some((o) => o.value === "char:c-other"));
+  assert.ok(!pl.some((o) => o.value === "npc"));
+
+  const plNone = SessionRoomChat.buildSpeakerOptions({
+    isGm: false,
+    myCharacterIds: [],
+    charactersById: chars
+  });
+  assert.deepEqual(plNone.map((o) => o.value), ["narration"]);
+
+  const gm = SessionRoomChat.buildSpeakerOptions({
+    isGm: true,
+    myCharacterIds: ["c-mine"],
+    charactersById: chars
+  });
+  assert.ok(gm.some((o) => o.value === "npc"));
+  assert.ok(gm.some((o) => o.value === "char:c-mine"));
+  assert.ok(gm.some((o) => o.value === "char:c-other"));
+});
+
+test("Issue #31 R: maxlength 除去・モバイル境界 767px・hard ラベル", () => {
+  const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
+  const css = readFileSync(join(root, "css", "style.css"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+  assert.doesNotMatch(html, /id="sr-input"[^>]*maxlength=/);
+  assert.match(html, /ccfolia-palette\.js/);
+  assert.match(css, /@media \(max-width: 767px\)/);
+  assert.doesNotMatch(css, /@media \(max-width: 768px\)[\s\S]*\.session-room-chat/);
+  assert.match(roomSource, /commands\.map\(/);
+  assert.doesNotMatch(roomSource, /commands\.slice\(0,\s*40\)/);
+  assert.equal(SessionRoomChat.OUTCOME_JA.hard, "ハード");
+  assert.match(roomSource, /speakerLabel: "地の文"/);
+  assert.match(roomSource, /ステータスは整数で入力してください/);
 });
 
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {

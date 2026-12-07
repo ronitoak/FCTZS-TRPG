@@ -818,10 +818,32 @@ async function ensureStatusParamsLoaded(character, attrRows, systemAttrDefs, sta
 async function saveStatusParamsLists(characterId, lists, options = {}) {
   const mod = CSP();
   if (!mod) throw new Error("CharacterStatusParams が読み込まれていません");
+  // DELETE→POST は非原子のため、POST 失敗時に削除前のメモリ上の正本を再POSTして復旧を試みる（Issue #16 R-1）。
+  const previousLists = currentStatusParamsLists
+    ? {
+        statuses: (currentStatusParamsLists.statuses || []).map((s) => ({ ...s })),
+        params: (currentStatusParamsLists.params || []).map((p) => ({ ...p }))
+      }
+    : null;
+  const hadStored = currentStatusParamsStored;
   const rows = mod.rowsFromLists(characterId, lists);
   await Utils.apiDelete(mod.ENDPOINT, `character_id=eq.${encodeURIComponent(characterId)}`);
-  if (rows.length > 0) {
-    await Utils.apiPost(mod.ENDPOINT, rows);
+  try {
+    if (rows.length > 0) {
+      await Utils.apiPost(mod.ENDPOINT, rows);
+    }
+  } catch (postErr) {
+    if (hadStored && previousLists) {
+      try {
+        const restoreRows = mod.rowsFromLists(characterId, previousLists);
+        if (restoreRows.length > 0) {
+          await Utils.apiPost(mod.ENDPOINT, restoreRows);
+        }
+      } catch (restoreErr) {
+        console.error("status/params の POST 失敗後、旧行の復旧にも失敗しました", restoreErr);
+      }
+    }
+    throw postErr;
   }
   currentStatusParamsLists = {
     statuses: (lists.statuses || []).map((s) => ({ ...s })),

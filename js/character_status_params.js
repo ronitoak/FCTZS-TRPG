@@ -13,8 +13,8 @@
  * 計算タイミング（2026-12-07 決定）:
  *   - 登録時（および既存キャラの遅延移行時）にシステム別レジストリで計算して保存する
  *   - 保存行が以後の正。手動編集した値を再計算で勝手に上書きしない
- *   - パラメータ編集時のみ、派生ステータスの最大値を再計算し、現在値は「減った量」を維持する
- *     （recalcValue: "preserve_deficit"）。SAN 等は max のみ再計算（recalcValue: "keep"）
+ *   - パラメータ／神話技能編集時、派生ステータスの最大値を再計算する
+ *     （preserve_deficit: 符号付き減った量を維持／keep: 現在値は触らない。いずれもクランプしない）
  *
  * CoC SAN（FTD-16）:
  *   - max = 99 − 《クトゥルフ神話》技能（skill_key / name）。欠落は 0、結果は 0〜99 に丸める
@@ -121,8 +121,9 @@
   /**
    * システム別シード／再計算レジストリ。
    * statusDefs[].recalcValue:
-   *   - "preserve_deficit": 新しい max から旧 (max-value) を引いて現在値を調整（下限0・上限max）
-   *   - "keep": 現在値は維持し、新しい max を超える場合のみ切り詰め
+   *   - "preserve_deficit": 符号付き減った量（oldMax − value）を維持して新 max から現在値を求める。
+   *     最大値超過・負値を許容し、0〜max へのクランプはしない。
+   *   - "keep": 現在値には一切触れず、max のみ差し替える（超過・負値もそのまま）。
    */
   const SYSTEM_REGISTRY = Object.freeze({
     CoC6: Object.freeze({
@@ -434,13 +435,13 @@
       const newMax = newMaxRaw == null ? 0 : newMaxRaw;
       let newValue = s.value;
       if (def.recalcValue === "preserve_deficit") {
+        // 符号付き「減った量」(oldMax − value)。超過時は負の deficit、致命傷は正のまま。
         const oldMax = s.max == null ? s.value : s.max;
-        const deficit = Math.max(0, oldMax - s.value);
-        newValue = Math.max(0, newMax - deficit);
+        const deficit = oldMax - s.value;
+        newValue = newMax - deficit;
       } else {
-        // keep: 現在値維持、上限超えのみ切る
-        newValue = Math.min(s.value, newMax);
-        if (newValue < 0) newValue = 0;
+        // keep: 現在値は触らず max のみ更新（超過・負値も維持）
+        newValue = s.value;
       }
       return { label: s.label, value: newValue, max: newMax };
     });

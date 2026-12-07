@@ -514,13 +514,18 @@ Utils.domReady(async () => {
         const csp = window.CharacterStatusParams;
         if (csp) {
             const abilities = {};
+            // 表示ラベルがある raw key は genericParams に載せない（Issue #16 R-3: 重複混入防止）。
+            const keysWithDisplayLabel = new Set();
             for (const a of payload.attributes) {
                 if (!a || a.value_int == null) continue;
                 abilities[a.key] = a.value_int;
                 // 日本語ラベル（エモクロア等）は入力欄の label から拾う。
                 const input = dynamicContainer.querySelector(`[name="attr_${String(a.key).toLowerCase()}"]`);
                 const labelText = input?.closest(".attr-input-item")?.querySelector("label")?.textContent?.trim();
-                if (labelText) abilities[labelText] = a.value_int;
+                if (labelText) {
+                    abilities[labelText] = a.value_int;
+                    if (labelText !== a.key) keysWithDisplayLabel.add(a.key);
+                }
             }
             const luckInput = dynamicContainer.querySelector('[name="attr_luck"], [name="attr_LUCK"], [name="attr_幸運"]');
             if (luckInput && luckInput.value !== "") {
@@ -532,6 +537,7 @@ Utils.domReady(async () => {
                 abilities,
                 genericParams: Object.keys(abilities)
                     .filter((k) => !csp.COC_ABILITY_KEYS.includes(k) && k !== "LUCK" && k !== "幸運")
+                    .filter((k) => !keysWithDisplayLabel.has(k))
                     .map((k) => ({ label: k, value: abilities[k] })),
                 // CoC SAN max = 99 − クトゥルフ神話
                 skills: Array.isArray(payload.skills) ? payload.skills : []

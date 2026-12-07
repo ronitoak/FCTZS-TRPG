@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>セッションルーム | FCTZS TRPG部</title>
+  <link rel="icon" href="https://github.com/ronitoak/FCTZS-TRPG/blob/main/img/favicon.ico?raw=true" type="image/png">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body class="session-room-page">
+  <div id="sr-gate" class="session-room-gate" hidden>
+    <p id="sr-gate-message" class="session-room-gate-message"></p>
+    <div id="sr-gate-actions" class="session-room-gate-actions"></div>
+  </div>
+
+  <div id="sr-app" class="session-room-app" hidden>
+    <header class="session-room-header">
+      <a id="sr-back" class="session-room-back" href="../sessions/detail.html">← 卓詳細へ戻る</a>
+      <div id="sr-run-title" class="session-room-title" title="">卓名</div>
+      <div class="session-room-header-spacer"></div>
+      <button type="button" id="sr-scenes-btn" class="session-room-header-btn" hidden>シーン一覧</button>
+      <div class="session-room-menu-wrap">
+        <button type="button" id="sr-tools-btn" class="session-room-header-btn" aria-expanded="false" aria-haspopup="true">ツール ▾</button>
+        <div id="sr-tools-menu" class="session-room-dropdown" hidden>
+          <a id="sr-tool-board" href="./session-board.html" target="_blank" rel="noopener">セッションボード</a>
+          <a id="sr-tool-map" href="./map-maker.html" target="_blank" rel="noopener">マップ作成</a>
+          <a id="sr-tool-char" href="../character/detail.html" target="_blank" rel="noopener" hidden>自分のキャラシート</a>
+        </div>
+      </div>
+      <div class="session-room-menu-wrap" id="sr-settings-wrap" hidden>
+        <button type="button" id="sr-settings-btn" class="session-room-header-btn" aria-expanded="false" aria-label="設定">☰</button>
+        <div id="sr-settings-menu" class="session-room-dropdown" hidden>
+          <button type="button" id="sr-close-room-btn" class="session-room-dropdown-danger">部屋を閉じる</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="session-room-main">
+      <div id="sr-scene" class="session-room-scene" aria-hidden="true"></div>
+      <div id="sr-scene-name" class="session-room-scene-name" hidden></div>
+      <p id="sr-scene-error" class="session-room-scene-error" hidden>背景画像を読み込めませんでした</p>
+
+      <div id="sr-cast" class="session-room-cast" aria-label="参加者ステータス"></div>
+
+      <section id="sr-chat" class="session-room-chat" aria-label="チャット">
+        <div class="session-room-chat-head">
+          <span>チャット</span>
+          <span id="sr-unread-badge" class="session-room-unread" hidden>0</span>
+          <div class="session-room-chat-head-spacer"></div>
+          <button type="button" id="sr-chat-side" class="session-room-chat-ctrl">左へ</button>
+          <button type="button" id="sr-chat-minimize" class="session-room-chat-ctrl">最小化</button>
+        </div>
+        <div id="sr-chat-body" class="session-room-chat-body">
+          <button type="button" id="sr-load-older" class="session-room-load-older" hidden>もっと前を見る</button>
+          <div id="sr-chat-log" class="session-room-chat-log" aria-live="polite"></div>
+          <div id="sr-palette" class="session-room-palette" hidden></div>
+          <div id="sr-chat-input-row" class="session-room-chat-input">
+            <select id="sr-speaker" class="session-room-speaker" aria-label="発言者"></select>
+            <input id="sr-npc-name" class="session-room-npc-name" type="text" maxlength="40" placeholder="NPC名" hidden>
+            <label id="sr-secret-wrap" class="session-room-secret-wrap" hidden>
+              <input type="checkbox" id="sr-secret"> 秘匿
+            </label>
+            <input id="sr-input" class="session-room-input" type="text" maxlength="2000" placeholder="発言、またはダイスコマンド" autocomplete="off">
+            <button type="button" id="sr-send" class="session-room-send">送信</button>
+          </div>
+          <p id="sr-closed-note" class="session-room-closed-note" hidden>この部屋は終了済みです（読み取り専用）</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="sr-scenes-modal" class="modal">
+    <div class="modal-content session-room-modal">
+      <h3>シーン一覧</h3>
+      <div id="sr-scenes-list" class="session-room-scenes-list"></div>
+      <div id="sr-scenes-create" class="session-room-scenes-create">
+        <input type="text" id="sr-scene-new-name" class="form-control" maxlength="80" placeholder="新しいシーン名">
+        <button type="button" id="sr-scene-add" class="btn-primary">追加</button>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close-modal>閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="sr-close-modal" class="modal">
+    <div class="modal-content session-room-modal">
+      <h3>部屋を閉じますか？</h3>
+      <p>閉じると再開できません。終了後は読み取り専用になります。</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close-modal>キャンセル</button>
+        <button type="button" id="sr-close-confirm" class="btn-primary">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="sr-document-modal" class="modal">
+    <div class="modal-content session-room-modal">
+      <h3 id="sr-document-title">資料</h3>
+      <p id="sr-document-meta" class="u-muted"></p>
+      <div id="sr-document-body" class="session-room-document-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close-modal>閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="sr-status-modal" class="modal">
+    <div class="modal-content session-room-modal">
+      <h3 id="sr-status-title">ステータス</h3>
+      <div id="sr-status-rows" class="session-room-status-rows"></div>
+      <p class="session-room-status-note">部屋内のみ変更（シートへは書き戻さない）</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close-modal>閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <input type="file" id="sr-scene-image-input" accept="image/png,image/jpeg,image/webp" hidden>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../js/init-supabase.js"></script>
+  <script src="../js/site-config.js"></script>
+  <script src="../js/utils.js"></script>
+  <script src="../js/session-room-api.js"></script>
+  <script src="../js/session-room-chat.js"></script>
+  <script src="../js/session-room.js"></script>
+</body>
+</html>

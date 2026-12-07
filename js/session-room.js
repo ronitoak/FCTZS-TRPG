@@ -1,0 +1,1048 @@
+"use strict";
+
+/**
+ * セッションルーム画面本体（Issue #9）。
+ */
+(() => {
+  const LAYOUT_KEY = "fctzs_session_room_chat_layout_v1";
+  const MOBILE_MQ = "(max-width: 767px)";
+  const DEFAULT_LAYOUT = Object.freeze({
+    side: "right",
+    width: 360,
+    heightRatio: 0.78,
+    minimized: false
+  });
+
+  const state = {
+    runId: null,
+    playerId: null,
+    playerName: null,
+    snapshot: null,
+    charactersById: new Map(),
+    myCharacterIds: [],
+    scenarioSystem: "",
+    messages: [],
+    unread: 0,
+    writable: false,
+    isGm: false,
+    roomId: null,
+    subscription: null,
+    selectedSpeaker: null,
+    npcName: "",
+    imageInputSceneId: null,
+    layout: { ...DEFAULT_LAYOUT }
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function isMobile() {
+    return window.matchMedia(MOBILE_MQ).matches;
+  }
+
+  function loadLayout() {
+    try {
+      const raw = localStorage.getItem(LAYOUT_KEY);
+      if (!raw) return { ...DEFAULT_LAYOUT };
+      const parsed = JSON.parse(raw);
+      const side = parsed.side === "left" ? "left" : "right";
+      const width = Math.min(560, Math.max(320, Number(parsed.width) || DEFAULT_LAYOUT.width));
+      const heightRatio = Math.min(1, Math.max(0.4, Number(parsed.heightRatio) || DEFAULT_LAYOUT.heightRatio));
+      return {
+        side,
+        width,
+        heightRatio,
+        minimized: Boolean(parsed.minimized)
+      };
+    } catch (_) {
+      return { ...DEFAULT_LAYOUT };
+    }
+  }
+
+  function saveLayout() {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout));
+    } catch (_) { /* ignore quota */ }
+  }
+
+  function showGate(message, actionsHtml = "") {
+    const gate = $("sr-gate");
+    const app = $("sr-app");
+    if (app) app.hidden = true;
+    if (gate) gate.hidden = false;
+    if ($("sr-gate-message")) $("sr-gate-message").textContent = message;
+    if ($("sr-gate-actions")) $("sr-gate-actions").innerHTML = actionsHtml;
+  }
+
+  function showApp() {
+    if ($("sr-gate")) $("sr-gate").hidden = true;
+    if ($("sr-app")) $("sr-app").hidden = false;
+  }
+
+  function backHref() {
+    return `../sessions/detail.html?id=${encodeURIComponent(state.runId || "")}`;
+  }
+
+  function applyHeader() {
+    const run = state.snapshot?.run || {};
+    const title = run.title || state.runId || "卓";
+    const systemLabel = Utils.systemDisplayName(state.scenarioSystem) || state.scenarioSystem || "";
+    const titleEl = $("sr-run-title");
+    if (titleEl) {
+      const text = systemLabel ? `卓名：${title}（${systemLabel}）` : `卓名：${title}`;
+      titleEl.textContent = text;
+      titleEl.title = text;
+    }
+    const back = $("sr-back");
+    if (back) back.href = backHref();
+
+    const scenesBtn = $("sr-scenes-btn");
+    if (scenesBtn) scenesBtn.hidden = !state.isGm;
+
+    const settingsWrap = $("sr-settings-wrap");
+    if (settingsWrap) settingsWrap.hidden = !(state.isGm && state.writable);
+
+    const sheet = $("sr-tool-char");
+    if (sheet) {
+      const charId = resolveActiveCharacterId();
+      if (charId) {
+        sheet.hidden = false;
+        sheet.href = `../character/detail.html?id=${encodeURIComponent(charId)}`;
+      } else {
+        sheet.hidden = true;
+      }
+    }
+  }
+
+  function resolveActiveCharacterId() {
+    if (state.selectedSpeaker && state.selectedSpeaker.startsWith("char:")) {
+      return state.selectedSpeaker.slice(5);
+    }
+    return state.myCharacterIds[0] || null;
+  }
+
+  function currentScene() {
+    return state.snapshot?.current_scene || null;
+  }
+
+  function applySceneBackground() {
+    const scene = currentScene();
+    const sceneEl = $("sr-scene");
+    const nameEl = $("sr-scene-name");
+    const errEl = $("sr-scene-error");
+    if (!sceneEl) return;
+
+    if (state.isGm && nameEl) {
+      nameEl.hidden = false;
+      nameEl.textContent = scene?.name || "（シーンなし）";
+    } else if (nameEl) {
+      nameEl.hidden = true;
+      nameEl.textContent = "";
+    }
+
+    const url = scene?.image_url || null;
+    if (!url) {
+      sceneEl.style.backgroundImage = "";
+      if (errEl) errEl.hidden = true;
+      return;
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      sceneEl.style.backgroundImage = `url("${url.replace(/"/g, '\\"')}")`;
+      if (errEl) errEl.hidden = true;
+    };
+    img.onerror = () => {
+      sceneEl.style.backgroundImage = "";
+      if (errEl) errEl.hidden = false;
+    };
+    img.src = url;
+  }
+
+  function groupStatusesByCharacter() {
+    const map = new Map();
+    for (const row of state.snapshot?.statuses || []) {
+      const cid = row?.character_id != null ? String(row.character_id) : "";
+      if (!cid) continue;
+      if (!map.has(cid)) map.set(cid, []);
+      map.get(cid).push(row);
+    }
+    for (const rows of map.values()) {
+      rows.sort((a, b) => Number(a.sort_order) - Number(b.sort_order) || String(a.label).localeCompare(String(b.label), "ja"));
+    }
+    return map;
+  }
+
+  function formatStatusSummary(rows) {
+    return (rows || []).map((row) => {
+      const label = Utils.escapeHtml(row.label);
+      if (row.max_value == null) {
+        return `${label} <b>${Utils.escapeHtml(String(row.value))}</b>`;
+      }
+      return `${label} <b>${Utils.escapeHtml(String(row.value))}/${Utils.escapeHtml(String(row.max_value))}</b>`;
+    }).join("　");
+  }
+
+  function canEditCharacter(characterId) {
+    if (!state.writable) return false;
+    if (state.isGm) return true;
+    return state.myCharacterIds.includes(String(characterId));
+  }
+
+  function renderCast() {
+    const cast = $("sr-cast");
+    if (!cast) return;
+    const byChar = groupStatusesByCharacter();
+    const ids = [...byChar.keys()];
+    const mine = ids.filter((id) => state.myCharacterIds.includes(id));
+    const others = ids.filter((id) => !state.myCharacterIds.includes(id));
+    const ordered = [...others, ...mine];
+
+    if (ordered.length === 0) {
+      cast.innerHTML = "";
+      return;
+    }
+
+    cast.innerHTML = ordered.map((cid) => {
+      const character = state.charactersById.get(cid);
+      const name = character?.name || "？";
+      const initial = Array.from(name)[0] || "?";
+      const image = Utils.getCharacterImagePath(cid, character?.image_url);
+      const isSelf = state.myCharacterIds.includes(cid);
+      const summary = formatStatusSummary(byChar.get(cid));
+      return `<button type="button" class="session-room-cast-member${isSelf ? " is-self" : ""}" data-character-id="${Utils.escapeHtml(cid)}" title="${Utils.escapeHtml(name)}">
+        <span class="session-room-cast-icon" style="background-image:url('${Utils.escapeHtml(image)}')">${character?.image_url ? "" : Utils.escapeHtml(initial)}</span>
+        <span class="session-room-cast-status">${summary}</span>
+      </button>`;
+    }).join("");
+  }
+
+  function openStatusModal(characterId) {
+    const byChar = groupStatusesByCharacter();
+    const rows = byChar.get(String(characterId)) || [];
+    const character = state.charactersById.get(String(characterId));
+    const editable = canEditCharacter(characterId);
+    $("sr-status-title").textContent = `${character?.name || "キャラ"}のステータス`;
+    $("sr-status-rows").innerHTML = rows.map((row) => {
+      const maxPart = row.max_value == null ? "" : ` / ${Utils.escapeHtml(String(row.max_value))}`;
+      if (!editable) {
+        return `<div class="session-room-status-row"><span>${Utils.escapeHtml(row.label)}</span><span>${Utils.escapeHtml(String(row.value))}${maxPart}</span></div>`;
+      }
+      return `<div class="session-room-status-row" data-label="${Utils.escapeHtml(row.label)}">
+        <span>${Utils.escapeHtml(row.label)}</span>
+        <span class="session-room-status-controls">
+          <button type="button" class="session-room-status-btn" data-delta="-1" aria-label="減らす">−</button>
+          <input type="number" class="session-room-status-input" value="${Utils.escapeHtml(String(row.value))}">
+          <span>${maxPart}</span>
+          <button type="button" class="session-room-status-btn" data-delta="1" aria-label="増やす">＋</button>
+        </span>
+      </div>`;
+    }).join("") || `<p class="u-muted">ステータスがありません</p>`;
+
+    const modal = $("sr-status-modal");
+    modal.dataset.characterId = String(characterId);
+    modal.showModal();
+  }
+
+  async function sendStatusValue(characterId, label, value) {
+    const previous = (state.snapshot?.statuses || []).find(
+      (row) => String(row.character_id) === String(characterId) && String(row.label) === String(label)
+    );
+    try {
+      const res = await SessionRoomApi.patchStatus(state.roomId, characterId, label, value);
+      if (res?.status) {
+        const list = state.snapshot.statuses || [];
+        const idx = list.findIndex(
+          (row) => String(row.character_id) === String(characterId) && String(row.label) === String(label)
+        );
+        if (idx >= 0) list[idx] = { ...list[idx], ...res.status };
+        else list.push(res.status);
+        state.snapshot.statuses = list;
+        renderCast();
+      }
+    } catch (err) {
+      console.error(err);
+      Utils.showToast("ステータスの更新に失敗しました", "error");
+      if (previous) {
+        const input = document.querySelector(
+          `#sr-status-rows .session-room-status-row[data-label="${CSS.escape(label)}"] .session-room-status-input`
+        );
+        if (input) input.value = String(previous.value);
+      }
+    }
+  }
+
+  function applyWritableUi() {
+    const closed = !state.writable;
+    document.body.classList.toggle("session-room-readonly", closed);
+    if ($("sr-chat-input-row")) $("sr-chat-input-row").hidden = closed;
+    if ($("sr-palette")) $("sr-palette").hidden = closed || !$("sr-palette").dataset.hasItems;
+    if ($("sr-closed-note")) $("sr-closed-note").hidden = !closed;
+    if ($("sr-settings-wrap")) $("sr-settings-wrap").hidden = !(state.isGm && state.writable);
+    if ($("sr-scenes-create")) $("sr-scenes-create").hidden = closed || !state.isGm;
+    if ($("sr-secret-wrap")) $("sr-secret-wrap").hidden = !(state.isGm && state.writable);
+  }
+
+  function renderChatLog({ stickToBottom = true } = {}) {
+    const log = $("sr-chat-log");
+    if (!log) return;
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    if (!state.messages.length) {
+      log.innerHTML = `<p class="session-room-empty-log">まだ発言がありません</p>`;
+    } else {
+      log.innerHTML = state.messages.map((msg) => SessionRoomChat.renderMessageHtml(msg, {
+        isGm: state.isGm,
+        myPlayerId: state.playerId
+      })).join("");
+    }
+    const loadOlder = $("sr-load-older");
+    if (loadOlder) {
+      loadOlder.hidden = state.messages.length === 0;
+    }
+    if (stickToBottom || nearBottom) {
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  function applyChatLayout() {
+    const chat = $("sr-chat");
+    if (!chat) return;
+    chat.classList.toggle("is-minimized", Boolean(state.layout.minimized));
+    chat.classList.toggle("is-left", state.layout.side === "left");
+    chat.classList.toggle("is-right", state.layout.side !== "left");
+    const sideBtn = $("sr-chat-side");
+    if (sideBtn) sideBtn.textContent = state.layout.side === "left" ? "右へ" : "左へ";
+    const minBtn = $("sr-chat-minimize");
+    if (minBtn) minBtn.textContent = state.layout.minimized ? "展開" : "最小化";
+
+    if (isMobile()) {
+      chat.style.width = "";
+      chat.style.height = "";
+      return;
+    }
+
+    chat.style.width = `${state.layout.width}px`;
+    const main = document.querySelector(".session-room-main");
+    const mainH = main ? main.clientHeight : window.innerHeight - 48;
+    let height = Math.round(mainH * state.layout.heightRatio);
+    const minH = Math.round(mainH * 0.4);
+    const maxH = mainH - 8;
+    height = Math.min(maxH, Math.max(minH, height));
+    if (state.layout.side === "left") {
+      const cast = $("sr-cast");
+      const castH = cast ? cast.offsetHeight + 24 : 120;
+      height = Math.min(height, Math.max(minH, mainH - castH));
+    }
+    if (!state.layout.minimized) chat.style.height = `${height}px`;
+    else chat.style.height = "";
+  }
+
+  function updateUnreadBadge() {
+    const badge = $("sr-unread-badge");
+    if (!badge) return;
+    if (state.layout.minimized && state.unread > 0 && !isMobile()) {
+      badge.hidden = false;
+      badge.textContent = String(state.unread);
+    } else {
+      badge.hidden = true;
+      state.unread = 0;
+    }
+  }
+
+  function fillSpeakerSelect() {
+    const select = $("sr-speaker");
+    if (!select) return;
+    const options = [];
+    options.push(`<option value="narration">地の文</option>`);
+    if (state.isGm) {
+      options.push(`<option value="npc">NPC名…</option>`);
+    }
+    const preferred = state.myCharacterIds.length
+      ? state.myCharacterIds
+      : [...state.charactersById.keys()];
+    const seen = new Set();
+    for (const id of preferred) {
+      const c = state.charactersById.get(id);
+      if (!c) continue;
+      seen.add(id);
+      options.push(`<option value="char:${Utils.escapeHtml(id)}">${Utils.escapeHtml(c.name || id)}</option>`);
+    }
+    for (const [id, c] of state.charactersById) {
+      if (seen.has(id)) continue;
+      options.push(`<option value="char:${Utils.escapeHtml(id)}">${Utils.escapeHtml(c.name || id)}</option>`);
+    }
+    select.innerHTML = options.join("");
+
+    let initial = "narration";
+    if (state.myCharacterIds.length === 1) initial = `char:${state.myCharacterIds[0]}`;
+    else if (state.myCharacterIds.length > 1) initial = `char:${state.myCharacterIds[0]}`;
+    else if (!state.isGm && state.playerName) {
+      // キャラなし PL はプレイヤー名で発言（セレクトは地の文のまま、送信時に playerName）
+      initial = "narration";
+    }
+    select.value = state.selectedSpeaker && [...select.options].some((o) => o.value === state.selectedSpeaker)
+      ? state.selectedSpeaker
+      : initial;
+    state.selectedSpeaker = select.value;
+    syncNpcUi();
+  }
+
+  function syncNpcUi() {
+    const npc = $("sr-npc-name");
+    if (!npc) return;
+    const show = state.selectedSpeaker === "npc";
+    npc.hidden = !show;
+    if (show) npc.value = state.npcName || "";
+  }
+
+  function resolveSpeakerPayload() {
+    const select = $("sr-speaker");
+    const value = select?.value || "narration";
+    if (value === "npc") {
+      const name = ($("sr-npc-name")?.value || state.npcName || "").trim() || "NPC";
+      state.npcName = name;
+      return { senderCharacterId: null, speakerLabel: name };
+    }
+    if (value.startsWith("char:")) {
+      const id = value.slice(5);
+      const c = state.charactersById.get(id);
+      return { senderCharacterId: id, speakerLabel: c?.name || "キャラ" };
+    }
+    // 地の文。キャラなし PL はプレイヤー名
+    if (!state.isGm && state.myCharacterIds.length === 0 && state.playerName) {
+      return { senderCharacterId: null, speakerLabel: state.playerName };
+    }
+    return { senderCharacterId: null, speakerLabel: "地の文" };
+  }
+
+  async function refreshPalette() {
+    const palette = $("sr-palette");
+    if (!palette) return;
+    if (!state.writable) {
+      palette.hidden = true;
+      palette.dataset.hasItems = "";
+      return;
+    }
+    const charId = resolveActiveCharacterId();
+    if (!charId) {
+      palette.innerHTML = "";
+      palette.hidden = true;
+      palette.dataset.hasItems = "";
+      return;
+    }
+    try {
+      const commands = await SessionRoomChat.loadPaletteCommands(charId);
+      if (!commands.length) {
+        palette.innerHTML = "";
+        palette.hidden = true;
+        palette.dataset.hasItems = "";
+        return;
+      }
+      palette.dataset.hasItems = "1";
+      palette.hidden = false;
+      palette.innerHTML = commands.slice(0, 40).map((cmd) => {
+        const short = cmd.length > 28 ? `${cmd.slice(0, 26)}…` : cmd;
+        return `<button type="button" class="session-room-palette-btn" data-command="${Utils.escapeHtml(cmd)}" title="${Utils.escapeHtml(cmd)}">${Utils.escapeHtml(short)}</button>`;
+      }).join("");
+    } catch (err) {
+      console.warn("palette load failed", err);
+      palette.innerHTML = "";
+      palette.hidden = true;
+    }
+  }
+
+  async function sendCurrentInput() {
+    if (!state.writable) return;
+    const input = $("sr-input");
+    const text = (input?.value || "").trim();
+    if (!text) return;
+    if (text.length > SessionRoomChat.CHAT_BODY_MAX) {
+      Utils.showToast(`本文は${SessionRoomChat.CHAT_BODY_MAX}字以内にしてください`, "error");
+      return;
+    }
+    const speaker = resolveSpeakerPayload();
+    const secret = Boolean($("sr-secret")?.checked) && state.isGm;
+    const sendBtn = $("sr-send");
+    if (sendBtn) sendBtn.disabled = true;
+    try {
+      if (SessionRoomChat.looksLikeDiceCommand(text)) {
+        await SessionRoomApi.postDice(state.roomId, {
+          command: text,
+          secret,
+          senderCharacterId: speaker.senderCharacterId,
+          speakerLabel: speaker.speakerLabel
+        });
+      } else {
+        await SessionRoomApi.postChat(state.roomId, {
+          body: text,
+          senderCharacterId: speaker.senderCharacterId,
+          speakerLabel: speaker.speakerLabel
+        });
+      }
+      if (input) input.value = "";
+      if ($("sr-secret")) $("sr-secret").checked = false;
+      await pullNewMessages();
+    } catch (err) {
+      console.error(err);
+      const parsed = SessionRoomApi.parseApiError(err);
+      Utils.showToast(parsed.detail || parsed.error || "送信に失敗しました", "error");
+    } finally {
+      if (sendBtn) sendBtn.disabled = false;
+    }
+  }
+
+  async function pullNewMessages() {
+    if (!state.roomId) return;
+    const lastSeq = state.messages.reduce((max, m) => Math.max(max, Number(m.seq) || 0), 0);
+    try {
+      const res = await SessionRoomApi.fetchMessages(state.roomId, {
+        afterSeq: lastSeq > 0 ? lastSeq : null,
+        latest: lastSeq <= 0,
+        limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT,
+        includeSystem: !state.writable && String(state.snapshot?.room?.status) === "closed"
+      });
+      const incoming = Array.isArray(res?.messages) ? res.messages : [];
+      if (!incoming.length) return;
+      const beforeCount = state.messages.length;
+      state.messages = SessionRoomChat.mergeMessages(state.messages, incoming);
+      renderChatLog();
+      if (state.layout.minimized && !isMobile() && state.messages.length > beforeCount) {
+        state.unread += state.messages.length - beforeCount;
+        updateUnreadBadge();
+      }
+    } catch (err) {
+      console.warn("message pull failed", err);
+    }
+  }
+
+  async function loadOlderMessages() {
+    if (!state.messages.length) return;
+    const minSeq = Math.min(...state.messages.map((m) => Number(m.seq) || 0));
+    if (!Number.isFinite(minSeq) || minSeq <= 1) {
+      Utils.showToast("これより前のログはありません", "info");
+      return;
+    }
+    try {
+      const res = await SessionRoomApi.fetchMessages(state.roomId, {
+        beforeSeq: minSeq,
+        limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT,
+        includeSystem: String(state.snapshot?.room?.status) === "closed"
+      });
+      const incoming = Array.isArray(res?.messages) ? res.messages : [];
+      if (!incoming.length) {
+        Utils.showToast("これより前のログはありません", "info");
+        return;
+      }
+      const log = $("sr-chat-log");
+      const prevHeight = log ? log.scrollHeight : 0;
+      state.messages = SessionRoomChat.mergeMessages(state.messages, incoming);
+      renderChatLog({ stickToBottom: false });
+      if (log) log.scrollTop = log.scrollHeight - prevHeight;
+    } catch (err) {
+      console.error(err);
+      Utils.showToast("過去ログの取得に失敗しました", "error");
+    }
+  }
+
+  async function reloadSnapshot({ preferEnsure = false } = {}) {
+    let snap;
+    try {
+      if (preferEnsure) {
+        snap = await SessionRoomApi.ensureRoom(state.runId, {
+          limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT
+        });
+      } else {
+        try {
+          snap = await SessionRoomApi.getRoom(state.runId, {
+            limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT
+          });
+        } catch (err) {
+          const parsed = SessionRoomApi.parseApiError(err);
+          if (parsed.status === 404) {
+            snap = await SessionRoomApi.ensureRoom(state.runId, {
+              limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT
+            });
+          } else {
+            throw err;
+          }
+        }
+      }
+    } catch (err) {
+      const parsed = SessionRoomApi.parseApiError(err);
+      if (parsed.status === 403) {
+        showGate(
+          "参加者だけが部屋に入れます。",
+          `<a class="btn-primary" href="${backHref()}">卓詳細へ戻る</a>`
+        );
+        return false;
+      }
+      if (parsed.status === 409) {
+        showGate(
+          "終了済みの卓には部屋がありません（ログなし）。",
+          `<a class="btn-primary" href="${backHref()}">卓詳細へ戻る</a>`
+        );
+        return false;
+      }
+      throw err;
+    }
+
+    state.snapshot = snap;
+    state.roomId = snap?.room?.id || null;
+    state.isGm = Boolean(snap?.is_gm);
+    state.writable = Boolean(snap?.writable);
+    state.messages = Array.isArray(snap?.messages) ? snap.messages.slice() : [];
+    return true;
+  }
+
+  async function loadSupportingData() {
+    const runs = await Utils.apiGet(`runs?id=${encodeURIComponent(state.runId)}`).catch(() => []);
+    const run = Array.isArray(runs) ? runs[0] : null;
+    const characterIds = Array.isArray(run?.characters)
+      ? run.characters.map(String)
+      : [...new Set((state.snapshot?.statuses || []).map((s) => String(s.character_id)).filter(Boolean))];
+
+    // スナップショットに残る削除済みキャラも列に出すため statuses 側の ID も拾う
+    for (const row of state.snapshot?.statuses || []) {
+      if (row?.character_id) characterIds.push(String(row.character_id));
+    }
+    const uniqueIds = [...new Set(characterIds)];
+
+    let characters = [];
+    if (uniqueIds.length) {
+      characters = await Utils.apiGet(
+        `characters?ids=${encodeURIComponent(uniqueIds.join(","))}`
+      ).catch(() => []);
+    }
+    state.charactersById = new Map(
+      (Array.isArray(characters) ? characters : []).map((c) => [String(c.id), c])
+    );
+    state.myCharacterIds = (Array.isArray(characters) ? characters : [])
+      .filter((c) => String(c.player_id) === String(state.playerId))
+      .map((c) => String(c.id));
+
+    if (run?.scenario_id) {
+      const scenarios = await Utils.apiGet(
+        `scenarios?id=${encodeURIComponent(run.scenario_id)}`
+      ).catch(() => []);
+      const scenario = Array.isArray(scenarios) ? scenarios[0] : null;
+      state.scenarioSystem = scenario?.system || "";
+    } else {
+      state.scenarioSystem = "";
+    }
+
+    // ensure/get の run に title が薄い場合に備える
+    if (run && state.snapshot?.run) {
+      state.snapshot.run = {
+        ...state.snapshot.run,
+        title: run.title || state.snapshot.run.title,
+        status: run.status || state.snapshot.run.status,
+        gm_id: run.gm_id || state.snapshot.run.gm_id
+      };
+    }
+  }
+
+  function startRealtime() {
+    if (state.subscription) {
+      state.subscription.unsubscribe();
+      state.subscription = null;
+    }
+    if (!state.roomId) return;
+    state.subscription = SessionRoomApi.subscribeRoom(state.roomId, {
+      async onRoom() {
+        const ok = await reloadSnapshot({ preferEnsure: false });
+        if (!ok) return;
+        await loadSupportingData();
+        applyHeader();
+        applySceneBackground();
+        applyWritableUi();
+        renderCast();
+        renderChatLog();
+      },
+      async onMessage() {
+        await pullNewMessages();
+      },
+      async onStatus() {
+        try {
+          const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
+          if (snap?.statuses) {
+            state.snapshot.statuses = snap.statuses;
+            state.snapshot.writable = snap.writable;
+            state.writable = Boolean(snap.writable);
+            renderCast();
+            applyWritableUi();
+          }
+        } catch (err) {
+          console.warn("status refresh failed", err);
+        }
+      }
+    });
+  }
+
+  async function renderScenesModal() {
+    if (!state.isGm) return;
+    const list = $("sr-scenes-list");
+    if (!list) return;
+    list.innerHTML = `<p class="u-muted">読み込み中…</p>`;
+    try {
+      const res = await SessionRoomApi.listScenes(state.roomId);
+      const scenes = Array.isArray(res?.scenes) ? res.scenes : [];
+      const currentId = String(state.snapshot?.room?.current_scene_id || "");
+      if (!scenes.length) {
+        list.innerHTML = `<p class="u-muted">シーンがありません</p>`;
+        return;
+      }
+      list.innerHTML = scenes
+        .slice()
+        .sort((a, b) => Number(a.sort_order) - Number(b.sort_order))
+        .map((scene) => {
+          const isCurrent = String(scene.id) === currentId;
+          const disabled = !state.writable ? "disabled" : "";
+          return `<div class="session-room-scene-row${isCurrent ? " is-current" : ""}" data-scene-id="${Utils.escapeHtml(scene.id)}">
+            <div class="session-room-scene-row-main">
+              <strong>${Utils.escapeHtml(scene.name || "（無題）")}</strong>
+              ${isCurrent ? '<span class="session-room-scene-current">現在</span>' : ""}
+              ${scene.image_url ? '<span class="u-muted">画像あり</span>' : '<span class="u-muted">画像なし</span>'}
+            </div>
+            <div class="session-room-scene-row-actions">
+              <button type="button" data-action="switch" ${disabled || isCurrent ? "disabled" : ""}>切替</button>
+              <button type="button" data-action="rename" ${disabled}>名称</button>
+              <button type="button" data-action="upload" ${disabled}>画像</button>
+              <button type="button" data-action="clear-image" ${disabled || !scene.image_key ? "disabled" : ""}>画像解除</button>
+              <button type="button" data-action="up" ${disabled}>↑</button>
+              <button type="button" data-action="down" ${disabled}>↓</button>
+              <button type="button" data-action="delete" ${disabled}>削除</button>
+            </div>
+          </div>`;
+        }).join("");
+    } catch (err) {
+      console.error(err);
+      list.innerHTML = `<p class="u-muted">シーン一覧の取得に失敗しました</p>`;
+    }
+  }
+
+  function bindUi() {
+    document.addEventListener("click", async (e) => {
+      const t = e.target;
+
+      if (t.closest("[data-close-modal]")) {
+        t.closest("dialog")?.close();
+        return;
+      }
+
+      if (t.id === "sr-tools-btn" || t.closest("#sr-tools-btn")) {
+        const menu = $("sr-tools-menu");
+        const open = menu?.hidden;
+        closeMenus();
+        if (menu) menu.hidden = !open;
+        return;
+      }
+      if (t.id === "sr-settings-btn" || t.closest("#sr-settings-btn")) {
+        const menu = $("sr-settings-menu");
+        const open = menu?.hidden;
+        closeMenus();
+        if (menu) menu.hidden = !open;
+        return;
+      }
+      if (!t.closest(".session-room-menu-wrap")) closeMenus();
+
+      if (t.id === "sr-close-room-btn") {
+        closeMenus();
+        $("sr-close-modal")?.showModal();
+        return;
+      }
+      if (t.id === "sr-close-confirm") {
+        try {
+          await SessionRoomApi.closeRoom(state.roomId);
+          $("sr-close-modal")?.close();
+          Utils.showToast("部屋を閉じました", "success");
+          await reloadSnapshot();
+          applyHeader();
+          applyWritableUi();
+          renderCast();
+          renderChatLog();
+        } catch (err) {
+          console.error(err);
+          Utils.showToast("部屋を閉じられませんでした", "error");
+        }
+        return;
+      }
+
+      if (t.id === "sr-scenes-btn") {
+        $("sr-scenes-modal")?.showModal();
+        await renderScenesModal();
+        return;
+      }
+
+      if (t.id === "sr-scene-add") {
+        const name = ($("sr-scene-new-name")?.value || "").trim();
+        if (!name) {
+          Utils.showToast("シーン名を入力してください", "error");
+          return;
+        }
+        try {
+          await SessionRoomApi.createScene(state.roomId, name);
+          if ($("sr-scene-new-name")) $("sr-scene-new-name").value = "";
+          await renderScenesModal();
+        } catch (err) {
+          console.error(err);
+          Utils.showToast("シーンの追加に失敗しました", "error");
+        }
+        return;
+      }
+
+      const sceneRow = t.closest?.(".session-room-scene-row");
+      if (sceneRow && t.matches("button[data-action]")) {
+        const sceneId = sceneRow.dataset.sceneId;
+        const action = t.getAttribute("data-action");
+        try {
+          if (action === "switch") {
+            await SessionRoomApi.switchScene(state.roomId, sceneId);
+            await reloadSnapshot();
+            applySceneBackground();
+            applyHeader();
+            await renderScenesModal();
+          } else if (action === "rename") {
+            const next = prompt("新しいシーン名", sceneRow.querySelector("strong")?.textContent || "");
+            if (next == null) return;
+            const name = next.trim();
+            if (!name) return;
+            await SessionRoomApi.patchScene(sceneId, { name });
+            await renderScenesModal();
+            if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
+              await reloadSnapshot();
+              applySceneBackground();
+            }
+          } else if (action === "upload") {
+            state.imageInputSceneId = sceneId;
+            $("sr-scene-image-input")?.click();
+          } else if (action === "clear-image") {
+            await SessionRoomApi.clearSceneImage({ roomId: state.roomId, sceneId });
+            await renderScenesModal();
+            if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
+              await reloadSnapshot();
+              applySceneBackground();
+            }
+          } else if (action === "delete") {
+            if (!confirm("このシーンを削除しますか？")) return;
+            await SessionRoomApi.deleteScene(sceneId);
+            await reloadSnapshot();
+            applySceneBackground();
+            await renderScenesModal();
+          } else if (action === "up" || action === "down") {
+            const res = await SessionRoomApi.listScenes(state.roomId);
+            const scenes = (res?.scenes || []).slice().sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+            const idx = scenes.findIndex((s) => String(s.id) === String(sceneId));
+            const swapIdx = action === "up" ? idx - 1 : idx + 1;
+            if (idx < 0 || swapIdx < 0 || swapIdx >= scenes.length) return;
+            const a = scenes[idx];
+            const b = scenes[swapIdx];
+            await SessionRoomApi.patchScene(a.id, { sort_order: Number(b.sort_order) });
+            await SessionRoomApi.patchScene(b.id, { sort_order: Number(a.sort_order) });
+            await renderScenesModal();
+          }
+        } catch (err) {
+          console.error(err);
+          Utils.showToast("シーン操作に失敗しました", "error");
+        }
+        return;
+      }
+
+      const castMember = t.closest?.(".session-room-cast-member");
+      if (castMember) {
+        openStatusModal(castMember.dataset.characterId);
+        return;
+      }
+
+      if (t.id === "sr-chat-side") {
+        state.layout.side = state.layout.side === "left" ? "right" : "left";
+        saveLayout();
+        applyChatLayout();
+        return;
+      }
+      if (t.id === "sr-chat-minimize") {
+        state.layout.minimized = !state.layout.minimized;
+        if (!state.layout.minimized) state.unread = 0;
+        saveLayout();
+        applyChatLayout();
+        updateUnreadBadge();
+        return;
+      }
+      if (t.id === "sr-send") {
+        await sendCurrentInput();
+        return;
+      }
+      if (t.id === "sr-load-older") {
+        await loadOlderMessages();
+        return;
+      }
+
+      const paletteBtn = t.closest?.(".session-room-palette-btn");
+      if (paletteBtn) {
+        const cmd = paletteBtn.getAttribute("data-command") || "";
+        if ($("sr-input")) $("sr-input").value = cmd;
+        $("sr-input")?.focus();
+        return;
+      }
+
+      const docCard = t.closest?.(".session-room-doc-card");
+      if (docCard) {
+        try {
+          const doc = await SessionRoomApi.fetchDocument(docCard.dataset.messageId);
+          $("sr-document-title").textContent = doc?.title || "資料";
+          $("sr-document-meta").textContent = docCard.querySelector(".session-room-doc-by")?.textContent || "";
+          $("sr-document-body").innerHTML = Utils.renderMultilineText(doc?.body || "");
+          $("sr-document-modal")?.showModal();
+        } catch (err) {
+          console.error(err);
+          Utils.showToast("資料の取得に失敗しました", "error");
+        }
+        return;
+      }
+
+      const statusBtn = t.closest?.(".session-room-status-btn");
+      if (statusBtn) {
+        const row = statusBtn.closest(".session-room-status-row");
+        const input = row?.querySelector(".session-room-status-input");
+        const delta = Number(statusBtn.getAttribute("data-delta") || 0);
+        const current = Number(input?.value);
+        if (!row || !input || !Number.isFinite(current)) return;
+        const next = current + delta;
+        input.value = String(next);
+        const characterId = $("sr-status-modal")?.dataset.characterId;
+        await sendStatusValue(characterId, row.dataset.label, next);
+        return;
+      }
+    });
+
+    $("sr-speaker")?.addEventListener("change", async () => {
+      state.selectedSpeaker = $("sr-speaker").value;
+      syncNpcUi();
+      applyHeader();
+      await refreshPalette();
+    });
+
+    $("sr-npc-name")?.addEventListener("change", () => {
+      state.npcName = $("sr-npc-name").value.trim();
+    });
+
+    $("sr-input")?.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        await sendCurrentInput();
+      }
+    });
+
+    $("sr-status-rows")?.addEventListener("change", async (e) => {
+      const input = e.target.closest?.(".session-room-status-input");
+      if (!input) return;
+      const row = input.closest(".session-room-status-row");
+      const characterId = $("sr-status-modal")?.dataset.characterId;
+      const value = Number(input.value);
+      if (!row || !characterId || !Number.isFinite(value)) return;
+      await sendStatusValue(characterId, row.dataset.label, value);
+    });
+
+    $("sr-scene-image-input")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      const sceneId = state.imageInputSceneId;
+      e.target.value = "";
+      if (!file || !sceneId) return;
+      const result = await SessionRoomApi.uploadSceneImage(file, {
+        roomId: state.roomId,
+        sceneId
+      });
+      if (!result) {
+        Utils.showToast("画像のアップロードに失敗しました", "error");
+        return;
+      }
+      Utils.showToast("シーン画像を更新しました", "success");
+      await renderScenesModal();
+      if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
+        await reloadSnapshot();
+        applySceneBackground();
+      }
+    });
+
+    // リサイズ監視（CSS resize）
+    const chat = $("sr-chat");
+    if (chat && typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => {
+        if (isMobile() || state.layout.minimized) return;
+        const width = chat.offsetWidth;
+        const main = document.querySelector(".session-room-main");
+        const mainH = main ? main.clientHeight : 1;
+        const heightRatio = chat.offsetHeight / Math.max(mainH, 1);
+        state.layout.width = Math.min(560, Math.max(320, width));
+        state.layout.heightRatio = Math.min(1, Math.max(0.4, heightRatio));
+        saveLayout();
+      });
+      ro.observe(chat);
+    }
+
+    window.addEventListener("resize", () => applyChatLayout());
+  }
+
+  function closeMenus() {
+    if ($("sr-tools-menu")) $("sr-tools-menu").hidden = true;
+    if ($("sr-settings-menu")) $("sr-settings-menu").hidden = true;
+  }
+
+  async function boot() {
+    await Utils.initAuthAndHeader("common-nav", "../");
+    state.runId = Utils.getQueryParam("run_id");
+    state.layout = loadLayout();
+    bindUi();
+
+    if (!state.runId) {
+      showGate("run_id が指定されていません。", `<a class="btn-primary" href="../sessions/index.html">卓一覧へ</a>`);
+      return;
+    }
+
+    const ctx = await Utils.getCurrentUserPlayerContext({ loadProfile: false });
+    if (!ctx.session) {
+      showGate(
+        "部屋を開くには Discord ログインが必要です。",
+        `<button type="button" class="btn-primary" id="sr-login">ログイン</button>`
+      );
+      $("sr-login")?.addEventListener("click", () => Utils.loginWithDiscord());
+      return;
+    }
+    if (!ctx.player?.player_id) {
+      showGate(
+        "名簿連携が必要です。ホームで自分の名前を連携してください。",
+        `<a class="btn-primary" href="../index.html">ホームで連携する</a>
+         <a class="btn-secondary" href="${backHref()}">卓詳細へ戻る</a>`
+      );
+      return;
+    }
+    state.playerId = String(ctx.player.player_id);
+    state.playerName = ctx.player.player_name || null;
+
+    try {
+      const ok = await reloadSnapshot({ preferEnsure: true });
+      if (!ok) return;
+      await loadSupportingData();
+      showApp();
+      applyHeader();
+      applySceneBackground();
+      fillSpeakerSelect();
+      applyWritableUi();
+      renderCast();
+      renderChatLog();
+      applyChatLayout();
+      await refreshPalette();
+      startRealtime();
+    } catch (err) {
+      console.error(err);
+      showGate(
+        "部屋の読み込みに失敗しました。",
+        `<button type="button" class="btn-primary" id="sr-retry">再試行</button>
+         <a class="btn-secondary" href="${backHref()}">卓詳細へ戻る</a>`
+      );
+      $("sr-retry")?.addEventListener("click", () => location.reload());
+    }
+  }
+
+  Utils.domReady(boot);
+})();

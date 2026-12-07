@@ -3214,10 +3214,23 @@ async function handleGet(request, env, url) {
       const roomId = url.searchParams.get("room_id");
       if (!roomId) return jsonErr("room_id required", 400);
       const afterSeq = Number(url.searchParams.get("after_seq") || 0);
+      const beforeSeqParam = url.searchParams.get("before_seq");
+      const beforeSeq = beforeSeqParam != null && beforeSeqParam !== ""
+        ? Number(beforeSeqParam)
+        : null;
+      const latestFlag = ["1", "true", "yes"].includes(
+        String(url.searchParams.get("latest") || "").toLowerCase()
+      );
       const limit = Number(url.searchParams.get("limit") || 200);
       const includeSystemFlag = ["1", "true", "yes"].includes(
         String(url.searchParams.get("include_system") || "").toLowerCase()
       );
+      if (afterSeq > 0 && beforeSeq != null && Number.isFinite(beforeSeq) && beforeSeq > 0) {
+        return jsonErr("after_seq and before_seq are mutually exclusive", 400);
+      }
+      if (afterSeq > 0 && latestFlag) {
+        return jsonErr("after_seq and latest are mutually exclusive", 400);
+      }
       const tables = sessionRoomTables();
       const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
@@ -3229,8 +3242,13 @@ async function handleGet(request, env, url) {
       if (includeSystemFlag && !includeSystem) {
         return jsonErr("include_system only allowed when room is closed", 400);
       }
+      // 初期表示・遡及は latest / before_seq。前方追従は after_seq（Issue #9 §6.5）
+      const latest = latestFlag
+        || (afterSeq <= 0 && !(beforeSeq != null && Number.isFinite(beforeSeq) && beforeSeq > 0));
       const messagesResult = await SessionRoomApi.fetchMessages(sbServiceFetch, env, tables, gate.room.id, {
         afterSeq,
+        beforeSeq,
+        latest,
         limit,
         includeSystem
       });

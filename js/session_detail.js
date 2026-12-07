@@ -132,6 +132,7 @@ async function main() {
       ${buildSessionLogHtml(runSessions, currentUserDiscordId)}
     `;
 
+    await renderSessionRoomEntry(run, playersById);
     renderCompletionGuide(runSessions, run);
 
     setFormInitialValues();
@@ -691,11 +692,60 @@ function buildSessionHeaderHtml(run, statusClass, statusJa) {
     </header>
     <div class="detail-next-actions" aria-label="次の操作">
       <span class="detail-next-actions-label">次にやること</span>
+      <span id="session-room-entry" class="session-room-entry"></span>
       <a class="btn-primary" href="#add-session-record">セッション記録を追加</a>
       <button type="button" id="btn-open-run-edit" class="btn-secondary">卓情報を編集</button>
       ${!run.discord_channel_id && run.scenario_id ? '<button type="button" id="btn-create-discord-channel" class="btn-secondary">Discordチャンネルを作成</button>' : ""}
     </div>
   `;
+}
+
+/**
+ * Issue #9: 準備中／進行中は GM・PL に「部屋を開く」、終了後は参加者に「ログを見る」。
+ * 本格ログ画面は #11。closed 時も同じ部屋 URL で読み取り専用表示する。
+ */
+async function renderSessionRoomEntry(run, playersById) {
+  const mount = document.getElementById("session-room-entry");
+  if (!mount || !run?.id) return;
+
+  let ctx = { session: null, player: null };
+  try {
+    ctx = await Utils.getCurrentUserPlayerContext({
+      players: [...playersById.values()],
+      loadProfile: false
+    });
+  } catch (err) {
+    console.warn("部屋入口の本人解決に失敗:", err);
+  }
+
+  const playerId = ctx.player?.player_id != null ? String(ctx.player.player_id) : "";
+  if (!playerId) {
+    mount.innerHTML = "";
+    return;
+  }
+
+  const memberIds = new Set(
+    (Array.isArray(run.player_ids) ? run.player_ids : []).map(String)
+  );
+  const isGm = String(run.gm_id || "") === playerId;
+  const isPl = memberIds.has(playerId);
+  if (!isGm && !isPl) {
+    mount.innerHTML = "";
+    return;
+  }
+
+  const roomUrl = `../tools/session-room.html?run_id=${encodeURIComponent(run.id)}`;
+  const status = String(run.status || "");
+  if (status === "planning" || status === "active") {
+    mount.innerHTML = `<a class="btn-primary" href="${roomUrl}">部屋を開く</a>`;
+    return;
+  }
+  if (status === "done") {
+    // #11 本格ログの前段: 同 URL で closed 読み取り（部屋が無ければ部屋側が案内）
+    mount.innerHTML = `<a class="btn-secondary" href="${roomUrl}">ログを見る</a>`;
+    return;
+  }
+  mount.innerHTML = "";
 }
 
 function buildSessionTopHtml(run, scenario, coverPath, fallback, gmName, plNames, upcoming, lastDone, runChars) {

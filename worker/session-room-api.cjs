@@ -444,19 +444,48 @@ async function fetchStatuses(sbServiceFetch, env, tables, roomId) {
   return { statuses: parseRows(text) };
 }
 
+/**
+ * メッセージ取得。
+ * - afterSeq > 0: 前方（seq 昇順、after より後）
+ * - beforeSeq > 0: 過去方向（seq 降順で取得し昇順に並べ替え）
+ * - latest=true（または after/before 未指定）: 最新 N 件（降順取得→昇順）
+ * Issue #9 §6.5。
+ */
 async function fetchMessages(sbServiceFetch, env, tables, roomId, {
   afterSeq = 0,
+  beforeSeq = null,
+  latest = false,
   limit = 200,
   includeSystem = false
 } = {}) {
   const capped = Math.min(Math.max(Number(limit) || 200, 1), 500);
   const after = Math.max(Number(afterSeq) || 0, 0);
-  let path = `/rest/v1/${tables.sessionMessages}?select=*&room_id=eq.${encodeURIComponent(roomId)}&order=seq.asc&limit=${capped}`;
-  if (after > 0) path += `&seq=gt.${after}`;
+  const beforeRaw = beforeSeq != null ? Number(beforeSeq) : NaN;
+  const before = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : null;
+  // 優先順: before_seq（過去）> after_seq（前方）> latest（最新N）> 先頭から昇順
+  const useBefore = before != null;
+  const useAfter = !useBefore && after > 0;
+  const useLatest = !useBefore && !useAfter && Boolean(latest);
+
+  let path = `/rest/v1/${tables.sessionMessages}?select=*&room_id=eq.${encodeURIComponent(roomId)}&limit=${capped}`;
   if (!includeSystem) path += `&kind=neq.system`;
+
+  if (useBefore) {
+    path += `&order=seq.desc&seq=lt.${before}`;
+  } else if (useLatest) {
+    path += `&order=seq.desc`;
+  } else {
+    path += `&order=seq.asc`;
+    if (useAfter) path += `&seq=gt.${after}`;
+  }
+
   const { res, text } = await sbServiceFetch(env, path);
   if (!res.ok) return { error: { status: res.status, detail: text }, messages: [] };
-  return { messages: parseRows(text) };
+  const rows = parseRows(text);
+  if (useBefore || useLatest) {
+    rows.sort((a, b) => Number(a.seq) - Number(b.seq));
+  }
+  return { messages: rows };
 }
 
 async function fetchSecretsForMessages(sbServiceFetch, env, tables, messageIds) {
@@ -975,6 +1004,8 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   memberIds,
   includeMessages = true,
   afterSeq = 0,
+  beforeSeq = null,
+  latest = true,
   messageLimit = 200,
   includeSystem = false,
   r2PublicUrl = null
@@ -999,6 +1030,8 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   if (includeMessages) {
     const messagesResult = await fetchMessages(sbServiceFetch, env, tables, room.id, {
       afterSeq,
+      beforeSeq,
+      latest,
       limit: messageLimit,
       includeSystem: allowSystem
     });

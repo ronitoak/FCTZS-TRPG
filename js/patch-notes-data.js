@@ -14,6 +14,12 @@ window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
     type: "feature",
+    title: "セッションルーム画面を追加した",
+    detail: "tools/session-room から卓の部屋を開ける。フローティングチャット・ステータスアイコン・シーン切替／画像・サーバー側ダイス・Realtime 同期に対応。卓詳細の「部屋を開く／ログを見る」から入る。正気度パレットは CC<={SAN}。"
+  },
+  {
+    date: "2026-12-07",
+    type: "feature",
     title: "セッションルームのシーン背景を R2 にアップロードできるようにした",
     detail: "POST/DELETE /api/session-scenes/image で GM が open 中の部屋に PNG/JPEG/WebP（圧縮後 10MB）を保存する。キーは scenes/ 配下、スナップショットは image_url を返す。部屋画面の選択 UI は後続チケット。"
   },

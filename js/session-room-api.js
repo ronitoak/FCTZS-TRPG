@@ -1,0 +1,201 @@
+"use strict";
+
+/**
+ * セッションルーム API / Realtime 集約（Issue #9）。
+ * エンドポイント文字列はここに閉じ、画面本体へ散らさない。
+ */
+(() => {
+  const INITIAL_MESSAGE_LIMIT = 80;
+  const REALTIME_TABLES = Object.freeze([
+    "session_rooms",
+    "session_messages",
+    "session_room_statuses"
+  ]);
+
+  function parseApiError(err) {
+    const text = err && err.message != null ? String(err.message) : String(err || "");
+    const jsonMatch = text.match(/\{[\s\S]*\}$/);
+    if (jsonMatch) {
+      try {
+        const body = JSON.parse(jsonMatch[0]);
+        return {
+          status: Number(text.slice(0, 3)) || 0,
+          error: body.error || body.message || text,
+          detail: body.detail || body.reason || null,
+          reason: body.reason || null,
+          raw: body
+        };
+      } catch (_) { /* fallthrough */ }
+    }
+    return { status: Number(text.slice(0, 3)) || 0, error: text, detail: null, reason: null, raw: null };
+  }
+
+  async function ensureRoom(runId, { limit = INITIAL_MESSAGE_LIMIT } = {}) {
+    return Utils.apiPost("session-rooms/ensure", { run_id: runId, limit });
+  }
+
+  async function getRoom(runId, { limit = INITIAL_MESSAGE_LIMIT } = {}) {
+    return Utils.apiGet(
+      `session-rooms?run_id=${encodeURIComponent(runId)}&limit=${encodeURIComponent(limit)}`
+    );
+  }
+
+  async function closeRoom(roomId) {
+    return Utils.apiPost("session-rooms/close", { room_id: roomId });
+  }
+
+  async function listScenes(roomId) {
+    return Utils.apiGet(`session-scenes?room_id=${encodeURIComponent(roomId)}`);
+  }
+
+  async function createScene(roomId, name, sortOrder = null) {
+    const payload = { room_id: roomId, name };
+    if (sortOrder != null) payload.sort_order = sortOrder;
+    return Utils.apiPost("session-scenes", payload);
+  }
+
+  async function patchScene(sceneId, patch) {
+    return Utils.apiPatch("session-scenes", patch, `id=${encodeURIComponent(sceneId)}`);
+  }
+
+  async function deleteScene(sceneId) {
+    return Utils.apiDelete(`session-scenes?id=${encodeURIComponent(sceneId)}`);
+  }
+
+  async function switchScene(roomId, sceneId) {
+    return Utils.apiPost("session-rooms/switch-scene", { room_id: roomId, scene_id: sceneId });
+  }
+
+  async function uploadSceneImage(file, { roomId, sceneId }) {
+    return Utils.uploadSessionSceneImage(file, { roomId, sceneId });
+  }
+
+  async function clearSceneImage({ roomId, sceneId }) {
+    return Utils.deleteSessionSceneImage({ roomId, sceneId });
+  }
+
+  async function fetchMessages(roomId, {
+    afterSeq = null,
+    beforeSeq = null,
+    latest = false,
+    limit = INITIAL_MESSAGE_LIMIT,
+    includeSystem = false
+  } = {}) {
+    const params = new URLSearchParams();
+    params.set("room_id", roomId);
+    params.set("limit", String(limit));
+    if (afterSeq != null && Number(afterSeq) > 0) params.set("after_seq", String(afterSeq));
+    if (beforeSeq != null && Number(beforeSeq) > 0) params.set("before_seq", String(beforeSeq));
+    if (latest) params.set("latest", "1");
+    if (includeSystem) params.set("include_system", "1");
+    return Utils.apiGet(`session-messages?${params.toString()}`);
+  }
+
+  async function postChat(roomId, {
+    body,
+    senderCharacterId = null,
+    speakerLabel = null
+  }) {
+    return Utils.apiPost("session-messages", {
+      room_id: roomId,
+      kind: "chat",
+      body,
+      sender_character_id: senderCharacterId,
+      speaker_label: speakerLabel
+    });
+  }
+
+  async function postDice(roomId, {
+    command,
+    secret = false,
+    senderCharacterId = null,
+    speakerLabel = null
+  }) {
+    return Utils.apiPost("session-dice-rolls", {
+      room_id: roomId,
+      command,
+      secret: Boolean(secret),
+      sender_character_id: senderCharacterId,
+      speaker_label: speakerLabel
+    });
+  }
+
+  async function fetchDocument(messageId) {
+    return Utils.apiGet(
+      `session-message-documents?message_id=${encodeURIComponent(messageId)}`
+    );
+  }
+
+  async function patchStatus(roomId, characterId, label, value) {
+    return Utils.apiPatch("session-room-statuses", {
+      room_id: roomId,
+      character_id: characterId,
+      label,
+      value
+    });
+  }
+
+  /**
+   * Realtime 購読。payload は最小限なので、呼び出し側で再取得する。
+   * @returns {{ unsubscribe: () => void }}
+   */
+  function subscribeRoom(roomId, handlers = {}) {
+    if (!window.supabase?.channel) {
+      return { unsubscribe() {} };
+    }
+    const filter = `room_id=eq.${roomId}`;
+    const channel = window.supabase.channel(`session-room:${roomId}`);
+
+    channel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "session_rooms", filter: `id=eq.${roomId}` },
+      (payload) => handlers.onRoom?.(payload)
+    );
+    channel.on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "session_messages", filter },
+      (payload) => handlers.onMessage?.(payload)
+    );
+    channel.on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "session_room_statuses", filter },
+      (payload) => handlers.onStatus?.(payload)
+    );
+
+    channel.subscribe((status) => {
+      if (handlers.onSubscribeStatus) handlers.onSubscribeStatus(status);
+    });
+
+    return {
+      unsubscribe() {
+        try {
+          window.supabase.removeChannel(channel);
+        } catch (err) {
+          console.warn("Realtime unsubscribe failed", err);
+        }
+      }
+    };
+  }
+
+  window.SessionRoomApi = Object.freeze({
+    INITIAL_MESSAGE_LIMIT,
+    REALTIME_TABLES,
+    parseApiError,
+    ensureRoom,
+    getRoom,
+    closeRoom,
+    listScenes,
+    createScene,
+    patchScene,
+    deleteScene,
+    switchScene,
+    uploadSceneImage,
+    clearSceneImage,
+    fetchMessages,
+    postChat,
+    postDice,
+    fetchDocument,
+    patchStatus,
+    subscribeRoom
+  });
+})();

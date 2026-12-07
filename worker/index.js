@@ -57,6 +57,7 @@ const SUPABASE_TABLES = Object.freeze({
   characters: "characters",
   characterScenarios: "character_scenarios",
   characterAttributes: "character_attributes",
+  characterStatusParams: "character_status_params",
   characterSkills: "character_skills",
   characterLastSession: "character_last_session",
   characterSkillList: "character_skill_list",
@@ -137,6 +138,7 @@ const PATCH_ALLOWED_RESOURCES = Object.freeze([
   SUPABASE_TABLES.characters,
   SUPABASE_TABLES.scenarios,
   SUPABASE_TABLES.characterAttributes,
+  SUPABASE_TABLES.characterStatusParams,
   SUPABASE_TABLES.characterSkills,
   SUPABASE_TABLES.recruitments,
   SUPABASE_TABLES.recruitmentApplicants,
@@ -149,6 +151,7 @@ const DELETE_ALLOWED_RESOURCES = Object.freeze([
   SUPABASE_TABLES.characters,
   SUPABASE_TABLES.scenarios,
   SUPABASE_TABLES.characterAttributes,
+  SUPABASE_TABLES.characterStatusParams,
   SUPABASE_TABLES.characterSkills,
   SUPABASE_TABLES.recruitments,
   SUPABASE_TABLES.recruitmentApplicants
@@ -158,6 +161,7 @@ const UPSERT_ENDPOINTS = Object.freeze({
   "/api/character_skills": `/rest/v1/${SUPABASE_TABLES.characterSkills}`,
   "/api/character_scenarios": `/rest/v1/${SUPABASE_TABLES.characterScenarios}`,
   "/api/character_attributes": `/rest/v1/${SUPABASE_TABLES.characterAttributes}`,
+  "/api/character_status_params": `/rest/v1/${SUPABASE_TABLES.characterStatusParams}`,
   "/api/player_availability": `/rest/v1/${SUPABASE_TABLES.playerAvailability}`
 });
 
@@ -3078,6 +3082,20 @@ async function handleGet(request, env, url) {
       return proxyJson(res, text);
     }
 
+    // 汎用ステータス／パラメータ（Issue #6）。kind+sort_order 順で返す。
+    if (request.method === "GET" && url.pathname === "/api/character_status_params") {
+      const charId = url.searchParams.get("character_id");
+      if (!charId) {
+        return jsonErr("character_id required", 400);
+      }
+      const { res, text } = await sbFetch(
+        env,
+        request,
+        `/rest/v1/${SUPABASE_TABLES.characterStatusParams}?character_id=eq.${encodeURIComponent(charId)}&order=kind.asc,sort_order.asc`
+      );
+      return proxyJson(res, text);
+    }
+
     // ---- Posts (なりきりチャット) ----
     if (request.method === "GET" && url.pathname === "/api/posts") {
       // 最新の50件を取得
@@ -3800,7 +3818,7 @@ async function handlePost(request, env, ctx, url) {
       if (!authUser?.id || !callerPlayerId) {
         return jsonErr("Player mapping required", 403);
       }
-      const { character, attributes, skills } = body;
+      const { character, attributes, skills, status_params: statusParams } = body;
       const ownerPlayerId = character?.player_id != null ? String(character.player_id).trim() : "";
       if (!ownerPlayerId) {
         return jsonErr("player_id required", 400);
@@ -3857,6 +3875,45 @@ async function handlePost(request, env, ctx, url) {
         );
         if (!skillRes.ok) {
           console.warn("キャラクター技能の保存に失敗:", skillText);
+        }
+      }
+      // 登録時に計算した汎用ステータス／パラメータを永続化する（Issue #6）。
+      if (Array.isArray(statusParams) && statusParams.length > 0) {
+        const statusRows = statusParams
+          .map((row, index) => {
+            const kind = row?.kind === "status" || row?.kind === "param" ? row.kind : null;
+            const label = row?.label != null ? String(row.label).trim() : "";
+            if (!kind || !label) return null;
+            const value = Number.isFinite(Number(row?.value)) ? Math.trunc(Number(row.value)) : 0;
+            const maxRaw = row?.max_value;
+            const maxValue = kind === "status" && maxRaw != null && String(maxRaw).trim() !== ""
+              && Number.isFinite(Number(maxRaw))
+              ? Math.trunc(Number(maxRaw))
+              : null;
+            return {
+              character_id: newCharId,
+              kind,
+              label,
+              value,
+              max_value: maxValue,
+              sort_order: Number.isFinite(Number(row?.sort_order)) ? Math.trunc(Number(row.sort_order)) : index,
+              user_id: authUser.id
+            };
+          })
+          .filter(Boolean);
+        if (statusRows.length > 0) {
+          const { res: spRes, text: spText } = await sbServiceFetch(
+            env,
+            `/rest/v1/${SUPABASE_TABLES.characterStatusParams}`,
+            {
+              method: "POST",
+              headers: { Prefer: "return=minimal" },
+              body: statusRows
+            }
+          );
+          if (!spRes.ok) {
+            console.warn("キャラクター status/params の保存に失敗:", spText);
+          }
         }
       }
 

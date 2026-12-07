@@ -53,6 +53,18 @@ value_emotion,USER-DEFINED,YES,感情データ用（エモクロアTRPG等に対
 updated_at,timestamptz,NO,更新日時
 user_id,uuid,YES,所有者 Auth UUID
 
+character_status_params テーブル（汎用ステータス／パラメータ・Issue #6）
+カラム名,データ型,Nullable,説明
+id,uuid,NO,主キー
+character_id,text,NO,親 characters.id
+kind,text,NO,"status | param"
+label,text,NO,自由ラベル（HP 等をスキーマに固定しない）
+value,integer,NO,現在値（status）または値（param）
+max_value,integer,YES,最大値（status のみ。param は NULL）
+sort_order,integer,NO,表示順
+user_id,uuid,YES,作成者 Auth UUID
+共存方針: ステータス／パラメータの正本は本テーブル。character_attributes は技能・感情・旧フォールバック用に残し、パラメータ保存時は既知能力キーを attributes へも同期する。登録時にシステム別レジストリで計算して保存し、既存キャラは初回表示時に遅延移行する。
+
 character_skills テーブル（習得技能値）
 カラム名,データ型,Nullable,説明
 character_id,text,NO,キャラクターID（複合主キー）

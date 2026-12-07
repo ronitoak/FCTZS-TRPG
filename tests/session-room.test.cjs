@@ -622,7 +622,6 @@ test("Issue #38: ヘッダーメニューの hidden が display に負けない"
   assert.match(html, /id="sr-tools-menu" class="session-room-dropdown" hidden/);
   assert.match(html, /id="sr-settings-menu" class="session-room-dropdown" hidden/);
   assert.match(html, /id="sr-settings-wrap" hidden/);
-  assert.match(html, /id="sr-tool-char"[^>]*hidden/);
   assert.match(html, /id="sr-app" class="session-room-app" hidden/);
   assert.match(html, /id="sr-log-filter-wrap" class="session-room-log-filter" hidden/);
   assert.match(html, /id="sr-palette" class="session-room-palette" hidden/);
@@ -658,6 +657,61 @@ test("Issue #38: ヘッダーメニューの hidden が display に負けない"
   assert.match(roomSource, /settingsWrap\) settingsWrap\.hidden = state\.logMode \|\| !\(state\.isGm && state\.writable\)/);
   assert.doesNotMatch(roomSource, /sr-tools-menu[\s\S]{0,120}\.style\.display/);
   assert.doesNotMatch(roomSource, /sr-settings-menu[\s\S]{0,120}\.style\.display/);
+});
+
+test("Issue #42: ツールメニューは卓の全キャラのシートへ飛ぶ", () => {
+  const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+
+  assert.match(html, /id="sr-tool-board" href="\.\/session-board\.html" target="_blank" rel="noopener">セッションボード<\/a>/);
+  assert.match(html, /id="sr-tool-map" href="\.\/map-maker\.html" target="_blank" rel="noopener">マップ作成<\/a>/);
+  assert.doesNotMatch(html, /自分のキャラシート/);
+  assert.doesNotMatch(html, /id="sr-tool-char"/);
+  assert.doesNotMatch(roomSource, /自分のキャラシート/);
+
+  const renderStart = roomSource.indexOf("function renderToolCharacterLinks()");
+  const renderEnd = roomSource.indexOf("function resolveActiveCharacterId()");
+  assert.ok(renderStart >= 0 && renderEnd > renderStart);
+  const renderFn = roomSource.slice(renderStart, renderEnd);
+  assert.match(renderFn, /SessionRoomChat\.listRunCharacterSheetLinks\(\s*state\.runCharacterIds/);
+  assert.match(renderFn, /if \(!links\.length\) return/);
+  assert.match(renderFn, /anchor\.target = link\.target/);
+  assert.doesNotMatch(renderFn, /isGm|myCharacterIds|selectedSpeaker/);
+
+  const loadStart = roomSource.indexOf("async function loadSupportingData()");
+  const loadEnd = roomSource.indexOf("function startRealtime()");
+  assert.ok(loadStart >= 0 && loadEnd > loadStart);
+  const loadFn = roomSource.slice(loadStart, loadEnd);
+  assert.match(loadFn, /const fromRun = Array\.isArray\(run\?\.characters\)/);
+  assert.match(loadFn, /listRunCharacterSheetLinks\(run\.characters/);
+  assert.match(loadFn, /state\.runCharacterIds = fromRun/);
+  assert.doesNotMatch(loadFn, /runCharacterIds[\s\S]{0,240}isGm/);
+
+  const names = new Map([
+    ["c1", { name: "アリス" }],
+    ["c2", { name: "ボブ" }],
+    ["gone", { name: "削除済み" }]
+  ]);
+  const links = SessionRoomChat.listRunCharacterSheetLinks(
+    ["c2", "c1", "c2", " ", null],
+    names
+  );
+  assert.deepEqual(links.map((link) => link.id), ["c2", "c1"]);
+  assert.deepEqual(links.map((link) => link.label), ["ボブ", "アリス"]);
+  assert.equal(links[0].href, "../character/detail.html?id=c2");
+  assert.equal(links[0].target, "_blank");
+  assert.equal(links[0].rel, "noopener");
+  assert.equal(links.some((link) => link.id === "gone" || link.label === "削除済み"), false);
+  assert.equal(SessionRoomChat.listRunCharacterSheetLinks([], names).length, 0);
+  assert.equal(SessionRoomChat.listRunCharacterSheetLinks(null, names).length, 0);
+
+  const unnamed = SessionRoomChat.listRunCharacterSheetLinks(["a/b"], new Map());
+  assert.equal(unnamed[0].label, "a/b");
+  assert.equal(unnamed[0].href, "../character/detail.html?id=a%2Fb");
+
+  const asGm = SessionRoomChat.listRunCharacterSheetLinks(["c1", "c2"], names);
+  const asPl = SessionRoomChat.listRunCharacterSheetLinks(["c1", "c2"], names);
+  assert.deepEqual(asGm, asPl);
 });
 
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {

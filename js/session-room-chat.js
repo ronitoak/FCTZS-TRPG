@@ -287,6 +287,37 @@
     return options;
   }
 
+  /**
+   * ツールメニュー用（Issue #42）。
+   * 卓の run_characters に載っているキャラだけを、キャラシート（別タブ）へのリンクにする。
+   * 0件なら空配列（一覧自体を出さない）。渡された ID 以外（NPC 名、statuses にだけ残るキャラ）は含めない。
+   * GM / PL では分岐しない。並びは引数の順（空と重複は除く）。
+   */
+  function listRunCharacterSheetLinks(characterIds, nameById) {
+    const ids = Array.isArray(characterIds) ? characterIds : [];
+    const seen = new Set();
+    const links = [];
+    for (const raw of ids) {
+      if (raw == null) continue;
+      const id = String(raw).trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      let row = null;
+      if (nameById instanceof Map) row = nameById.get(id);
+      else if (nameById && typeof nameById === "object") row = nameById[id];
+      const name = typeof row === "string" ? row : row?.name;
+      const label = name != null ? String(name).trim() : "";
+      links.push({
+        id,
+        label: label || id,
+        href: `../character/detail.html?id=${encodeURIComponent(id)}`,
+        target: "_blank",
+        rel: "noopener"
+      });
+    }
+    return links;
+  }
+
   function buildCocPaletteCommands(character, {
     skills = [],
     statusParams = [],
@@ -333,6 +364,7 @@
     renderMessagesHtml,
     mergeMessages,
     buildSpeakerOptions,
+    listRunCharacterSheetLinks,
     buildCocPaletteCommands,
     loadPaletteCommands
   });

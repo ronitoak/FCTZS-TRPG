@@ -51,17 +51,53 @@
     }
   }
 
-  function renderMessageHtml(message, { isGm = false, myPlayerId = null } = {}) {
+  /**
+   * ログ行の時刻。日付境界では M/D を添える（Issue #11）。
+   */
+  function formatMessageTime(iso, { showDate = false } = {}) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    const hh = String(date.getHours()).padStart(2, "0");
+    const mm = String(date.getMinutes()).padStart(2, "0");
+    if (!showDate) return `${hh}:${mm}`;
+    return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`;
+  }
+
+  function messageDayKey(iso) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  }
+
+  function timeHtml(message, { showTime = false, showDate = false } = {}) {
+    if (!showTime) return "";
+    const label = formatMessageTime(message?.created_at, { showDate });
+    if (!label) return "";
+    return `<time class="session-room-line-time" datetime="${Utils.escapeHtml(String(message.created_at || ""))}">${Utils.escapeHtml(label)}</time>`;
+  }
+
+  function renderMessageHtml(message, {
+    isGm = false,
+    myPlayerId = null,
+    showTime = false,
+    showDate = false
+  } = {}) {
     const kind = String(message?.kind || "");
     const speaker = message?.speaker_label != null ? String(message.speaker_label) : "";
     const isNarration = !speaker || speaker === "地の文";
     const nameClass = isNarration || kind === "document" ? "is-gm" : "is-pl";
     const mine = myPlayerId && String(message?.sender_player_id || "") === String(myPlayerId);
+    const stamp = timeHtml(message, { showTime, showDate });
 
     if (kind === "chat") {
       const body = Utils.renderMultilineText(message.body || "");
       return `<div class="session-room-line${mine ? " is-mine" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
-        <span class="session-room-line-name ${nameClass}">${Utils.escapeHtml(speaker || "地の文")}</span>
+        <div class="session-room-line-meta">
+          <span class="session-room-line-name ${nameClass}">${Utils.escapeHtml(speaker || "地の文")}</span>
+          ${stamp}
+        </div>
         <div class="session-room-line-body">${body}</div>
       </div>`;
     }
@@ -79,7 +115,10 @@
         resultHtml = `<div class="session-room-line-dice">${Utils.escapeHtml(formatDiceResult(message.dice_result))}</div>`;
       }
       return `<div class="session-room-line${mine ? " is-mine" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
-        <span class="session-room-line-name ${nameClass}">${Utils.escapeHtml(speaker || "地の文")}</span>
+        <div class="session-room-line-meta">
+          <span class="session-room-line-name ${nameClass}">${Utils.escapeHtml(speaker || "地の文")}</span>
+          ${stamp}
+        </div>
         <div class="session-room-line-cmd">${cmd}</div>
         ${resultHtml}
       </div>`;
@@ -88,14 +127,38 @@
     if (kind === "document") {
       const title = Utils.escapeHtml(message.title || "資料");
       return `<button type="button" class="session-room-doc-card" data-message-id="${Utils.escapeHtml(String(message.id))}" data-seq="${Utils.escapeHtml(String(message.seq))}">
-        <span class="session-room-doc-badge">資料</span>
-        <span class="session-room-doc-title">${title}</span>
+        <div class="session-room-line-meta">
+          <span class="session-room-doc-badge">資料</span>
+          <span class="session-room-doc-title">${title}</span>
+          ${stamp}
+        </div>
         <span class="session-room-doc-by">${Utils.escapeHtml(speaker || "")}</span>
       </button>`;
     }
 
-    // system は進行中に来ない前提。念のため非表示。
+    if (kind === "system") {
+      // ログ閲覧専用の場面切替目印（進行中チャットには出さない）
+      return `<div class="session-room-line is-system" data-seq="${Utils.escapeHtml(String(message.seq))}">
+        <div class="session-room-line-system">${Utils.escapeHtml(message.body || "")}</div>
+        ${stamp}
+      </div>`;
+    }
+
     return "";
+  }
+
+  /**
+   * 連続行の日付境界を見て時刻 HTML 用の showDate を決める。
+   */
+  function renderMessagesHtml(messages, options = {}) {
+    const list = Array.isArray(messages) ? messages : [];
+    let prevDay = "";
+    return list.map((msg) => {
+      const day = messageDayKey(msg?.created_at);
+      const showDate = Boolean(options.showTime) && day && day !== prevDay;
+      if (day) prevDay = day;
+      return renderMessageHtml(msg, { ...options, showDate });
+    }).join("");
   }
 
   function mergeMessages(existing, incoming) {
@@ -200,7 +263,10 @@
     CHAT_BODY_MAX,
     looksLikeDiceCommand,
     formatDiceResult,
+    formatMessageTime,
+    messageDayKey,
     renderMessageHtml,
+    renderMessagesHtml,
     mergeMessages,
     buildCocPaletteCommands,
     loadPaletteCommands

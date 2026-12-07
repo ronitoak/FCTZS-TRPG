@@ -6,6 +6,9 @@
  */
 (() => {
   const INITIAL_MESSAGE_LIMIT = 80;
+  /** Issue #11: ログ閲覧の1回取得件数（Worker 上限キャップに合わせる） */
+  const LOG_MESSAGE_LIMIT = 500;
+  const DICE_FILTER_KINDS = Object.freeze(["dice", "secret_dice"]);
   const REALTIME_TABLES = Object.freeze([
     "session_rooms",
     "session_messages",
@@ -78,16 +81,22 @@
     afterSeq = null,
     beforeSeq = null,
     latest = false,
+    fromStart = false,
     limit = INITIAL_MESSAGE_LIMIT,
-    includeSystem = false
+    includeSystem = false,
+    kinds = null
   } = {}) {
     const params = new URLSearchParams();
     params.set("room_id", roomId);
     params.set("limit", String(limit));
     if (afterSeq != null && Number(afterSeq) > 0) params.set("after_seq", String(afterSeq));
     if (beforeSeq != null && Number(beforeSeq) > 0) params.set("before_seq", String(beforeSeq));
-    if (latest) params.set("latest", "1");
+    if (fromStart) params.set("latest", "0");
+    else if (latest) params.set("latest", "1");
     if (includeSystem) params.set("include_system", "1");
+    if (Array.isArray(kinds) && kinds.length) {
+      params.set("kinds", kinds.join(","));
+    }
     return Utils.apiGet(`session-messages?${params.toString()}`);
   }
 
@@ -179,6 +188,8 @@
 
   window.SessionRoomApi = Object.freeze({
     INITIAL_MESSAGE_LIMIT,
+    LOG_MESSAGE_LIMIT,
+    DICE_FILTER_KINDS,
     REALTIME_TABLES,
     parseApiError,
     ensureRoom,

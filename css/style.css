@@ -4752,7 +4752,8 @@ body.session-room-page {
   min-height: 0;
 }
 
-.session-room-load-older {
+.session-room-load-older,
+.session-room-load-more {
   flex: 0 0 auto;
   margin: 6px 10px 0;
   background: #372c54;
@@ -4762,6 +4763,36 @@ body.session-room-page {
   padding: 4px 8px;
   font-size: 12px;
   cursor: pointer;
+}
+
+.session-room-load-more {
+  margin: 0 10px 8px;
+}
+
+.session-room-status-badge {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #5a4c8a;
+  color: #eee;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.session-room-log-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+  font-size: 12px;
+  color: #c9c2dd;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.session-room-log-mode .session-room-chat-head {
+  background: #241c42;
 }
 
 .session-room-chat-log {
@@ -4779,12 +4810,38 @@ body.session-room-page {
 }
 
 .session-room-line { margin-bottom: 8px; }
+.session-room-line-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .session-room-line-name { font-weight: bold; color: #a8e6a1; }
 .session-room-line-name.is-gm { color: #ffb3c2; }
+.session-room-line-time {
+  margin-left: auto;
+  font-size: 11px;
+  color: #8f82b8;
+  font-variant-numeric: tabular-nums;
+}
 .session-room-line-body { color: #ddd6f5; white-space: pre-wrap; word-break: break-word; }
 .session-room-line-cmd,
 .session-room-line-dice { color: #ffe9a8; word-break: break-word; }
 .session-room-line-secret { color: #c9c2dd; font-style: italic; }
+.session-room-line.is-system {
+  text-align: center;
+  margin: 14px 0;
+  color: #9d8fd0;
+}
+.session-room-line-system {
+  font-size: 12px;
+  color: #9d8fd0;
+}
+.session-room-line.is-system .session-room-line-time {
+  display: block;
+  margin: 2px auto 0;
+  float: none;
+}
 
 .session-room-doc-card {
   display: block;

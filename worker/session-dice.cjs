@@ -86,6 +86,38 @@ function resolveEdition({ scenarioSystem = null, characterSystem = null } = {}) 
   return fail(DICE_ERROR.EDITION_UNRESOLVED, "CoC edition could not be resolved");
 }
 
+/**
+ * ラベル全体が【】の1組で包まれているか。
+ * 先頭の【が末尾の】まで閉じるときだけ true。途中で閉じる【A】【B】は false。
+ * 表示側 js/session-room-chat.js の isWholeDiceLabelWrapped と同じ判定。
+ */
+function isWholeLabelWrapped(label) {
+  const text = label != null ? String(label) : "";
+  if (text.length < 2 || text[0] !== "【" || text[text.length - 1] !== "】") return false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "【") {
+      depth += 1;
+    } else if (ch === "】") {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && i !== text.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
+/**
+ * 保存用ラベル。全体を包む【】が1組あるときだけ外側を外す。
+ * 括弧なし、または括弧が途中だけにあるラベルはそのまま。
+ */
+function unwrapStoredDiceLabel(label) {
+  const text = label != null ? String(label) : "";
+  if (!isWholeLabelWrapped(text)) return text;
+  return text.slice(1, -1);
+}
+
 /** 最初の半角／全角スペースで本体とラベルに分割 */
 function splitCommandAndLabel(raw) {
   const text = raw != null ? String(raw) : "";
@@ -93,7 +125,7 @@ function splitCommandAndLabel(raw) {
   if (!match) return { body: "", label: "" };
   return {
     body: match[1] || "",
-    label: match[2] != null ? String(match[2]) : ""
+    label: unwrapStoredDiceLabel(match[2] != null ? String(match[2]) : "")
   };
 }
 

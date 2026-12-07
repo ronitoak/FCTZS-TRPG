@@ -444,8 +444,25 @@ test("Issue #31 M-1: 汎用ダイス結果が [object Object] にならない", 
     outcome: "hard",
     label: "目星"
   });
-  assert.match(hard, /ハード/);
+  assert.equal(hard, "1d100<=60 【目星】 ＞ 25 ＞ ハード");
   assert.doesNotMatch(hard, /ハード成功/);
+
+  const legacy = SessionRoomChat.formatDiceResult({
+    type: "coc_check",
+    target: 60,
+    roll: 25,
+    outcome: "hard",
+    label: "【目星】"
+  });
+  assert.equal(legacy, "1d100<=60 【目星】 ＞ 25 ＞ ハード");
+
+  const legacyGeneric = SessionRoomChat.formatDiceResult({
+    type: "generic",
+    label: "【ダメージ判定】",
+    total: 6,
+    terms: [{ sign: 1, dice: { count: 1, sides: 6, rolls: [6] } }]
+  });
+  assert.equal(legacyGeneric, "1d6(6) = 6 【ダメージ判定】");
 });
 
 test("Issue #31 M-2: 部屋パレットがシート側と一致（DB suffix・幸運フォールバック）", () => {

@@ -56,11 +56,44 @@
     return false;
   }
 
+  /**
+   * 保存ラベル全体が【】の1組で包まれているか。
+   * 先頭の【が末尾の】まで閉じるときだけ true。
+   * 保存側 worker/session-dice.cjs の isWholeLabelWrapped と同じ判定。
+   */
+  function isWholeDiceLabelWrapped(label) {
+    const text = label != null ? String(label) : "";
+    if (text.length < 2 || text[0] !== "【" || text[text.length - 1] !== "】") return false;
+    let depth = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (ch === "【") {
+        depth += 1;
+      } else if (ch === "】") {
+        depth -= 1;
+        if (depth < 0) return false;
+        if (depth === 0 && i !== text.length - 1) return false;
+      }
+    }
+    return depth === 0;
+  }
+
+  /**
+   * 表示用ラベル。保存本文を【】で1回だけ包む。
+   * 過去行のように全体が既に【】なら、そのまま出して二重にしない。
+   */
+  function formatDiceLabel(label) {
+    if (label == null || label === "") return "";
+    const text = String(label);
+    if (isWholeDiceLabelWrapped(text)) return ` ${text}`;
+    return ` 【${text}】`;
+  }
+
   function formatDiceResult(diceResult) {
     if (!diceResult || typeof diceResult !== "object") return "";
     if (diceResult.type === "coc_check") {
       const outcome = OUTCOME_JA[diceResult.outcome] || String(diceResult.outcome || "");
-      const label = diceResult.label ? ` 【${diceResult.label}】` : "";
+      const label = formatDiceLabel(diceResult.label);
       return `1d100<=${diceResult.target}${label} ＞ ${diceResult.roll} ＞ ${outcome}`;
     }
     if (diceResult.type === "generic") {
@@ -76,7 +109,7 @@
         const constVal = term.const ?? term.value ?? 0;
         return `${sign}${constVal}`;
       });
-      const label = diceResult.label ? ` 【${diceResult.label}】` : "";
+      const label = formatDiceLabel(diceResult.label);
       return `${parts.join("") || "?"} = ${diceResult.total}${label}`;
     }
     try {

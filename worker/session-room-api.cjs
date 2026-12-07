@@ -456,7 +456,8 @@ async function fetchMessages(sbServiceFetch, env, tables, roomId, {
   beforeSeq = null,
   latest = false,
   limit = 200,
-  includeSystem = false
+  includeSystem = false,
+  kinds = null
 } = {}) {
   const capped = Math.min(Math.max(Number(limit) || 200, 1), 500);
   const after = Math.max(Number(afterSeq) || 0, 0);
@@ -466,9 +467,17 @@ async function fetchMessages(sbServiceFetch, env, tables, roomId, {
   const useBefore = before != null;
   const useAfter = !useBefore && after > 0;
   const useLatest = !useBefore && !useAfter && Boolean(latest);
+  const kindList = Array.isArray(kinds)
+    ? [...new Set(kinds.map((k) => String(k)).filter((k) => SR.MESSAGE_KINDS.includes(k)))]
+    : [];
 
   let path = `/rest/v1/${tables.sessionMessages}?select=*&room_id=eq.${encodeURIComponent(roomId)}&limit=${capped}`;
-  if (!includeSystem) path += `&kind=neq.system`;
+  if (kindList.length) {
+    // kinds 指定時はサーバー側で kind 条件を効かせる（Issue #11 判定のみ）
+    path += `&kind=in.(${kindList.map(encodeURIComponent).join(",")})`;
+  } else if (!includeSystem) {
+    path += `&kind=neq.system`;
+  }
 
   if (useBefore) {
     path += `&order=seq.desc&seq=lt.${before}`;

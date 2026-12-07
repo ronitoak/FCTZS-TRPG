@@ -72,10 +72,43 @@ test("PL のシーン一覧に他シーンの image_key を含めない", () => 
   assert.equal(Object.prototype.hasOwnProperty.call(forPl[0], "name"), false);
 });
 
-test("fetchMessages 契約: latest / before_seq / after_seq を Worker が公開する", () => {
+test("fetchMessages 契約: latest / before_seq / after_seq / kinds を Worker が公開する", () => {
   assert.match(workerSource, /before_seq/);
-  assert.match(workerSource, /latestFlag|latest =/);
+  assert.match(workerSource, /parseLatestQueryParam|latestParsed/);
   assert.match(workerSource, /after_seq and before_seq are mutually exclusive/);
+  assert.match(workerSource, /parseMessageKindsFilter/);
+  assert.match(apiSource, /kind=in\./);
+});
+
+test("Issue #11: kinds / latest クエリの解釈", () => {
+  assert.deepEqual(SR.parseMessageKindsFilter("dice,secret_dice").kinds, ["dice", "secret_dice"]);
+  assert.equal(SR.parseMessageKindsFilter("dice,bogus").error, "invalid kind: bogus");
+  assert.equal(SR.parseMessageKindsFilter("").kinds, null);
+  assert.deepEqual(SR.DICE_FILTER_KINDS, ["dice", "secret_dice"]);
+  assert.equal(SR.parseLatestQueryParam("0"), false);
+  assert.equal(SR.parseLatestQueryParam("1"), true);
+  assert.equal(SR.parseLatestQueryParam(null), null);
+});
+
+test("Issue #11: fetchMessages は kinds を PostgREST in フィルタに載せる", async () => {
+  const calls = [];
+  const sb = async (_env, path) => {
+    calls.push(path);
+    return okJson([]);
+  };
+  await SessionRoomApi.fetchMessages(sb, {}, {
+    sessionMessages: "session_messages"
+  }, "room-1", {
+    latest: false,
+    limit: 500,
+    includeSystem: true,
+    kinds: ["dice", "secret_dice"]
+  });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /kind=in\.\(dice%2Csecret_dice\)|kind=in\.\(dice,secret_dice\)/);
+  assert.doesNotMatch(calls[0], /kind=neq\.system/);
+  assert.match(calls[0], /order=seq\.asc/);
+  assert.match(calls[0], /limit=500/);
 });
 
 test("秘匿結果は非 GM のメッセージ表現にキーごと出ない", () => {
@@ -334,6 +367,25 @@ test("Worker は決定版のセッションルーム API ルートを公開す�
   assert.match(workerSource, /session_room_statuses/);
   assert.doesNotMatch(workerSource, /\/api\/session_rooms\/open/);
   assert.doesNotMatch(workerSource, /session_room_character_states/);
+});
+
+test("Issue #11: ログ入口と mode=log・ensure しない配線", () => {
+  const detailSource = readFileSync(join(root, "js", "session_detail.js"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+  const chatSource = readFileSync(join(root, "js", "session-room-chat.js"), "utf8");
+  const apiClient = readFileSync(join(root, "js", "session-room-api.js"), "utf8");
+  assert.match(detailSource, /セッションルームのログを見る/);
+  assert.match(detailSource, /mode=log/);
+  assert.match(roomSource, /mode.*log|logMode/);
+  assert.match(roomSource, /セッション中です/);
+  assert.match(roomSource, /neverEnsure|使われませんでした/);
+  assert.match(roomSource, /続きを読み込む|loadMoreLogMessages/);
+  assert.match(roomSource, /判定のみ|diceOnly/);
+  assert.match(chatSource, /kind === "system"/);
+  assert.match(chatSource, /formatMessageTime/);
+  assert.match(apiClient, /LOG_MESSAGE_LIMIT\s*=\s*500/);
+  assert.match(apiClient, /fromStart|latest", "0"/);
+  assert.match(apiClient, /kinds/);
 });
 
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {

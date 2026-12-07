@@ -3218,17 +3218,17 @@ async function handleGet(request, env, url) {
       const beforeSeq = beforeSeqParam != null && beforeSeqParam !== ""
         ? Number(beforeSeqParam)
         : null;
-      const latestFlag = ["1", "true", "yes"].includes(
-        String(url.searchParams.get("latest") || "").toLowerCase()
-      );
+      const latestParsed = SessionRoom.parseLatestQueryParam(url.searchParams.get("latest"));
       const limit = Number(url.searchParams.get("limit") || 200);
       const includeSystemFlag = ["1", "true", "yes"].includes(
         String(url.searchParams.get("include_system") || "").toLowerCase()
       );
+      const kindsParsed = SessionRoom.parseMessageKindsFilter(url.searchParams.get("kinds"));
+      if (kindsParsed.error) return jsonErr(kindsParsed.error, 400);
       if (afterSeq > 0 && beforeSeq != null && Number.isFinite(beforeSeq) && beforeSeq > 0) {
         return jsonErr("after_seq and before_seq are mutually exclusive", 400);
       }
-      if (afterSeq > 0 && latestFlag) {
+      if (afterSeq > 0 && latestParsed === true) {
         return jsonErr("after_seq and latest are mutually exclusive", 400);
       }
       const tables = sessionRoomTables();
@@ -3242,15 +3242,23 @@ async function handleGet(request, env, url) {
       if (includeSystemFlag && !includeSystem) {
         return jsonErr("include_system only allowed when room is closed", 400);
       }
+      const kinds = kindsParsed.kinds;
+      if (kinds && kinds.includes("system") && !includeSystem) {
+        return jsonErr("kinds includes system but include_system is not allowed", 400);
+      }
       // 初期表示・遡及は latest / before_seq。前方追従は after_seq（Issue #9 §6.5）
-      const latest = latestFlag
-        || (afterSeq <= 0 && !(beforeSeq != null && Number.isFinite(beforeSeq) && beforeSeq > 0));
+      // latest=0 は先頭から昇順（Issue #11 ログ閲覧）
+      const hasBefore = beforeSeq != null && Number.isFinite(beforeSeq) && beforeSeq > 0;
+      const latest = latestParsed === false
+        ? false
+        : (latestParsed === true || (afterSeq <= 0 && !hasBefore));
       const messagesResult = await SessionRoomApi.fetchMessages(sbServiceFetch, env, tables, gate.room.id, {
         afterSeq,
         beforeSeq,
         latest,
         limit,
-        includeSystem
+        includeSystem,
+        kinds
       });
       if (messagesResult.error) return sessionRoomError(messagesResult.error);
       let secrets = new Map();
@@ -3284,6 +3292,7 @@ async function handleGet(request, env, url) {
         role: gate.role,
         is_gm: gate.isGm,
         include_system: includeSystem,
+        kinds: kinds || null,
         messages
       });
     }

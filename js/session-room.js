@@ -2,6 +2,7 @@
 
 /**
  * セッションルーム画面本体（Issue #9）。
+ * mode=log で終了後ログ閲覧（Issue #11）。
  */
 (() => {
   const LAYOUT_KEY = "fctzs_session_room_chat_layout_v1";
@@ -30,8 +31,26 @@
     selectedSpeaker: null,
     npcName: "",
     imageInputSceneId: null,
-    layout: { ...DEFAULT_LAYOUT }
+    layout: { ...DEFAULT_LAYOUT },
+    logMode: false,
+    diceOnly: false,
+    hasMore: false
   };
+
+  function liveRoomHref() {
+    return `./session-room.html?run_id=${encodeURIComponent(state.runId || "")}`;
+  }
+
+  /** 進行中（部屋 open かつ卓が未終了）はログを出さず部屋へ誘導する */
+  function isSessionInProgress() {
+    const roomStatus = String(state.snapshot?.room?.status || "");
+    const runStatus = String(state.snapshot?.run?.status || "");
+    return roomStatus === "open" && runStatus !== "done";
+  }
+
+  function logFetchKinds() {
+    return state.diceOnly ? [...SessionRoomApi.DICE_FILTER_KINDS] : null;
+  }
 
   function $(id) {
     return document.getElementById(id);
@@ -97,11 +116,22 @@
     const back = $("sr-back");
     if (back) back.href = backHref();
 
+    const badge = $("sr-status-badge");
+    if (badge) {
+      const showDone = state.logMode || String(run.status) === "done"
+        || String(state.snapshot?.room?.status) === "closed";
+      badge.hidden = !showDone;
+      badge.textContent = "終了";
+    }
+
+    const headLabel = $("sr-chat-head-label");
+    if (headLabel) headLabel.textContent = state.logMode ? "ログ" : "チャット";
+
     const scenesBtn = $("sr-scenes-btn");
-    if (scenesBtn) scenesBtn.hidden = !state.isGm;
+    if (scenesBtn) scenesBtn.hidden = state.logMode || !state.isGm;
 
     const settingsWrap = $("sr-settings-wrap");
-    if (settingsWrap) settingsWrap.hidden = !(state.isGm && state.writable);
+    if (settingsWrap) settingsWrap.hidden = state.logMode || !(state.isGm && state.writable);
 
     const sheet = $("sr-tool-char");
     if (sheet) {
@@ -274,33 +304,49 @@
   }
 
   function applyWritableUi() {
-    const closed = !state.writable;
+    const closed = state.logMode || !state.writable;
     document.body.classList.toggle("session-room-readonly", closed);
+    document.body.classList.toggle("session-room-log-mode", Boolean(state.logMode));
     if ($("sr-chat-input-row")) $("sr-chat-input-row").hidden = closed;
     if ($("sr-palette")) $("sr-palette").hidden = closed || !$("sr-palette").dataset.hasItems;
-    if ($("sr-closed-note")) $("sr-closed-note").hidden = !closed;
-    if ($("sr-settings-wrap")) $("sr-settings-wrap").hidden = !(state.isGm && state.writable);
+    if ($("sr-closed-note")) {
+      $("sr-closed-note").hidden = !closed;
+      $("sr-closed-note").textContent = state.logMode
+        ? "ログ閲覧（読み取り専用）"
+        : "この部屋は終了済みです（読み取り専用）";
+    }
+    if ($("sr-settings-wrap")) $("sr-settings-wrap").hidden = state.logMode || !(state.isGm && state.writable);
     if ($("sr-scenes-create")) $("sr-scenes-create").hidden = closed || !state.isGm;
     if ($("sr-secret-wrap")) $("sr-secret-wrap").hidden = !(state.isGm && state.writable);
+    if ($("sr-log-filter-wrap")) $("sr-log-filter-wrap").hidden = !state.logMode;
+    if ($("sr-load-older")) $("sr-load-older").hidden = state.logMode || state.messages.length === 0;
+    if ($("sr-load-more")) $("sr-load-more").hidden = !(state.logMode && state.hasMore);
   }
 
-  function renderChatLog({ stickToBottom = true } = {}) {
+  function renderChatLog({ stickToBottom = true, stickToTop = false } = {}) {
     const log = $("sr-chat-log");
     if (!log) return;
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
     if (!state.messages.length) {
       log.innerHTML = `<p class="session-room-empty-log">まだ発言がありません</p>`;
     } else {
-      log.innerHTML = state.messages.map((msg) => SessionRoomChat.renderMessageHtml(msg, {
+      log.innerHTML = SessionRoomChat.renderMessagesHtml(state.messages, {
         isGm: state.isGm,
-        myPlayerId: state.playerId
-      })).join("");
+        myPlayerId: state.playerId,
+        showTime: Boolean(state.logMode)
+      });
     }
     const loadOlder = $("sr-load-older");
     if (loadOlder) {
-      loadOlder.hidden = state.messages.length === 0;
+      loadOlder.hidden = state.logMode || state.messages.length === 0;
     }
-    if (stickToBottom || nearBottom) {
+    const loadMore = $("sr-load-more");
+    if (loadMore) {
+      loadMore.hidden = !(state.logMode && state.hasMore);
+    }
+    if (stickToTop) {
+      log.scrollTop = 0;
+    } else if (stickToBottom || nearBottom) {
       log.scrollTop = log.scrollHeight;
     }
   }
@@ -545,21 +591,29 @@
     }
   }
 
-  async function reloadSnapshot({ preferEnsure = false } = {}) {
+  async function reloadSnapshot({ preferEnsure = false, neverEnsure = false } = {}) {
     let snap;
     try {
-      if (preferEnsure) {
+      if (preferEnsure && !neverEnsure) {
         snap = await SessionRoomApi.ensureRoom(state.runId, {
           limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT
         });
       } else {
         try {
           snap = await SessionRoomApi.getRoom(state.runId, {
-            limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT
+            limit: state.logMode ? 1 : SessionRoomApi.INITIAL_MESSAGE_LIMIT
           });
         } catch (err) {
           const parsed = SessionRoomApi.parseApiError(err);
           if (parsed.status === 404) {
+            if (neverEnsure || state.logMode) {
+              // ログ閲覧では部屋を作らない（Issue #11 §4）
+              showGate(
+                "この卓ではセッションルームが使われませんでした。",
+                `<a class="btn-primary" href="${backHref()}">卓詳細へ戻る</a>`
+              );
+              return false;
+            }
             snap = await SessionRoomApi.ensureRoom(state.runId, {
               limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT
             });
@@ -572,14 +626,16 @@
       const parsed = SessionRoomApi.parseApiError(err);
       if (parsed.status === 403) {
         showGate(
-          "参加者だけが部屋に入れます。",
+          state.logMode
+            ? "この卓の参加者ではありません。"
+            : "参加者だけが部屋に入れます。",
           `<a class="btn-primary" href="${backHref()}">卓詳細へ戻る</a>`
         );
         return false;
       }
       if (parsed.status === 409) {
         showGate(
-          "終了済みの卓には部屋がありません（ログなし）。",
+          "この卓ではセッションルームが使われませんでした。",
           `<a class="btn-primary" href="${backHref()}">卓詳細へ戻る</a>`
         );
         return false;
@@ -590,9 +646,51 @@
     state.snapshot = snap;
     state.roomId = snap?.room?.id || null;
     state.isGm = Boolean(snap?.is_gm);
-    state.writable = Boolean(snap?.writable);
-    state.messages = Array.isArray(snap?.messages) ? snap.messages.slice() : [];
+    state.writable = state.logMode ? false : Boolean(snap?.writable);
+    if (!state.logMode) {
+      state.messages = Array.isArray(snap?.messages) ? snap.messages.slice() : [];
+    }
     return true;
+  }
+
+  async function loadLogMessages({ afterSeq = null, replace = false } = {}) {
+    if (!state.roomId) return;
+    const limit = SessionRoomApi.LOG_MESSAGE_LIMIT;
+    const res = await SessionRoomApi.fetchMessages(state.roomId, {
+      afterSeq,
+      fromStart: afterSeq == null,
+      latest: false,
+      limit,
+      includeSystem: !state.diceOnly,
+      kinds: logFetchKinds()
+    });
+    const incoming = Array.isArray(res?.messages) ? res.messages : [];
+    state.hasMore = incoming.length >= limit;
+    if (replace) {
+      state.messages = incoming.slice();
+    } else {
+      state.messages = SessionRoomChat.mergeMessages(state.messages, incoming);
+    }
+  }
+
+  async function reloadLogFromStart() {
+    state.messages = [];
+    state.hasMore = false;
+    await loadLogMessages({ replace: true });
+    renderChatLog({ stickToTop: true, stickToBottom: false });
+  }
+
+  async function loadMoreLogMessages() {
+    if (!state.hasMore || !state.messages.length) return;
+    const lastSeq = state.messages.reduce((max, m) => Math.max(max, Number(m.seq) || 0), 0);
+    if (!lastSeq) return;
+    try {
+      await loadLogMessages({ afterSeq: lastSeq, replace: false });
+      renderChatLog({ stickToBottom: false });
+    } catch (err) {
+      console.error(err);
+      Utils.showToast("続きのログ取得に失敗しました", "error");
+    }
   }
 
   async function loadSupportingData() {
@@ -876,6 +974,10 @@
         await loadOlderMessages();
         return;
       }
+      if (t.id === "sr-load-more") {
+        await loadMoreLogMessages();
+        return;
+      }
 
       const paletteBtn = t.closest?.(".session-room-palette-btn");
       if (paletteBtn) {
@@ -930,6 +1032,17 @@
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         await sendCurrentInput();
+      }
+    });
+
+    $("sr-dice-only")?.addEventListener("change", async (e) => {
+      if (!state.logMode) return;
+      state.diceOnly = Boolean(e.target.checked);
+      try {
+        await reloadLogFromStart();
+      } catch (err) {
+        console.error(err);
+        Utils.showToast("フィルターの再取得に失敗しました", "error");
       }
     });
 
@@ -991,7 +1104,11 @@
   async function boot() {
     await Utils.initAuthAndHeader("common-nav", "../");
     state.runId = Utils.getQueryParam("run_id");
+    state.logMode = String(Utils.getQueryParam("mode") || "").toLowerCase() === "log";
     state.layout = loadLayout();
+    if (state.logMode) {
+      document.title = "セッションルームのログ | FCTZS TRPG部";
+    }
     bindUi();
 
     if (!state.runId) {
@@ -1002,7 +1119,9 @@
     const ctx = await Utils.getCurrentUserPlayerContext({ loadProfile: false });
     if (!ctx.session) {
       showGate(
-        "部屋を開くには Discord ログインが必要です。",
+        state.logMode
+          ? "ログを見るには Discord ログインが必要です。"
+          : "部屋を開くには Discord ログインが必要です。",
         `<button type="button" class="btn-primary" id="sr-login">ログイン</button>`
       );
       $("sr-login")?.addEventListener("click", () => Utils.loginWithDiscord());
@@ -1020,23 +1139,42 @@
     state.playerName = ctx.player.player_name || null;
 
     try {
-      const ok = await reloadSnapshot({ preferEnsure: true });
+      const ok = await reloadSnapshot({
+        preferEnsure: !state.logMode,
+        neverEnsure: state.logMode
+      });
       if (!ok) return;
+
+      if (state.logMode && isSessionInProgress()) {
+        showGate(
+          "セッション中です。部屋から見てください。",
+          `<a class="btn-primary" href="${liveRoomHref()}">部屋を開く</a>
+           <a class="btn-secondary" href="${backHref()}">卓詳細へ戻る</a>`
+        );
+        return;
+      }
+
       await loadSupportingData();
+      if (state.logMode) {
+        state.writable = false;
+        await loadLogMessages({ replace: true });
+      }
       showApp();
       applyHeader();
       applySceneBackground();
       fillSpeakerSelect();
       applyWritableUi();
       renderCast();
-      renderChatLog();
+      renderChatLog({ stickToBottom: !state.logMode, stickToTop: state.logMode });
       applyChatLayout();
-      await refreshPalette();
-      startRealtime();
+      if (!state.logMode) {
+        await refreshPalette();
+        startRealtime();
+      }
     } catch (err) {
       console.error(err);
       showGate(
-        "部屋の読み込みに失敗しました。",
+        state.logMode ? "ログの読み込みに失敗しました。" : "部屋の読み込みに失敗しました。",
         `<button type="button" class="btn-primary" id="sr-retry">再試行</button>
          <a class="btn-secondary" href="${backHref()}">卓詳細へ戻る</a>`
       );

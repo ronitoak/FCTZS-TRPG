@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
+    type: "feature",
+    title: "終了後のセッションルームログを見返せるようにした",
+    detail: "卓詳細の「セッションルームのログを見る」から部屋ページを読み取り専用で開く。判定のみフィルター・続き読み込み・場面切替の目印表示に対応。進行中の卓ではログを出さず部屋へ誘導する。"
+  },
+  {
+    date: "2026-12-07",
     type: "fix",
     title: "未移行キャラの部屋スナップショット SAN 最大値にクトゥルフ神話技能を反映",
     detail: "character_status_params が無いキャラのフォールバックで character_skills を読み、SAN 最大値を 99−《クトゥルフ神話》にする。シート側の character_status_params は作らない。"

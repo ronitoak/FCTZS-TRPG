@@ -701,8 +701,8 @@ function buildSessionHeaderHtml(run, statusClass, statusJa) {
 }
 
 /**
- * Issue #9: 準備中／進行中は GM・PL に「部屋を開く」、終了後は参加者に「ログを見る」。
- * 本格ログ画面は #11。closed 時も同じ部屋 URL で読み取り専用表示する。
+ * Issue #9 / #11: 準備中／進行中は GM・PL に「部屋を開く」、
+ * 終了後は参加者に「セッションルームのログを見る」（mode=log）。
  */
 async function renderSessionRoomEntry(run, playersById) {
   const mount = document.getElementById("session-room-entry");
@@ -735,14 +735,14 @@ async function renderSessionRoomEntry(run, playersById) {
   }
 
   const roomUrl = `../tools/session-room.html?run_id=${encodeURIComponent(run.id)}`;
+  const logUrl = `${roomUrl}&mode=log`;
   const status = String(run.status || "");
   if (status === "planning" || status === "active") {
     mount.innerHTML = `<a class="btn-primary" href="${roomUrl}">部屋を開く</a>`;
     return;
   }
   if (status === "done") {
-    // #11 本格ログの前段: 同 URL で closed 読み取り（部屋が無ければ部屋側が案内）
-    mount.innerHTML = `<a class="btn-secondary" href="${roomUrl}">ログを見る</a>`;
+    mount.innerHTML = `<a class="btn-secondary" href="${logUrl}">セッションルームのログを見る</a>`;
     return;
   }
   mount.innerHTML = "";

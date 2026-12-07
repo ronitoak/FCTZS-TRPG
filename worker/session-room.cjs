@@ -411,6 +411,45 @@ function filterMessagesForFetch(messages, includeSystem) {
   return list.filter((row) => String(row?.kind) !== "system");
 }
 
+/**
+ * Issue #11: kinds クエリ（カンマ区切り）を検証する。
+ * 空は null。不正 kind は { error }。
+ */
+function parseMessageKindsFilter(raw) {
+  if (raw == null) return { kinds: null };
+  const text = String(raw).trim();
+  if (!text) return { kinds: null };
+  const parts = text.split(/[,\s]+/).map((part) => part.trim()).filter(Boolean);
+  if (!parts.length) return { kinds: null };
+  const allowed = new Set(MESSAGE_KINDS);
+  const kinds = [];
+  const seen = new Set();
+  for (const part of parts) {
+    if (!allowed.has(part)) {
+      return { error: `invalid kind: ${part}`, kinds: null };
+    }
+    if (seen.has(part)) continue;
+    seen.add(part);
+    kinds.push(part);
+  }
+  return { kinds: kinds.length ? kinds : null };
+}
+
+/**
+ * latest クエリの解釈。明示 false は先頭から昇順取得（Issue #11）。
+ * 未指定は null（呼び出し側が既定を決める）。
+ */
+function parseLatestQueryParam(raw) {
+  if (raw == null || String(raw).trim() === "") return null;
+  const value = String(raw).trim().toLowerCase();
+  if (["1", "true", "yes"].includes(value)) return true;
+  if (["0", "false", "no"].includes(value)) return false;
+  return null;
+}
+
+/** 判定のみフィルター用の kind 集合（技能判定とダメージは v1 で分けない） */
+const DICE_FILTER_KINDS = Object.freeze(["dice", "secret_dice"]);
+
 module.exports = {
   MESSAGE_KINDS,
   ROOM_STATUSES,
@@ -449,5 +488,8 @@ module.exports = {
   assertDocumentPayload,
   assertSceneName,
   shouldIncludeSystemMessages,
-  filterMessagesForFetch
+  filterMessagesForFetch,
+  parseMessageKindsFilter,
+  parseLatestQueryParam,
+  DICE_FILTER_KINDS
 };

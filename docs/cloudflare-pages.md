@@ -12,8 +12,10 @@
 | Flutter 閲覧 | Worker 名 `fctzs-flutter` → [https://fctzs-flutter.daruji.workers.dev/](https://fctzs-flutter.daruji.workers.dev/)（手順: [`flutter-web-deploy.md`](./flutter-web-deploy.md)） |
 | API | Worker 名 `fctzs-trpg` → [https://fctzs-trpg.daruji.workers.dev](https://fctzs-trpg.daruji.workers.dev) |
 
-補足: 公開 URL が `*.workers.dev` のため、CI は `wrangler pages deploy` ではなく  
+補足: 公開 URL が `*.workers.dev` のため、フロントの CI は `wrangler pages deploy` ではなく  
 `wrangler deploy --config wrangler.frontend.toml`（[Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/)）を使います。
+
+API Worker `fctzs-trpg` は別 workflow [`.github/workflows/cloudflare-worker.yml`](../.github/workflows/cloudflare-worker.yml)（**Deploy API Worker**）が、`main` で `worker/**` またはその workflow ファイルが変わったときに `wrangler deploy --config worker/wrangler.toml` します。プルリクエストではデプロイしません。詳細は [§4](#4-api-worker-に-site_url-を設定する詳細)。
 
 ## GitHub Secrets の作り方（ここが分からないとき）
 
@@ -126,7 +128,25 @@ https://ronitoak.github.io/FCTZS-TRPG/**
 ## 4. API Worker に `SITE_URL` を設定する（詳細）
 
 Discord 通知の「詳細を見る」リンクなどが、新しいフロントを指すようにします。  
-対象は **API 用 Worker**（名前の目安: `fctzs-trpg`）。フロント用の `fctzs` とは別です。
+対象は **API 用 Worker**（名前: `fctzs-trpg`）。フロント用の `fctzs` とは別です。
+
+### 4.1 デプロイ経路（GitHub Actions）
+
+本番の API Worker は **Deploy API Worker**（[`.github/workflows/cloudflare-worker.yml`](../.github/workflows/cloudflare-worker.yml)）で公開する。ローカルの `wrangler deploy` で本番を更新する手順ではない。
+
+| きっかけ | 動作 |
+|----------|------|
+| `main` へ push し、変更が `worker/**` または `.github/workflows/cloudflare-worker.yml` に含まれる | `fctzs-trpg` をデプロイ |
+| Actions → **Deploy API Worker** → **Run workflow**（ブランチ `main`） | 同じデプロイを手動実行 |
+| プルリクエスト | デプロイしない |
+
+ジョブはリポジトリルートで `deploy --config worker/wrangler.toml` を実行する。Secret はフロントと同じ `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID`。新しい GitHub Secret は増やさない。
+
+**警告:** `wrangler deploy` は [`worker/wrangler.toml`](../worker/wrangler.toml) の平文 `[vars]` で、Dashboard の平文変数を上書きする。この workflow も、手元で同じコマンドを実行した場合も同じ。`SITE_URL` と observability は toml に書いてあり、deploy のたびに維持される。`DISCORD_GUILD_ID` などの秘密は Dashboard の Secret のままにし、toml にも workflow にも書かない（`[vars]` に置くと deploy で Secret が平文変数に置き換わる）。
+
+### 4.2 Dashboard で値を確認する
+
+正本は toml の `[vars]`。Dashboard だけで変えた平文変数は、次の `wrangler deploy` で toml の内容に戻る。
 
 1. [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages**
 2. 一覧から **`fctzs-trpg`**（API）を開く  
@@ -138,15 +158,11 @@ Discord 通知の「詳細を見る」リンクなどが、新しいフロント
    - Variable name: `SITE_URL`
    - Value: `https://fctzs.daruji.workers.dev`  
      - **末尾に `/` を付けない**
-6. **Save** / **Deploy** が出たら保存する  
-   - 変数変更後、Worker の再デプロイが必要な UI の場合は指示に従う
+6. 値を変える必要があるときは toml の `SITE_URL` を直し、`main` の workflow でデプロイする。Dashboard の **Save** だけで終えない（次の deploy で上書きされる）
 7. 確認
    - 募集作成やセッション通知で Discord に飛ぶリンクが  
      `https://fctzs.daruji.workers.dev/...` になっていれば成功
-   - まだ `github.io` のままなら、変数名の typo（`SITE_URL` 完全一致）と、編集した Worker が API 側かを確認
-
-`wrangler deploy` はローカル `wrangler.toml` でリモート設定を上書きする。  
-`SITE_URL` と observability は [`worker/wrangler.toml`](../worker/wrangler.toml) に書いておき、Dashboard だけに頼らないこと。
+   - まだ `github.io` のままなら、toml の `SITE_URL`（完全一致）と、デプロイした Worker が API 側 `fctzs-trpg` かを確認
 
 ---
 
@@ -185,7 +201,8 @@ Secrets（`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）を入れたあと�
 
 ### 5.4 以後の自動デプロイ
 
-- `main` に push するたびに同じ workflow が自動実行される
+- `main` に push するたびに、このフロント用 workflow（**Deploy to Cloudflare Pages**）が自動実行される
+- API Worker `fctzs-trpg` は [§4.1](#41-デプロイ経路github-actions) の **Deploy API Worker**。`worker/**` かその workflow ファイルが `main` に入ったときだけデプロイする
 - 旧 **Deploy to GitHub Pages (legacy)** は手動専用。常用しない
 - GitHub → **Settings** → **Pages** で Source が GitHub Actions のままなら、二重公開を避けるため無効化してよい
 
@@ -220,8 +237,9 @@ Secrets（`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）を入れたあと�
 |------|------|
 | フロント URL | `https://fctzs.daruji.workers.dev/` が応答 |
 | `js/site-config.js` | `SITE_URL` / `AUTH_REDIRECT_URL` / `API_BASE` が上記に一致 |
-| CI | `main` push → Cloudflare workflow。旧 GitHub Pages は `workflow_dispatch` のみ |
-| API Worker `SITE_URL` | `worker/wrangler.toml` の `[vars]` に記載（deploy で維持） |
+| CI（フロント `fctzs`） | `main` push → **Deploy to Cloudflare Pages**。旧 GitHub Pages は `workflow_dispatch` のみ |
+| CI（API `fctzs-trpg`） | `main` の `worker/**` または workflow 自身 → **Deploy API Worker**。プルリクエストではデプロイしない |
+| API Worker `SITE_URL` | `worker/wrangler.toml` の `[vars]` に記載。`wrangler deploy` が平文 vars を上書きして維持する |
 
 ### 8.2 あなたがやること（この順）
 

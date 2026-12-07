@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
+    type: "improvement",
+    title: "API Worker を GitHub Actions からデプロイする",
+    detail: "main に worker の変更が入ると fctzs-trpg が自動デプロイされる。"
+  },
+  {
+    date: "2026-12-07",
     type: "feature",
     title: "セッションルームの実装",
     detail: "セッションルーム機能のたたき台を実装しました。開発中です。"

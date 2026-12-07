@@ -185,7 +185,8 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。Da
 - `session_rooms.status === 'closed'` または `runs.status === 'done'` のとき書込系は 409。closed は終端（再開なし）
 - done の卓では部屋を新規作成しない（ensure は 409）
 - 秘匿ダイス結果は `session_message_secrets`（jsonb）に分離。非 GM の JSON に `dice_result` キーを載せない
-- シーン一覧の `image_key` は GM に全件、PL には現在シーンのみ
+- シーン一覧の `image_key` / `image_url` は GM に全件、PL には現在シーンのみ（公開 r2.dev URL。推測不能キーで担保）
+- シーン画像の書込は `POST`/`DELETE` `/api/session-scenes/image` のみ。認可→検証→R2 put→DB→旧削除。DB 失敗時は新オブジェクトを巻き戻す
 - 進行中のメッセージ取得は `kind=system` を返さない。`include_system=1` は closed 時のみ
 - 発言（chat）本文上限 2000 字。超過は 400（切り捨てない）
 - 発言者（`sender_character_id` / `speaker_label`）はクライアント指定可。`sender_player_id` のみサーバー固定
@@ -196,10 +197,12 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。Da
 | GET | `/api/session-rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404 |
 | POST | `/api/session-rooms/close` | GM のみ。`{ room_id }`。`status=closed` |
 | POST | `/api/session-rooms/switch-scene` | GM のみ。`{ room_id, scene_id }`。RPC `switch_session_scene`（原子） |
-| GET | `/api/session-scenes?room_id=` | シーン一覧（PL は現在シーンのみ） |
-| POST | `/api/session-scenes` | GM のみ。`{ room_id, name, sort_order? }`（image_key 更新は #10） |
-| PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない） |
-| DELETE | `/api/session-scenes?id=` | GM のみ。現在シーン削除時は最小 sort_order へ自動移動＋隠し system（残り無しは NULL） |
+| GET | `/api/session-scenes?room_id=` | シーン一覧（PL は現在シーンのみ）。各行に `image_key` と組み立てた `image_url` |
+| POST | `/api/session-scenes` | GM のみ。`{ room_id, name, sort_order? }`（image_key はここでは受け付けない） |
+| POST | `/api/session-scenes/image` | GM・open のみ。multipart `room_id`/`scene_id`/`file`。PNG/JPEG/WebP・圧縮後 10MB。キー `scenes/<room>/<scene>/<uuid>.<ext>`。201 `{ scene_id, image_key, image_url }`。汎用 `/api/upload` は使わない |
+| DELETE | `/api/session-scenes/image?room_id=&scene_id=` | GM・open のみ。`image_key` を NULL にし旧 R2 オブジェクトを削除 |
+| PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない。専用 image エンドポイントを使う） |
+| DELETE | `/api/session-scenes?id=` | GM のみ。現在シーン削除時は最小 sort_order へ自動移動＋隠し system（残り無しは NULL）。削除成功後に旧 `image_key` の R2 も削除 |
 | GET | `/api/session-messages?room_id=` | ログ。`after_seq` / `limit` / `include_system`（closed のみ）。秘匿は GM のみ結果付き。document は title のみ |
 | POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice / secret_dice は専用エンドポイント）。document は title/body を別表へ対で保存 |
 | POST | `/api/session-dice-rolls` | 参加者。`{ room_id, command, secret?, sender_character_id?, speaker_label? }`。サーバー側で振って `kind=dice` / `secret_dice` を保存。版は卓シナリオから自動決定。秘匿は GM のみ。エラー時は理由コード（`parse_error` / `unknown_placeholder` / `edition_unresolved` / `limit_exceeded`）付き 400 で行を作らない |

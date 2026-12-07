@@ -15,6 +15,22 @@ const DOCUMENT_TITLE_MAX = 100;
 const DOCUMENT_BODY_MAX = 20000;
 const SCENE_NAME_MAX = 80;
 
+/** Issue #10: シーン画像（汎用 /api/upload とは別定数） */
+const SCENE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const SCENE_IMAGE_MAX_SIDE = 2560;
+const SCENE_IMAGE_ALLOWED_EXTENSIONS = Object.freeze([".png", ".jpg", ".jpeg", ".webp"]);
+const SCENE_IMAGE_ALLOWED_MIME_TYPES = Object.freeze([
+  "image/png",
+  "image/jpeg",
+  "image/webp"
+]);
+const SCENE_IMAGE_EXT_TO_MIME = Object.freeze({
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp"
+});
+
 /** @typedef {'gm'|'pl'|null} RoomRole */
 
 /**
@@ -84,6 +100,101 @@ function filterScenesForViewer(scenes, currentSceneId, isGm) {
   return list
     .filter((scene) => scene && String(scene.id) === currentId)
     .map((scene) => ({ ...scene }));
+}
+
+/** JPEG は .jpg に正規化する。 */
+function normalizeSceneImageExtension(ext) {
+  const raw = ext != null ? String(ext).toLowerCase() : "";
+  if (raw === ".jpeg") return ".jpg";
+  return raw;
+}
+
+/**
+ * シーン画像キーが削除対象として安全か。
+ * `scenes/` 始まり・`..` 無しを必須とする。
+ */
+function isSafeSceneImageKey(key) {
+  const text = key != null ? String(key).trim() : "";
+  if (!text) return false;
+  if (!text.startsWith("scenes/")) return false;
+  if (text.includes("..")) return false;
+  return true;
+}
+
+/**
+ * `scenes/<room_id>/<scene_id>/<uuid>.<ext>` を組み立てる。
+ * objectId は呼び出し側で crypto.randomUUID() を渡す。
+ */
+function buildSceneImageKey(roomId, sceneId, ext, objectId) {
+  const rid = roomId != null ? String(roomId).trim() : "";
+  const sid = sceneId != null ? String(sceneId).trim() : "";
+  const oid = objectId != null ? String(objectId).trim() : "";
+  const normalizedExt = normalizeSceneImageExtension(ext);
+  if (!rid || !sid || !oid) return null;
+  if (![".png", ".jpg", ".webp"].includes(normalizedExt)) return null;
+  return `scenes/${rid}/${sid}/${oid}${normalizedExt}`;
+}
+
+/**
+ * アップロード本体の形式・サイズ検証（寸法は見ない）。
+ * @returns {{ ok: true, ext: string, contentType: string } | { ok: false, status: number, error: string }}
+ */
+function validateSceneImageFile({ name, type, size } = {}) {
+  const originalName = name != null ? String(name) : "";
+  const extMatch = originalName.match(/\.[^.]+$/);
+  const extRaw = extMatch ? extMatch[0].toLowerCase() : "";
+  if (!SCENE_IMAGE_ALLOWED_EXTENSIONS.includes(extRaw)) {
+    return { ok: false, status: 400, error: "Unsupported file extension" };
+  }
+
+  const mimeType = type != null ? String(type).toLowerCase().trim() : "";
+  const expectedMime = SCENE_IMAGE_EXT_TO_MIME[extRaw];
+  if (mimeType) {
+    if (!SCENE_IMAGE_ALLOWED_MIME_TYPES.includes(mimeType)) {
+      return { ok: false, status: 400, error: "Unsupported content type" };
+    }
+    if (mimeType !== expectedMime) {
+      return { ok: false, status: 400, error: "Content type does not match extension" };
+    }
+  }
+
+  const fileSize = Number(size);
+  if (Number.isFinite(fileSize) && fileSize > SCENE_IMAGE_MAX_BYTES) {
+    return { ok: false, status: 413, error: "File too large" };
+  }
+
+  const ext = normalizeSceneImageExtension(extRaw);
+  return {
+    ok: true,
+    ext,
+    contentType: mimeType || expectedMime
+  };
+}
+
+/**
+ * 公開ベース URL とキーから image_url を組み立てる。
+ */
+function sceneImageUrlFromKey(imageKey, r2PublicUrl) {
+  if (!isSafeSceneImageKey(imageKey)) return null;
+  const base = r2PublicUrl != null ? String(r2PublicUrl).replace(/\/+$/, "") : "";
+  if (!base) return null;
+  return `${base}/${String(imageKey).trim()}`;
+}
+
+/** シーン行に image_url を付与（キーが無ければ null）。 */
+function presentSceneWithImageUrl(scene, r2PublicUrl) {
+  if (!scene || typeof scene !== "object") return null;
+  const key = scene.image_key != null ? String(scene.image_key) : "";
+  return {
+    ...scene,
+    image_url: key ? sceneImageUrlFromKey(key, r2PublicUrl) : null
+  };
+}
+
+function presentScenesWithImageUrl(scenes, r2PublicUrl) {
+  return (Array.isArray(scenes) ? scenes : [])
+    .map((scene) => presentSceneWithImageUrl(scene, r2PublicUrl))
+    .filter(Boolean);
 }
 
 /**
@@ -302,6 +413,11 @@ module.exports = {
   CHAT_BODY_MAX,
   DOCUMENT_TITLE_MAX,
   DOCUMENT_BODY_MAX,
+  SCENE_IMAGE_MAX_BYTES,
+  SCENE_IMAGE_MAX_SIDE,
+  SCENE_IMAGE_ALLOWED_EXTENSIONS,
+  SCENE_IMAGE_ALLOWED_MIME_TYPES,
+  SCENE_IMAGE_EXT_TO_MIME,
   ROOM_CAPABILITIES,
   getRoomRole,
   roleCan,
@@ -309,6 +425,13 @@ module.exports = {
   isParticipantOfRun,
   isRoomWritable,
   filterScenesForViewer,
+  normalizeSceneImageExtension,
+  isSafeSceneImageKey,
+  buildSceneImageKey,
+  validateSceneImageFile,
+  sceneImageUrlFromKey,
+  presentSceneWithImageUrl,
+  presentScenesWithImageUrl,
   presentMessageForViewer,
   presentMessagesForViewer,
   findSecretLeaksInPayload,

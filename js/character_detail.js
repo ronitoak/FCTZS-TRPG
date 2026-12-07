@@ -901,6 +901,49 @@ function renderStatusParamsChips(items, isStatus) {
   return `<div class="character-detail-chips">${chips}</div>`;
 }
 
+/** 能力値カード用。max がある項目（保存済み SAN）は現在/最大で出す。 */
+function renderAbilityCardChips(items) {
+  if (!items || items.length === 0) {
+    return `<p class="character-detail-muted">未登録</p>`;
+  }
+  const chips = items.map((it) => {
+    const val = it.max != null ? `${it.value} / ${it.max}` : String(it.value);
+    return `<span class="character-detail-chip"><span class="character-detail-chip-key">${Utils.escapeHtml(String(it.label))}</span><span class="character-detail-chip-val">${Utils.escapeHtml(val)}</span></span>`;
+  }).join("");
+  return `<div class="character-detail-chips">${chips}</div>`;
+}
+
+function buildAbilityCardItems(c, hasGeneric, sysDefsSafe, attrMap, abilities) {
+  const migratedParams = currentStatusParamsLists?.params || [];
+  let items;
+  if (migratedParams.length) {
+    items = migratedParams.map((p) => ({ label: p.label, value: p.value }));
+  } else if (hasGeneric) {
+    const defs = (Array.isArray(sysDefsSafe) ? sysDefsSafe : [])
+      .filter((d) => d?.kind === "int")
+      .slice()
+      .sort((a, b) => (Number(a?.sort_order ?? 0) - Number(b?.sort_order ?? 0)));
+    items = defs.map((d) => {
+      const key = String(d.key);
+      const label = d.label ?? key;
+      const v = attrMap.get(key) || resolveAttrEntry(key) || resolveAttrEntry(label);
+      const n = Number(v?.value_int);
+      return { label, value: Number.isFinite(n) ? n : 0 };
+    });
+  } else {
+    items = Object.entries(abilities || {}).map(([k, v]) => ({ label: k, value: v }));
+  }
+
+  const mod = CSP();
+  if (!mod?.appendSanToAbilityItems) return items;
+  return mod.appendSanToAbilityItems(
+    c?.system,
+    items,
+    currentStatusParamsLists?.statuses || [],
+    { storedFromTable: currentStatusParamsStored }
+  );
+}
+
 function appendStatusParamEditRow(container, kind, item) {
   const div = document.createElement("div");
   div.className = "status-param-edit-row";
@@ -1308,12 +1351,21 @@ function buildCharacterTopHtml(c, src, fallback, profileRowsHtml, editBtn) {
 
 function buildCharacterBottomHtml(c, hasGeneric, sysDefsSafe, attrMap, abilities, skillEntries, memo, paramsEditBtn, emotionsEditBtn, skillsEditBtn, statusParamsEditBtn) {
   // 能力値表示: 移行済み params があればそれを正とし、未移行時は従来の attributes / ability_* 表示。
+  // CoC6/7 のみ、character_status_params に SAN 行があるとき能力値カード末尾へ足す（POW からの捏造はしない）。
   const migratedParams = currentStatusParamsLists?.params || [];
-  const paramsHtml = migratedParams.length
-    ? renderStatusParamsChips(migratedParams, false)
-    : (hasGeneric
-      ? renderGenericAttributes(c.system, sysDefsSafe, attrMap, "int")
-      : (Object.keys(abilities).length ? `<div class="character-detail-chips">${Object.entries(abilities).map(([k, v]) => `<span class="character-detail-chip"><span class="character-detail-chip-key">${Utils.escapeHtml(k)}</span><span class="character-detail-chip-val">${Utils.escapeHtml(String(v))}</span></span>`).join("")}</div>` : `<p class="character-detail-muted">未登録</p>`));
+  const abilityItems = buildAbilityCardItems(c, hasGeneric, sysDefsSafe, attrMap, abilities);
+  const hasSanOnAbilityCard = abilityItems.some((it) => String(it?.label) === "SAN");
+  let paramsHtml;
+  if (migratedParams.length || hasSanOnAbilityCard) {
+    paramsHtml = renderAbilityCardChips(abilityItems);
+  } else if (hasGeneric) {
+    // エモクロア等の未移行表示（派生 HP/MP チップ含む）は従来どおり。
+    paramsHtml = renderGenericAttributes(c.system, sysDefsSafe, attrMap, "int");
+  } else if (Object.keys(abilities || {}).length) {
+    paramsHtml = `<div class="character-detail-chips">${Object.entries(abilities).map(([k, v]) => `<span class="character-detail-chip"><span class="character-detail-chip-key">${Utils.escapeHtml(k)}</span><span class="character-detail-chip-val">${Utils.escapeHtml(String(v))}</span></span>`).join("")}</div>`;
+  } else {
+    paramsHtml = `<p class="character-detail-muted">未登録</p>`;
+  }
 
   const statuses = currentStatusParamsLists?.statuses || [];
   const statusHtml = `

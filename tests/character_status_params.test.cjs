@@ -187,3 +187,41 @@ test("コードパスは HP/MP/SAN 名に必須依存しない（任意ラベル
   };
   assert.deepEqual(CSP.normalizeRows(CSP.rowsFromLists("x", lists)), lists);
 });
+
+test("appendSanToAbilityItems: CoC は保存済み SAN 行があるときだけ能力値へ足す", () => {
+  const params = [
+    { label: "STR", value: 50 },
+    { label: "POW", value: 55 }
+  ];
+  const withSan = CSP.appendSanToAbilityItems(
+    "CoC7",
+    params,
+    [{ label: "SAN", value: 40, max: 55 }],
+    { storedFromTable: true }
+  );
+  assert.deepEqual(withSan.at(-1), { label: "SAN", value: 40, max: 55 });
+
+  const missing = CSP.appendSanToAbilityItems(
+    "CoC7",
+    params,
+    [{ label: "HP", value: 12, max: 12 }],
+    { storedFromTable: true }
+  );
+  assert.equal(missing.some((i) => i.label === "SAN"), false);
+
+  const notStored = CSP.appendSanToAbilityItems(
+    "CoC6",
+    params,
+    [{ label: "SAN", value: 275, max: 275 }],
+    { storedFromTable: false }
+  );
+  assert.equal(notStored.some((i) => i.label === "SAN"), false);
+
+  const emoklore = CSP.appendSanToAbilityItems(
+    "エモクロアTRPG",
+    [{ label: "身体", value: 3 }],
+    [{ label: "SAN", value: 1, max: 1 }],
+    { storedFromTable: true }
+  );
+  assert.equal(emoklore.some((i) => i.label === "SAN"), false);
+});

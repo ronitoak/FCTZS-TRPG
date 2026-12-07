@@ -8,6 +8,12 @@ window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
     type: "feature",
+    title: "クトゥルフ能力値カードに SAN を出す",
+    detail: "キャラ詳細の能力値／パラメータ欄で、CoC6/CoC7 かつ character_status_params に SAN があるときだけ SAN（現在／最大）を末尾に表示します。未保存の場合は POW から作りません。"
+  },
+  {
+    date: "2026-12-07",
+    type: "feature",
     title: "キャラに汎用ステータス／パラメータを追加した",
     detail: "キャラクター詳細で、ラベル自由のステータス（現在値・最大値）とパラメータを追加・削除・編集できます。クトゥルフの HP/MP/SAN・能力値は登録時または初回表示で自動移行し、能力値変更時は派生ステータスの最大値を再計算します。"
   },

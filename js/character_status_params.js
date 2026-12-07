@@ -407,6 +407,34 @@
   }
 
   /**
+   * CoC6/CoC7 の能力値カード用: character_status_params に保存された SAN 行があるときだけ
+   * 能力値リスト末尾へ SAN を足す。テーブルに無い場合は POW から作らない。
+   * statusRows は normalizeRows 後の statuses（{ label, value, max }）。
+   */
+  function appendSanToAbilityItems(system, abilityItems, statusRows, options) {
+    const items = (Array.isArray(abilityItems) ? abilityItems : []).map((it) => ({
+      label: String(it?.label ?? "").trim(),
+      value: toIntOrZero(it?.value),
+      ...(it?.max != null ? { max: toIntOrNull(it.max) } : {})
+    })).filter((it) => it.label);
+    if (!options?.storedFromTable) return items;
+    const sys = normalizeSystem(system);
+    if (sys !== "CoC6" && sys !== "CoC7") return items;
+    if (items.some((it) => it.label === "SAN")) return items;
+    const san = (Array.isArray(statusRows) ? statusRows : [])
+      .find((s) => String(s?.label ?? "").trim() === "SAN");
+    if (!san) return items;
+    const next = {
+      label: "SAN",
+      value: toIntOrZero(san.value)
+    };
+    const max = toIntOrNull(san.max);
+    if (max != null) next.max = max;
+    items.push(next);
+    return items;
+  }
+
+  /**
    * 能力値属性行と params を突き合わせるための同期用ペイロード。
    * 既知ラベルのみ character_attributes へ戻す（感情キーは触らない）。
    */
@@ -445,6 +473,7 @@
     deriveLegacyLists,
     listsFromCharacter,
     recalculateDerivedStatuses,
+    appendSanToAbilityItems,
     attributeSyncFromParams,
     getRegistry,
     calcCoc7Bld,

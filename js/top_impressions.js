@@ -50,12 +50,17 @@
     const root = document.getElementById(containerId);
     if (!root) return;
 
+    const parsedLimit = Number.parseInt(root.dataset.limit || "", 10);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? parsedLimit
+      : HOME_LIMIT;
+
     root.innerHTML = `<p>読み込み中…</p>`;
 
     try {
       const data = await Utils.apiGet(
         "impressions/recent",
-        `limit=${encodeURIComponent(HOME_LIMIT)}`
+        `limit=${encodeURIComponent(limit)}`
       );
       const items = Array.isArray(data?.items) ? data.items : [];
 

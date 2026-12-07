@@ -10,7 +10,7 @@
 - Phase Aでは配列を正、junctionを同期先とする。APIをjunction読み取りへ切り替えた後に、別変更で正を逆転させる。
 - **2026-07 時点**: Worker は junction のみ洗替・読取。配列列は select しない。進捗は [`junction-read-progress.md`](./junction-read-progress.md)。
 - A-3より前に、通常書込みのBearer引継ぎ、R2 uploadのAuth API検証、認証済み履歴同期を含むWorker/フロント認証版をデプロイする。
-- Phase Cは、実装済みのBearer引継ぎとService Role内部処理をステージング確認するまで絶対に適用しない。
+- **Phase C は実施しない**（2026-11-02 決定）。RLS が無効なテーブルを有効化しない。§5 の C-1 以降は実行しない。棚卸し結果は [`security-smoke-log.md`](./security-smoke-log.md)。
 - SQL Editorでの実行者は通常 `postgres` である。RLS検証は別途、匿名キー・ログインJWT・Service Roleの各API経路でも行う。
 - `CREATE OR REPLACE VIEW` は同名ビューの列名・順序・型を変えられない。既存ビューと競合した場合は、先に現定義を保存し、メンテナンス時間内で `DROP VIEW` → `CREATE VIEW` を行う。
 
@@ -725,7 +725,9 @@ COMMIT;
 
 既存indexの `sessions(run_id,status,start)`、`sessions(run_id,start)`、`runs(scenario_id,status)`、`comments(target_type,target_id,created_at desc)`、各複合PKは保持する。小規模DBなので、実クエリで使われない追加indexは禁止する。
 
-## 5. Phase C: RLS強化
+## 5. Phase C: RLS強化（実施しない）
+
+**2026-11-02 決定: この節の C-1 以降は実行しない。** RLS が無効なテーブルは有効化しない。既に有効な6テーブル（`impressions`、`run_players`、`run_characters`、`scenario_interests`、`vote_ballots`、`vote_quotes`）は無効化しない。以下は不採用になった手順の記録である。
 
 ### C-0. 適用ゲート（必須）
 

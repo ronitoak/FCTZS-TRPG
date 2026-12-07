@@ -66,6 +66,7 @@ class _ScenariosListScreenState extends State<ScenariosListScreen> {
                           str(r['title']),
                           str(r['author']),
                           str(r['system']),
+                          systemDisplayName(r['system'], ''),
                         ].join(' ').toLowerCase();
                         return hay.contains(_query);
                       }).toList();
@@ -85,7 +86,7 @@ class _ScenariosListScreenState extends State<ScenariosListScreen> {
                       imageUrl: str(row['image_url'], ''),
                       title: str(row['title']),
                       subtitle:
-                          '${str(row['system'])} / ${str(row['author'])}\n$players'
+                          '${systemDisplayName(row['system'])} / ${str(row['author'])}\n$players'
                           '${row['run_count'] != null ? ' / 卓${row['run_count']}回' : ''}',
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(

@@ -98,6 +98,27 @@ class FctzsApiClient {
     return jsonDecode(response.body);
   }
 
+  Future<dynamic> patchJson(
+    String path, {
+    required Object body,
+    Map<String, String>? query,
+    bool authRequired = true,
+  }) async {
+    final response = await _http.patch(
+      _uri(path, query),
+      headers: {
+        ..._headers(authRequired: authRequired),
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode(body),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('PATCH $path failed: ${response.statusCode} ${response.body}');
+    }
+    if (response.body.isEmpty) return null;
+    return jsonDecode(response.body);
+  }
+
   Future<dynamic> deleteJson(
     String path, {
     Map<String, String>? query,
@@ -152,6 +173,18 @@ class FctzsApiClient {
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) return Map<String, dynamic>.from(decoded);
     throw Exception('Expected object from /api/schedule_match');
+  }
+
+  /// 特定日に空いている人（名簿全員 × 昼/夜）。ゲスト閲覧可。
+  Future<Map<String, dynamic>> fetchScheduleFree({
+    required String date,
+  }) async {
+    final decoded = await getJson('/api/schedule_free', query: {
+      'date': date,
+    });
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    throw Exception('Expected object from /api/schedule_free');
   }
 
   Future<List<dynamic>> fetchScenarios() async {
@@ -294,6 +327,113 @@ class FctzsApiClient {
     } catch (_) {
       return getList('/api/comments/recent');
     }
+  }
+
+  /// トップ向け新着感想。ネタバレ本文は `body == null`。ゲスト可。
+  Future<List<dynamic>> fetchRecentImpressions({int limit = 5}) async {
+    final decoded = await getJson('/api/impressions/recent', query: {
+      'limit': '$limit',
+    });
+    if (decoded is Map && decoded['items'] is List) {
+      return decoded['items'] as List<dynamic>;
+    }
+    if (decoded is List) return decoded;
+    throw Exception('Expected items from /api/impressions/recent');
+  }
+
+  Future<List<dynamic>> fetchImpressionsFeed({
+    String? scenarioId,
+    String? authorPlayerId,
+    int limit = 50,
+  }) async {
+    final query = <String, String>{'limit': '$limit'};
+    if (scenarioId != null && scenarioId.isNotEmpty) {
+      query['scenario_id'] = scenarioId;
+    }
+    if (authorPlayerId != null && authorPlayerId.isNotEmpty) {
+      query['author_player_id'] = authorPlayerId;
+    }
+    final decoded = await getJson('/api/impressions/feed', query: query);
+    if (decoded is Map && decoded['items'] is List) {
+      return decoded['items'] as List<dynamic>;
+    }
+    throw Exception('Expected items from /api/impressions/feed');
+  }
+
+  Future<void> postImpression({
+    required String body,
+    String? runId,
+    String? scenarioId,
+    bool isSpoiler = true,
+  }) async {
+    final payload = <String, dynamic>{
+      'body': body,
+      'is_spoiler': isSpoiler,
+    };
+    if (runId != null && runId.isNotEmpty) {
+      payload['run_id'] = runId;
+    } else if (scenarioId != null && scenarioId.isNotEmpty) {
+      payload['scenario_id'] = scenarioId;
+    }
+    await postJson('/api/impressions', body: payload);
+  }
+
+  Future<List<dynamic>> fetchPosts({int limit = 50}) =>
+      getList('/api/posts', query: {'limit': '$limit'});
+
+  Future<void> postBbs({
+    required String characterId,
+    required String author,
+    required String body,
+  }) async {
+    await postJson('/api/posts', body: {
+      'character_id': characterId,
+      'author': author,
+      'body': body,
+    });
+  }
+
+  Future<void> patchSessionNotes({
+    required String sessionId,
+    required String? notes,
+  }) async {
+    await patchJson(
+      '/api/sessions',
+      query: {'id': 'eq.$sessionId'},
+      body: {'notes': notes},
+    );
+  }
+
+  Future<void> closeRecruitment(String recruitmentId) async {
+    await patchJson(
+      '/api/recruitments',
+      query: {'id': 'eq.$recruitmentId'},
+      body: {'status': 'closed'},
+    );
+  }
+
+  Future<void> extendRecruitment({
+    required String recruitmentId,
+    required String deadlineIso,
+    required bool reopen,
+  }) async {
+    final body = <String, dynamic>{'deadline': deadlineIso};
+    if (reopen) body['status'] = 'open';
+    await patchJson(
+      '/api/recruitments',
+      query: {'id': 'eq.$recruitmentId'},
+      body: body,
+    );
+  }
+
+  Future<void> drawRecruitment(String recruitmentId) async {
+    await postJson('/api/recruitments/draw', body: {
+      'recruitment_id': recruitmentId,
+    });
+  }
+
+  Future<void> deleteRecruitment(String recruitmentId) async {
+    await deleteJson('/api/recruitments', query: {'id': 'eq.$recruitmentId'});
   }
 
   Future<List<dynamic>> fetchComments({

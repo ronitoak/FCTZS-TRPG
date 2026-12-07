@@ -1,6 +1,8 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/auth_controller.dart';
+import '../auth/player_lookup.dart';
 import '../media/image_urls.dart';
 import '../theme/app_theme.dart';
 import '../widgets/comments_section.dart';
@@ -104,6 +106,70 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
     );
   }
 
+  String _viewerNotes({
+    required String? notes,
+    required String discordId,
+    required bool joined,
+  }) {
+    final mention = '<@$discordId>';
+    var text = notes ?? '';
+    if (joined) {
+      text = text.replaceAll(mention, '').trim();
+      if (!RegExp(r'<@\d{17,20}>').hasMatch(text)) {
+        text = text.replaceAll('[観戦希望]', '').trim();
+      }
+      text = text.replaceAll(RegExp(r'\n\s*\n'), '\n').trim();
+    } else if (text.contains('[観戦希望]')) {
+      if (!text.contains(mention)) {
+        text = text.replaceFirst('[観戦希望]', '[観戦希望] $mention');
+      }
+    } else if (text.trim().isNotEmpty) {
+      text = '$text\n[観戦希望] $mention';
+    } else {
+      text = '[観戦希望] $mention';
+    }
+    final trimmed = text.trim();
+    return trimmed;
+  }
+
+  Future<void> _toggleViewer(Map<String, dynamic> session) async {
+    final auth = AuthScope.of(context);
+    if (!auth.isSignedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('観戦希望するにはDiscordログインが必要です')),
+      );
+      return;
+    }
+    final discordId = extractDiscordIdFromUser(auth.user);
+    if (discordId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Discord ID を取得できません')),
+      );
+      return;
+    }
+    final notes = session['notes']?.toString();
+    final joined = notes != null && notes.contains('<@$discordId>');
+    final next = _viewerNotes(notes: notes, discordId: discordId, joined: joined);
+    try {
+      await ApiScope.of(context).patchSessionNotes(
+        sessionId: str(session['id']),
+        notes: next.isEmpty ? null : next,
+      );
+      await _refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(joined ? '観戦希望を取り消しました' : '観戦希望を登録しました')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('観戦希望の更新に失敗しました: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -187,7 +253,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                 else
                   ...data.characters.map((c) => ListTile(
                         title: Text(str(c['name'])),
-                        subtitle: Text(str(c['system'])),
+                        subtitle: Text(systemDisplayName(c['system'])),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => CharacterDetailScreen(characterId: str(c['id'])),
@@ -198,24 +264,43 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                 if (data.sessions.isEmpty)
                   const ListTile(title: Text('なし'))
                 else
-                  ...data.sessions.map((s) {
+                ...data.sessions.map((s) {
                     final stream = str(s['stream_url'], '');
                     final replay = str(s['replay_url'], '');
-                    return ListTile(
-                      title: Text(str(s['title'], 'セッション')),
-                      subtitle: Text(
-                        '${formatDateTime(s['start'])} / ${str(s['status'])}'
-                        '${stream != '—' ? '\n配信: $stream' : ''}'
-                        '${replay != '—' ? '\nアーカイブ: $replay' : ''}',
-                      ),
-                      isThreeLine: stream != '—' || replay != '—',
-                      onLongPress: () {
-                        if (stream != '—') {
-                          _copyUrl(stream);
-                        } else if (replay != '—') {
-                          _copyUrl(replay);
-                        }
-                      },
+                    final auth = AuthScope.of(context);
+                    final discordId = extractDiscordIdFromUser(auth.user);
+                    final notes = s['notes']?.toString() ?? '';
+                    final joined = discordId != null && notes.contains('<@$discordId>');
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ListTile(
+                          title: Text(str(s['title'], 'セッション')),
+                          subtitle: Text(
+                            '${formatDateTime(s['start'])} / ${str(s['status'])}'
+                            '${stream != '—' ? '\n配信: $stream' : ''}'
+                            '${replay != '—' ? '\nアーカイブ: $replay' : ''}',
+                          ),
+                          isThreeLine: stream != '—' || replay != '—',
+                          onLongPress: () {
+                            if (stream != '—') {
+                              _copyUrl(stream);
+                            } else if (replay != '—') {
+                              _copyUrl(replay);
+                            }
+                          },
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton(
+                              onPressed: () => _toggleViewer(s),
+                              child: Text(joined ? '観戦取消' : '観戦希望'),
+                            ),
+                          ),
+                        ),
+                      ],
                     );
                   }),
                 CommentsSection(

@@ -80,6 +80,7 @@ function checkWorkerRoutes() {
     "/api/players",
     "/api/player_availability",
     "/api/schedule_match",
+    "/api/schedule_free",
     "/api/scenarios",
     "/api/runs",
     "/api/sessions",
@@ -89,6 +90,8 @@ function checkWorkerRoutes() {
     "/api/player_detail_summary",
     "/api/comments",
     "/api/comments/recent",
+    "/api/impressions/recent",
+    "/api/vote",
     "/api/upload"
   ];
   requiredRoutes.forEach(route => {
@@ -109,8 +112,9 @@ function checkWorkerRoutes() {
 
 function checkDomContracts() {
   const contracts = {
-    "index.html": ["common-nav", "guest-dashboard", "member-dashboard", "home-calendar-grid"],
-    "schedule/index.html": ["calendar-grid", "availability-modal", "compare-modal"],
+    "index.html": ["common-nav", "guest-dashboard", "member-dashboard", "home-calendar-grid", "top-impressions-root"],
+    "vote/index.html": ["vote-main", "vote-quote-form"],
+    "schedule/index.html": ["calendar-grid", "availability-modal", "compare-modal", "free-players-modal"],
     "player/detail.html": ["player-detail-root", "availability-modal"],
     "patch-notes/index.html": ["patch-notes-root"]
   };

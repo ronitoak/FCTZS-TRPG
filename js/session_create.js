@@ -213,6 +213,8 @@ Utils.domReady(async () => {
             const row = Array.isArray(result) ? result[0] : result;
             if (row?.discord_channel_error) {
                 sessionStorage.setItem("fctzs_discord_channel_error", String(row.discord_channel_error));
+            } else if (row?.discord_channel_warning) {
+                sessionStorage.setItem("fctzs_discord_channel_warning", String(row.discord_channel_warning));
             }
             Utils.showToast("セッションを登録しました", "success");
             if (row?.id) {

@@ -11,12 +11,6 @@
     memo: { w: 340, h: 300 }
   };
   const TYPE_LABEL = { pdf: "PDF", character: "キャラ", memo: "メモ" };
-  const SYSTEM_DISPLAY_NAMES = {
-    CoC6: "クトゥルフ神話TRPG",
-    CoC7: "新クトゥルフ神話TRPG",
-    エモクロアTRPG: "エモクロアTRPG",
-    ガイアケアTRPG: "ガイアケアTRPG"
-  };
   const COC_ABILITIES = [
     ["STR", "ability_str"],
     ["CON", "ability_con"],
@@ -43,8 +37,7 @@
   }
 
   function systemLabel(system) {
-    const raw = String(system || "");
-    return SYSTEM_DISPLAY_NAMES[raw] || raw;
+    return Utils.systemDisplayName(system);
   }
 
   function nextCascadePos() {

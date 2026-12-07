@@ -94,6 +94,7 @@ class _CharactersListScreenState extends State<CharactersListScreen> {
                           str(r['name']),
                           str(r['job']),
                           str(r['system']),
+                          systemDisplayName(r['system'], ''),
                           str(r['state']),
                           _playerName(r),
                         ].join(' ').toLowerCase();
@@ -164,7 +165,7 @@ class _CharactersListScreenState extends State<CharactersListScreen> {
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      '${str(row['system'])} / ${str(row['job'])}\nPL: ${_playerName(row)}',
+                                      '${systemDisplayName(row['system'])} / ${str(row['job'])}\nPL: ${_playerName(row)}',
                                       maxLines: 3,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(

@@ -146,6 +146,16 @@ test("予定取得は表示月の指定がないと拒否する", async () => {
   );
 });
 
+test("予定ステータスは未入力のハイフンから循環する", () => {
+  assert.equal(Utils.getAvailabilityStatusSymbol(""), "-");
+  assert.equal(Utils.getAvailabilityStatusSymbol("none"), "-");
+  assert.equal(Utils.normalizeAvailabilityStatus(""), "none");
+  assert.equal(Utils.cycleAvailabilityStatus("none"), "ok");
+  assert.equal(Utils.cycleAvailabilityStatus("ok"), "maybe");
+  assert.equal(Utils.cycleAvailabilityStatus("maybe"), "ng");
+  assert.equal(Utils.cycleAvailabilityStatus("ng"), "none");
+});
+
 test("renderCalendarは曜日を含む月間グリッドを生成する", () => {
   const calendar = new FakeElement("div");
   Utils.renderCalendar(calendar, 2026, 6, {
@@ -163,6 +173,18 @@ test("renderCalendarは曜日を含む月間グリッドを生成する", () => 
   assert.equal(july17.classList.contains("date-needs-input"), false);
   assert.equal(july18.classList.contains("date-needs-input"), true);
   assert.ok(july17.children.some(child => child.classList.contains("calendar-session-badge")));
+
+  const july17Badges = july17.children.find(child => child.classList.contains("calendar-availability-list"));
+  assert.ok(july17Badges);
+  assert.equal(july17Badges.children[0].textContent, "昼-");
+  assert.equal(july17Badges.children[1].textContent, "夜○");
+  assert.ok(july17Badges.children[0].classList.contains("status-none"));
+  assert.ok(july17Badges.children[1].classList.contains("status-ok"));
+
+  const july18Badges = july18.children.find(child => child.classList.contains("calendar-availability-list"));
+  assert.ok(july18Badges);
+  assert.equal(july18Badges.children[0].textContent, "昼-");
+  assert.equal(july18Badges.children[1].textContent, "夜-");
 });
 
 test("予定入力グリッドは変更されたスロットだけを保存形式へ変換する", () => {
@@ -174,6 +196,12 @@ test("予定入力グリッドは変更されたスロットだけを保存形�
   assert.equal(bulk.children.length, 31);
   const toggles = bulk.querySelectorAll(".bulk-slot-toggle");
   assert.equal(toggles.length, 62);
+  assert.equal(toggles[0].dataset.status, "ok");
+  assert.equal(toggles[0].textContent, "○");
+  assert.ok(toggles[0].classList.contains("select-ok"));
+  assert.equal(toggles[1].dataset.status, "none");
+  assert.equal(toggles[1].textContent, "-");
+  assert.ok(toggles[1].classList.contains("select-none"));
 
   toggles[0].dataset.status = "maybe";
   assert.deepEqual(Utils.collectAvailabilityChanges(bulk, "p1"), [{
@@ -257,4 +285,41 @@ test("予定比較adapterは未入力と全員空きを旧表示形式へ変換�
     label: "全員空き"
   });
   assert.equal(results["2026-07-02_night"].label, "未入力: 2人");
+
+  const noneAsUnset = Utils.aggregateScheduleMatches([
+    { player_id: "p1", target_date: "2026-07-01", time_slot: "afternoon", status: "ok", players: { player_name: "一郎" } },
+    { player_id: "p2", target_date: "2026-07-01", time_slot: "afternoon", status: "none", players: { player_name: "二郎" } }
+  ], ["p1", "p2"], 2026, 6);
+  assert.equal(noneAsUnset["2026-07-01_afternoon"].label, "未入力: 1人");
+  assert.equal(noneAsUnset["2026-07-01_afternoon"].color, "yellow");
+});
+
+test("特定日の空き一覧は名簿全員を昼夜に振り分ける", () => {
+  const result = Utils.aggregateScheduleFree(
+    [
+      { player_id: "p1", player_name: "一郎" },
+      { player_id: "p2", player_name: "二郎" },
+      { player_id: "p3", player_name: "三郎" },
+      { player_id: "p4", player_name: "四郎" }
+    ],
+    [
+      { player_id: "p1", target_date: "2026-07-01", time_slot: "afternoon", status: "ok" },
+      { player_id: "p1", target_date: "2026-07-01", time_slot: "night", status: "ok" },
+      { player_id: "p2", target_date: "2026-07-01", time_slot: "afternoon", status: "maybe" },
+      { player_id: "p2", target_date: "2026-07-01", time_slot: "night", status: "ng" },
+      { player_id: "p3", target_date: "2026-07-01", time_slot: "afternoon", status: "none" },
+      { player_id: "p1", target_date: "2026-07-02", time_slot: "afternoon", status: "ng" }
+    ],
+    "2026-07-01"
+  );
+
+  assert.equal(result.date, "2026-07-01");
+  assert.deepEqual(result.afternoon.ok.map(player => player.player_id), ["p1"]);
+  assert.deepEqual(result.afternoon.maybe.map(player => player.player_id), ["p2"]);
+  assert.deepEqual(result.afternoon.ng.map(player => player.player_id), []);
+  assert.deepEqual(result.afternoon.unset.map(player => player.player_id), ["p3", "p4"]);
+  assert.deepEqual(result.night.ok.map(player => player.player_id), ["p1"]);
+  assert.deepEqual(result.night.ng.map(player => player.player_id), ["p2"]);
+  assert.deepEqual(result.night.unset.map(player => player.player_id), ["p3", "p4"]);
+  assert.deepEqual(result.both_ok.map(player => player.player_id), ["p1"]);
 });

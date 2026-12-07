@@ -8,7 +8,7 @@
 |----|------|------|
 | フロント（本番） | Vanilla HTML/JS → `dist/` → Workers Static Assets（Worker `fctzs`） | [`docs/cloudflare-pages.md`](docs/cloudflare-pages.md), [`docs/platform-roadmap.md`](docs/platform-roadmap.md) |
 | API | Cloudflare Workers（`worker/index.js`、Worker `fctzs-trpg`） | [`docs/api-contract.md`](docs/api-contract.md) |
-| DB | Supabase（PostgreSQL + Auth + RLS） | [`docs/DB-overview.md`](docs/DB-overview.md), [`docs/DB_info.txt`](docs/DB_info.txt) |
+| DB | Supabase（PostgreSQL + Auth）。書込みの関門は Worker。無効テーブルへの RLS 有効化はしない | [`docs/DB-overview.md`](docs/DB-overview.md), [`docs/platform-roadmap.md`](docs/platform-roadmap.md) |
 | 画像 | R2（`POST /api/upload`） | Worker + [`docs/r2-cors.json`](docs/r2-cors.json) |
 | Flutter（並列・後回し） | 閲覧＋ログイン書込みまで実装済。追加パリティは DB/Worker/Web 完了後 | [`flutter/README.md`](flutter/README.md), [`docs/flutter-web-parity.md`](docs/flutter-web-parity.md) |
 | Discord | Webhook / Interactions / Cron | Worker + テスト用 `DISCORD_USE_TEST_WEBHOOK` |

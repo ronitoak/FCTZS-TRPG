@@ -18,10 +18,13 @@ test("チャンネル名は空白を整え、100文字で切る", () => {
 test("シナリオ名と同じカテゴリだけを使う", () => {
   const channels = [
     { id: "1", type: 0, name: "募集" },
-    { id: "2", type: 4, name: "シナリオA" },
-    { id: "3", type: 4, name: "別シナリオ" }
+    { id: "9", type: 4, name: "ANOMALIA", position: 20 },
+    { id: "2", type: 4, name: "シナリオA", position: 2 },
+    { id: "8", type: 4, name: " anomalia ", position: 5 },
+    { id: "3", type: 4, name: "別シナリオ", position: 3 }
   ];
   assert.equal(findScenarioCategory(channels, " シナリオA ")?.id, "2");
+  assert.equal(findScenarioCategory(channels, "ANOMALIA")?.id, "8");
   assert.equal(findScenarioCategory(channels, ""), null);
 });
 
@@ -40,6 +43,8 @@ test("チャンネルは全員から隠し、GMとPLだけに見せる", () => {
   assert.equal(open[0].deny, (1n << 10n).toString());
   assert.equal(open.find(row => row.id === "100000000000000003").type, 1);
   assert.notEqual(open.find(row => row.id === "100000000000000003").allow, "0");
+  const botAllow = BigInt(open.find(row => row.id === "100000000000000002").allow);
+  assert.equal(botAllow & ((1n << 4n) | (1n << 28n)), 0n);
   const readonly = buildMemberOverwrites({
     guildId: "100000000000000001",
     botUserId: "100000000000000002",

@@ -27,6 +27,8 @@
 | `GET /api/runs` | 卓（membership は junction） |
 | `GET /api/me` / `POST /api/me/link` | ログイン本人の連携状態・自己連携 |
 | `GET /api/schedule_match` | 予定照合 |
+| `GET /api/schedule_free` | 特定日の空き一覧 |
+| `GET /api/schedule_input_status` | 表示月の入力状況 |
 
 ## コードスタブ
 

@@ -12,6 +12,6 @@
 | character_details | 410 + Flutter 分割 GET + view DROP **適用済** |
 | 404 画像 NULL 化 | 適用済 |
 
-**次の本線は Flutter ではなく** DB / Worker / Web の残り（配列列 DROP・Phase C）。Flutter 追加パリティはそれが終わってから（[`platform-roadmap.md`](../docs/platform-roadmap.md)）。
+配列列 DROP は **適用済（2026-07-21）**。Phase C（無効テーブルへの RLS 有効化）は **実施しない**（2026-11-02 決定。[`platform-roadmap.md`](../docs/platform-roadmap.md)）。
 
 詳細: [`docs/junction-read-progress.md`](../docs/junction-read-progress.md)、[`docs/legacy-api-retirement.md`](../docs/legacy-api-retirement.md)

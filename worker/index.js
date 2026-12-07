@@ -496,6 +496,7 @@ function stripMembershipFromRunPayload(payload) {
   delete payload.create_discord_channel;
   delete payload.discord_channel_id;
   delete payload.discord_channel_error;
+  delete payload.discord_channel_warning;
 }
 
 /**
@@ -3366,6 +3367,61 @@ async function loadDiscordChannelActors(env, memberPlayerIds) {
   return { ok: true, token, guildId, botUserId: bot?.id, discordIds };
 }
 
+function isDiscordMissingPermissions(err) {
+  return err?.status === 403 || /missing permissions/i.test(String(err?.message || ""));
+}
+
+function readableDiscordError(err, fallback) {
+  if (isDiscordMissingPermissions(err)) {
+    return "Discordが権限不足と返しました。サーバー設定のロール一覧で、Botのロールを参加者より上に移動してください。";
+  }
+  return err?.message || fallback;
+}
+
+async function putChannelOverwrites(token, channelId, overwrites) {
+  await discordBotJson(token, `/channels/${encodeURIComponent(channelId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ permission_overwrites: overwrites })
+  });
+}
+
+async function assignChannelMembers(token, channelId, actors, readonly) {
+  const full = buildMemberOverwrites({
+    guildId: actors.guildId,
+    botUserId: actors.botUserId,
+    memberDiscordIds: actors.discordIds,
+    readonly
+  });
+  try {
+    await putChannelOverwrites(token, channelId, full);
+    return { skipped: 0 };
+  } catch (err) {
+    if (!isDiscordMissingPermissions(err)) throw err;
+  }
+  const kept = [];
+  let skipped = 0;
+  for (const memberId of actors.discordIds || []) {
+    try {
+      await putChannelOverwrites(token, channelId, buildMemberOverwrites({
+        guildId: actors.guildId,
+        botUserId: actors.botUserId,
+        memberDiscordIds: [...kept, memberId],
+        readonly
+      }));
+      kept.push(memberId);
+    } catch (memberErr) {
+      if (!isDiscordMissingPermissions(memberErr)) throw memberErr;
+      skipped += 1;
+    }
+  }
+  return { skipped };
+}
+
+function channelMemberWarning(skipped) {
+  if (!skipped) return "";
+  return "Botより上のロールの人は、チャンネルに追加できませんでした。サーバー設定でBotのロールを上へ移動すると追加できます。";
+}
+
 async function saveRunDiscordChannelId(env, runId, channelId) {
   const { res, text } = await sbServiceFetch(
     env,
@@ -3410,22 +3466,27 @@ async function provisionRunDiscordChannel(env, run, memberPlayerIds) {
         permission_overwrites: buildMemberOverwrites({
           guildId: actors.guildId,
           botUserId: actors.botUserId,
-          memberDiscordIds: actors.discordIds,
+          memberDiscordIds: [],
           readonly: false
         })
       })
     });
     createdChannelId = channel?.id ? String(channel.id) : "";
     if (!createdChannelId) return { ok: false, error: "Discordチャンネルの作成に失敗しました" };
+    const assigned = await assignChannelMembers(actors.token, createdChannelId, actors, false);
     const saved = await saveRunDiscordChannelId(env, run.id, createdChannelId);
     if (!saved) {
       await discordBotJson(actors.token, `/channels/${createdChannelId}`, { method: "DELETE" }).catch(() => {});
       return { ok: false, error: "チャンネルは作りましたが、卓への保存に失敗しました" };
     }
-    return { ok: true, discord_channel_id: createdChannelId };
+    return {
+      ok: true,
+      discord_channel_id: createdChannelId,
+      warning: channelMemberWarning(assigned.skipped)
+    };
   } catch (err) {
     console.error("Discord channel create failed:", err);
-    return { ok: false, error: err.message || "Discordチャンネルの作成に失敗しました" };
+    return { ok: false, error: readableDiscordError(err, "Discordチャンネルの作成に失敗しました") };
   }
 }
 
@@ -3433,21 +3494,11 @@ async function syncRunDiscordChannelMembers(env, channelId, memberPlayerIds) {
   try {
     const actors = await loadDiscordChannelActors(env, memberPlayerIds);
     if (!actors.ok) return actors;
-    await discordBotJson(actors.token, `/channels/${encodeURIComponent(channelId)}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        permission_overwrites: buildMemberOverwrites({
-          guildId: actors.guildId,
-          botUserId: actors.botUserId,
-          memberDiscordIds: actors.discordIds,
-          readonly: false
-        })
-      })
-    });
-    return { ok: true };
+    const assigned = await assignChannelMembers(actors.token, channelId, actors, false);
+    return { ok: true, warning: channelMemberWarning(assigned.skipped) };
   } catch (err) {
     console.error("Discord channel member sync failed:", err);
-    return { ok: false, error: err.message || "参加者のチャンネル権限を更新できませんでした" };
+    return { ok: false, error: readableDiscordError(err, "参加者のチャンネル権限を更新できませんでした") };
   }
 }
 
@@ -3466,21 +3517,11 @@ async function applyRunDiscordChannelAction(env, channelId, memberPlayerIds, act
       }
       return { ok: true, discord_channel_id: null };
     }
-    await discordBotJson(actors.token, `/channels/${encodeURIComponent(channelId)}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        permission_overwrites: buildMemberOverwrites({
-          guildId: actors.guildId,
-          botUserId: actors.botUserId,
-          memberDiscordIds: actors.discordIds,
-          readonly: true
-        })
-      })
-    });
+    await assignChannelMembers(actors.token, channelId, actors, true);
     return { ok: true, discord_channel_id: channelId };
   } catch (err) {
     console.error("Discord channel action failed:", err);
-    return { ok: false, error: err.message || "チャンネルを更新できませんでした" };
+    return { ok: false, error: readableDiscordError(err, "チャンネルを更新できませんでした") };
   }
 }
 
@@ -4513,7 +4554,7 @@ async function handlePost(request, env, ctx, url) {
       if (editable.run.discord_channel_id) return jsonErr("Discordチャンネルは既にあります", 409);
       const created = await provisionRunDiscordChannel(env, editable.run, memberPlayerIds);
       if (!created.ok) return jsonErr(created.error || "Discordチャンネルの作成に失敗しました", 502);
-      return jsonOk({ ok: true, discord_channel_id: created.discord_channel_id }, 201);
+      return jsonOk({ ok: true, discord_channel_id: created.discord_channel_id, warning: created.warning || "" }, 201);
     }
 
     if (url.pathname === "/api/runs") {
@@ -4550,8 +4591,12 @@ async function handlePost(request, env, ctx, url) {
             [out.gm_id, ...(normalizeIdList(body.player_ids) || [])].filter(Boolean).map(String)
           )];
           const channel = await provisionRunDiscordChannel(env, out, memberPlayerIds);
-          if (channel.ok) out.discord_channel_id = channel.discord_channel_id;
-          else out.discord_channel_error = channel.error;
+          if (channel.ok) {
+            out.discord_channel_id = channel.discord_channel_id;
+            if (channel.warning) out.discord_channel_warning = channel.warning;
+          } else {
+            out.discord_channel_error = channel.error;
+          }
         }
         ctx.waitUntil(syncCharacterScenarios(out, env));
         const actor = await resolveActorForNotify(env, callerPlayerId);
@@ -5105,6 +5150,7 @@ async function handlePatch(request, env, ctx, url) {
                 [after.gm_id, ...nextIds]
               );
               if (!synced.ok && hydrated[0]) hydrated[0].discord_channel_error = synced.error;
+              else if (synced.warning && hydrated[0]) hydrated[0].discord_channel_warning = synced.warning;
             }
           }
           return new Response(JSON.stringify(hydrated), { status: 200, headers: jsonHeaders });

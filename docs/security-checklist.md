@@ -32,6 +32,7 @@ WHERE n.nspname = 'public'
     'characters', 'character_attributes', 'character_skills', 'character_scenarios',
     'scenarios', 'scenario_interests', 'runs', 'run_players', 'run_characters', 'sessions',
     'recruitments', 'recruitment_applicants', 'comments', 'posts',
+    'impressions', 'vote_ballots', 'vote_quotes',
     'session_rooms', 'session_scenes', 'session_messages',
     'session_message_secrets', 'session_message_documents', 'session_room_statuses'
   )
@@ -54,7 +55,7 @@ Worker 経由でも、最終防衛線は Supabase RLS です。各経路で同�
 | anon（Bearerなし / anon keyのみ） | `GET /api/players` 等のSELECT、`POST /api/comments` 等の書込み | SELECTは可、書込みは Worker 401 または PostgREST 拒否 |
 | 本人JWT | 自分の `characters` / `player_profiles` / `player_availability` を PATCH | 成功する |
 | 他人JWT | 他人の `characters?id=eq.<victim>` を PATCH / DELETE | 0件更新または 401/403 |
-| Service Role | Discord Interaction・Cron・`/api/player_availability/session_block` | 内部処理のみ成功。通常ブラウザ経路からは呼べないこと |
+| Service Role | Discord Interaction・Cron（開催通知・募集クローズ・空き予定の月次削除）・`/api/player_availability/session_block` | 内部処理のみ成功。通常ブラウザ経路からは呼べないこと |
 
 ### 3.1 本人 / 他人 PATCH の例（Dashboard または curl）
 

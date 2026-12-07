@@ -139,7 +139,7 @@ class _ScenarioDetailScreenState extends State<ScenarioDetailScreen> {
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
                             const SizedBox(height: 4),
-                            MutedText('${str(s['system'])} / ${str(s['author'])}'),
+                            MutedText('${systemDisplayName(s['system'])} / ${str(s['author'])}'),
                             const SizedBox(height: 12),
                             KvTile('人数', '${str(s['min_players'], '?')}〜${str(s['max_players'], '?')}'),
                             KvTile('想定時間(分)', str(s['play_time_minutes'])),
@@ -197,7 +197,7 @@ class _ScenarioDetailScreenState extends State<ScenarioDetailScreen> {
                         padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
                         child: EntityCard(
                           title: str(c['name']),
-                          subtitle: str(c['system']),
+                          subtitle: systemDisplayName(c['system']),
                           badge: StatusBadge(str(c['state'])),
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(

@@ -2,7 +2,7 @@
 
 現行の静的 Web（Cloudflare Workers Static Assets / Worker `fctzs`）は本番閲覧用として残し、Flutter は**同じ Worker API** を叩く別アプリとして閲覧できるようにする。
 
-**優先順**: DB / Worker / Web の残りが完了するまで、Flutter の**新規機能追加は後回し**（[`docs/platform-roadmap.md`](../docs/platform-roadmap.md)）。既に入っている閲覧・ログイン書込みはそのまま維持する。
+**優先順**: 無効なテーブルへの RLS 有効化はしない。Flutter の追加は [`docs/flutter-web-parity.md`](../docs/flutter-web-parity.md) の候補から、必要になったものだけ。既にある閲覧とログイン書込みはそのまま維持する。
 
 詳細契約: [`docs/api-contract.md`](../docs/api-contract.md)  
 全体方針: [`docs/platform-roadmap.md`](../docs/platform-roadmap.md)  
@@ -69,14 +69,9 @@ GitHub Actions の **Deploy Flutter Web** からもデプロイできる。
 - 上書き: `--dart-define=AUTH_REDIRECT_URL=...` / `SUPABASE_URL` / `SUPABASE_ANON_KEY`
 - 気になる／募集応募は **players 連携**（`user_id` または `discord_id`）が必要
 
-### 次のマイルストーン案
+### 採用（2026-11-02）
 
-- ~~スケジュール照合（`/api/schedule_match`）~~ → 実装済み（ゲスト）
-- ~~Discord ログイン + コメント投稿~~ → 詳細5画面で実装済み
-- ~~気になる / 募集応募~~ → 実装済み
-- ~~ホーム個人ダッシュボード~~ → 次回予定・自分の募集・スタイルおすすめ
-- ~~予定カレンダー／一括入力~~ → ホーム埋め込み（昼/夜）
-- プロフィール編集、またはキャラ／シナリオ作成
+正本は [`docs/flutter-web-parity.md`](../docs/flutter-web-parity.md)。追加は新着感想、感想一覧、観戦希望、募集主操作、なりチャ。外すのは個人ダッシュボードとスケジュール照合。投票は保留。
 
 ## 移行 vs 並列の再判断
 

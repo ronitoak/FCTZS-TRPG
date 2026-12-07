@@ -73,6 +73,18 @@ window.PATCH_NOTES = Object.freeze([
   },
   {
     date: "2026-12-06",
+    type: "fix",
+    title: "同じシナリオ名のDiscordカテゴリを重複して作らない",
+    detail: "卓のDiscordチャンネルは、大文字小文字や前後の空白が違っても、すでにあるシナリオ名のカテゴリを使います。"
+  },
+  {
+    date: "2026-12-06",
+    type: "fix",
+    title: "Discordチャンネル作成の権限エラーを避けた",
+    detail: "卓のDiscordチャンネルは、参加者の権限設定で止まっても先に作成します。Botより上のロールの人は、そのロールをBotより下げるまでチャンネルに追加できません。"
+  },
+  {
+    date: "2026-12-06",
     type: "feature",
     title: "卓からDiscordチャンネルを作れるようにした",
     detail: "卓作成時にDiscordチャンネルを作れます。"

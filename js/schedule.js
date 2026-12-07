@@ -1,6 +1,6 @@
 "use strict";
 
-// 月間予定の閲覧・一括入力・複数人比較・CSV取込・開催登録を同じカレンダー状態で調整する。
+// 月間予定の閲覧・一括入力・特定日の空き一覧・複数人比較・CSV取込・開催登録を同じカレンダー状態で調整する。
 (() => {
 
 let currentDate = new Date(); // 再描画や前後月移動でも表示月を共有する。
@@ -8,6 +8,15 @@ let allSessions = [];         // フィルタ変更ごとの再取得を避け�
 let compareMode = false;
 let comparisonData = {};
 const comparisonRequestToken = Utils.createLatestRequestToken();
+const freePlayersRequestToken = Utils.createLatestRequestToken();
+let inputStatusOpen = false;
+let inputStatusPlayerIds = null;
+const inputStatusRequestToken = Utils.createLatestRequestToken();
+const INPUT_STATUS_LABELS = {
+  unset: "未入力",
+  partial: "入力済",
+  complete: "入力完了"
+};
 
 let globalPlayers = [];
 let parsedCsvData = null;
@@ -88,6 +97,9 @@ function renderCalendar() {
         });
         cell.appendChild(matchBadge);
       });
+    },
+    onDateClick: (dateStr) => {
+      void openFreePlayersModal(dateStr);
     }
   });
 }
@@ -127,6 +139,7 @@ async function saveBulkAvailability() {
       await runComparison();
     } else {
       await fetchScheduleData();
+      await refreshInputStatusIfOpen();
     }
   } catch (err) {
     console.error("一括保存エラー:", err);
@@ -190,6 +203,7 @@ async function runComparison() {
     compareMode = true;
     closeModal('compare-modal');
     renderCalendar();
+    await openInputStatus(selectedIds);
     return true;
   } catch (err) {
     if (!comparisonRequestToken.isLatest(requestToken)) return false;
@@ -199,12 +213,252 @@ async function runComparison() {
   }
 }
 
+function toIsoDate(year, monthIndex, day) {
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function defaultFreePlayersDate() {
+  const today = new Date();
+  if (today.getFullYear() === currentDate.getFullYear() && today.getMonth() === currentDate.getMonth()) {
+    return toIsoDate(today.getFullYear(), today.getMonth(), today.getDate());
+  }
+  return toIsoDate(currentDate.getFullYear(), currentDate.getMonth(), 1);
+}
+
+function renderFreePlayerGroup(title, symbol, players, extraClass) {
+  const wrap = document.createElement("section");
+  wrap.className = `schedule-free-group${extraClass ? ` ${extraClass}` : ""}`;
+  const heading = document.createElement("h5");
+  heading.textContent = `${symbol} ${title}（${players.length}）`;
+  const list = document.createElement("ul");
+  if (players.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "u-muted";
+    empty.textContent = "なし";
+    list.appendChild(empty);
+  } else {
+    players.forEach(player => {
+      const item = document.createElement("li");
+      item.textContent = player.player_name || player.player_id;
+      list.appendChild(item);
+    });
+  }
+  wrap.append(heading, list);
+  return wrap;
+}
+
+function renderFreePlayersResult(data) {
+  const resultEl = document.getElementById("free-players-result");
+  const allDayEl = document.getElementById("free-players-all-day");
+  if (!resultEl) return;
+
+  const bothOk = Array.isArray(data?.both_ok) ? data.both_ok : [];
+  if (allDayEl) {
+    allDayEl.textContent = bothOk.length
+      ? `昼も夜も○: ${bothOk.map(player => player.player_name).join("、")}`
+      : "昼も夜も○の人はいません";
+  }
+
+  resultEl.replaceChildren();
+  [
+    { key: "afternoon", label: "昼" },
+    { key: "night", label: "夜" }
+  ].forEach(({ key, label }) => {
+    const slot = data?.[key] || { ok: [], maybe: [], ng: [], unset: [] };
+    const column = document.createElement("div");
+    column.className = "schedule-free-slot";
+    const heading = document.createElement("h4");
+    heading.textContent = label;
+    column.append(
+      heading,
+      renderFreePlayerGroup("空き", "○", slot.ok || []),
+      renderFreePlayerGroup("調整中", "△", slot.maybe || []),
+      renderFreePlayerGroup("不可", "×", slot.ng || [], "schedule-free-group--muted"),
+      renderFreePlayerGroup("未入力", "-", slot.unset || [], "schedule-free-group--muted")
+    );
+    resultEl.appendChild(column);
+  });
+}
+
+async function loadFreePlayers(dateStr) {
+  const date = String(dateStr || "").trim();
+  const resultEl = document.getElementById("free-players-result");
+  const allDayEl = document.getElementById("free-players-all-day");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    Utils.showToast("日付を選んでください", "error");
+    return false;
+  }
+  if (resultEl) resultEl.replaceChildren();
+  if (allDayEl) allDayEl.textContent = "読み込み中…";
+  const requestToken = freePlayersRequestToken.issue();
+  try {
+    const data = await Utils.apiGetWithFallback(
+      `schedule_free?date=${encodeURIComponent(date)}`,
+      async () => {
+        const [players, rows] = await Promise.all([
+          Utils.getPlayers(),
+          Utils.apiGet(`player_availability?select=player_id,time_slot,status,players(player_name)&target_date=eq.${encodeURIComponent(date)}`)
+        ]);
+        return Utils.aggregateScheduleFree(players, rows, date);
+      }
+    );
+    if (!freePlayersRequestToken.isLatest(requestToken)) return false;
+    renderFreePlayersResult(data);
+    return true;
+  } catch (err) {
+    if (!freePlayersRequestToken.isLatest(requestToken)) return false;
+    console.error("空き一覧の取得に失敗しました", err);
+    if (allDayEl) allDayEl.textContent = "";
+    Utils.showToast("空き一覧の取得に失敗しました", "error");
+    return false;
+  }
+}
+
+async function openFreePlayersModal(dateStr) {
+  const dateInput = document.getElementById("free-players-date");
+  const nextDate = dateStr || dateInput?.value || defaultFreePlayersDate();
+  if (dateInput) dateInput.value = nextDate;
+  document.getElementById("free-players-modal")?.showModal();
+  await loadFreePlayers(nextDate);
+}
+
 function closeModal(modalId) {
   const modal = document.getElementById(modalId);
   if (modal && typeof modal.close === "function") modal.close();
 }
 // HTML のインライン onclick から呼ばれる公開契約のため、明示的に window へ残す。
 window.closeModal = closeModal;
+
+function setInputStatusPanelOpen(open) {
+  inputStatusOpen = open;
+  const board = document.getElementById("schedule-board");
+  const aside = document.getElementById("schedule-input-status");
+  if (board) board.classList.toggle("is-status-open", open);
+  if (aside) aside.hidden = !open;
+}
+
+function closeInputStatus() {
+  inputStatusOpen = false;
+  inputStatusPlayerIds = null;
+  setInputStatusPanelOpen(false);
+}
+
+function renderInputStatus(data, playerIds) {
+  const body = document.getElementById("schedule-input-status-body");
+  const scopeEl = document.getElementById("schedule-input-status-scope");
+  const countsEl = document.getElementById("schedule-input-status-counts");
+  if (!body) return;
+
+  const players = Array.isArray(data?.players) ? data.players : [];
+  const counts = data?.counts || { unset: 0, partial: 0, complete: 0 };
+  if (scopeEl) {
+    scopeEl.textContent = playerIds
+      ? `比較メンバー（${players.length}人）`
+      : `名簿全員（${players.length}人）`;
+  }
+  if (countsEl) {
+    countsEl.textContent = `${INPUT_STATUS_LABELS.unset} ${counts.unset || 0} / ${INPUT_STATUS_LABELS.partial} ${counts.partial || 0} / ${INPUT_STATUS_LABELS.complete} ${counts.complete || 0}`;
+  }
+
+  body.replaceChildren();
+  if (players.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 2;
+    cell.textContent = "表示できるメンバーがいません";
+    row.appendChild(cell);
+    body.appendChild(row);
+    return;
+  }
+
+  players.forEach(player => {
+    const row = document.createElement("tr");
+    const nameCell = document.createElement("td");
+    nameCell.textContent = player.player_name || player.player_id || "";
+    const statusCell = document.createElement("td");
+    const status = INPUT_STATUS_LABELS[player.status] ? player.status : "unset";
+    statusCell.className = `schedule-input-status-status schedule-input-status-status--${status}`;
+    statusCell.textContent = INPUT_STATUS_LABELS[status];
+    row.append(nameCell, statusCell);
+    body.appendChild(row);
+  });
+}
+
+async function refreshInputStatus() {
+  const aside = document.getElementById("schedule-input-status");
+  if (!inputStatusOpen || !aside) return false;
+
+  const year = currentDate.getFullYear();
+  const month = currentDate.getMonth();
+  const { start, end } = Utils.getMonthDateRange(year, month);
+  const playerIds = Array.isArray(inputStatusPlayerIds) ? inputStatusPlayerIds.slice() : null;
+  const encodedIds = playerIds
+    ? playerIds.map(id => encodeURIComponent(id)).join(",")
+    : "";
+  const query = playerIds
+    ? `schedule_input_status?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}&player_ids=${encodedIds}`
+    : `schedule_input_status?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`;
+
+  const scopeEl = document.getElementById("schedule-input-status-scope");
+  const countsEl = document.getElementById("schedule-input-status-counts");
+  const body = document.getElementById("schedule-input-status-body");
+  if (scopeEl) scopeEl.textContent = "読み込み中…";
+  if (countsEl) countsEl.textContent = "";
+  if (body) body.replaceChildren();
+
+  const requestToken = inputStatusRequestToken.issue();
+  try {
+    if (!globalPlayers.length) {
+      const players = await Utils.getPlayers();
+      globalPlayers = Array.isArray(players) ? players : [];
+    }
+    const data = await Utils.apiGetWithFallback(
+      query,
+      async () => {
+        const roster = playerIds
+          ? globalPlayers.filter(player => playerIds.includes(String(player.player_id)))
+          : globalPlayers;
+        const availabilityQuery = playerIds
+          ? `player_availability?select=player_id,target_date,time_slot,status&player_id=in.(${encodedIds})&target_date=gte.${start}&target_date=lte.${end}&limit=5000`
+          : `player_availability?select=player_id,target_date,time_slot,status&target_date=gte.${start}&target_date=lte.${end}&limit=5000`;
+        const rows = await Utils.apiGet(availabilityQuery);
+        return Utils.aggregateScheduleInputStatus(roster, rows, year, month);
+      }
+    );
+    if (!inputStatusRequestToken.isLatest(requestToken)) return false;
+    renderInputStatus(data, playerIds);
+    return true;
+  } catch (err) {
+    if (!inputStatusRequestToken.isLatest(requestToken)) return false;
+    console.error("入力状況の取得に失敗しました", err);
+    if (scopeEl) scopeEl.textContent = "";
+    Utils.showToast("入力状況の取得に失敗しました", "error");
+    return false;
+  }
+}
+
+async function refreshInputStatusIfOpen() {
+  if (!inputStatusOpen) return false;
+  return refreshInputStatus();
+}
+
+async function openInputStatus(playerIds) {
+  inputStatusPlayerIds = Array.isArray(playerIds) && playerIds.length
+    ? playerIds.map(String)
+    : null;
+  setInputStatusPanelOpen(true);
+  return refreshInputStatus();
+}
+
+async function toggleInputStatus() {
+  const moreMenu = document.querySelector(".calendar-toolbar-more");
+  if (moreMenu) moreMenu.open = false;
+  if (inputStatusOpen && !inputStatusPlayerIds) {
+    closeInputStatus();
+    return false;
+  }
+  return openInputStatus(null);
+}
 
 async function initCompareModalData() {
   try {
@@ -343,7 +597,10 @@ async function main() {
     prevBtn.addEventListener("click", () => {
       currentDate.setMonth(currentDate.getMonth() - 1);
       if (compareMode) runComparison();
-      else renderCalendar();
+      else {
+        renderCalendar();
+        void refreshInputStatusIfOpen();
+      }
     });
   }
 
@@ -351,7 +608,10 @@ async function main() {
     nextBtn.addEventListener("click", () => {
       currentDate.setMonth(currentDate.getMonth() + 1);
       if (compareMode) runComparison();
-      else renderCalendar();
+      else {
+        renderCalendar();
+        void refreshInputStatusIfOpen();
+      }
     });
   }
 
@@ -364,9 +624,24 @@ async function main() {
     document.getElementById("compare-modal")?.showModal();
   });
 
+  document.getElementById("free-players-btn")?.addEventListener("click", () => {
+    void openFreePlayersModal();
+  });
+  document.getElementById("close-free-players-btn")?.addEventListener("click", () => {
+    closeModal("free-players-modal");
+  });
+  document.getElementById("free-players-date")?.addEventListener("change", () => {
+    const date = document.getElementById("free-players-date")?.value;
+    if (date) void loadFreePlayers(date);
+  });
+
   document.getElementById("close-modal-btn")?.addEventListener("click", () => closeModal("availability-modal"));
   document.getElementById("save-availability-btn")?.addEventListener("click", saveBulkAvailability);
   document.getElementById("run-compare-btn")?.addEventListener("click", runComparison);
+  document.getElementById("input-status-btn")?.addEventListener("click", () => {
+    void toggleInputStatus();
+  });
+  document.getElementById("schedule-input-status-close")?.addEventListener("click", closeInputStatus);
   document.getElementById("modal-player-id")?.addEventListener("change", () => {
     renderBulkInputGrid();
   });
@@ -436,7 +711,16 @@ async function main() {
           return;
       }
 
-      const statusMap = { "○": "ok", "△": "maybe", "×": "ng", "◯": "ok" };
+      const statusMap = {
+        "○": "ok",
+        "◯": "ok",
+        "△": "maybe",
+        "×": "ng",
+        "-": "none",
+        "－": "none",
+        "−": "none",
+        "ー": "none"
+      };
 
       parsedCsvData.dataRows.forEach(row => {
           const rawDateStr = row[0];
@@ -463,7 +747,7 @@ async function main() {
           }
 
           Object.entries(columnMap).forEach(([colIndex, playerId]) => {
-              const rawStatus = row[colIndex];
+              const rawStatus = String(row[colIndex] ?? "").trim();
               const status = statusMap[rawStatus];
 
               if (status) {
@@ -499,7 +783,10 @@ async function main() {
               closeModal("csv-mapping-modal");
               Utils.showToast(`${dedupedPayload.length}件の予定データをインポートしました！`, "success");
               if (compareMode) await runComparison();
-              else await fetchScheduleData();
+              else {
+                await fetchScheduleData();
+                await refreshInputStatusIfOpen();
+              }
           }
       } catch (err) {
           console.error("CSVインポートエラー:", err);

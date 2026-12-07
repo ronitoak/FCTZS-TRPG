@@ -13,7 +13,7 @@
 | CORS | `Access-Control-Allow-Origin: *`。許可ヘッダに `Authorization` / `Content-Type` / `X-Discord-Provider-Token` |
 | GET | 認証任意（付けると利用者 JWT が PostgREST へ転送される）。`GET /api/me` は例外で Bearer 必須 |
 | POST / PATCH / DELETE | 原則として**有効な Bearer JWT 必須**（Auth API で実検証） |
-| Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要。スラッシュコマンド `/session` は名簿連携済みの卓GM・参加PLだけが開催回を追加し、卓詳細と同じくその日の昼と夜を × にする。終了済み卓は候補に出さない。結果はチャンネルに表示する |
+| Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要。スラッシュコマンド `/session` は名簿連携済みの卓GM・参加PLだけが開催回を追加し、卓詳細と同じくその日の昼・夜を × にする。終了済み卓は候補に出さない。結果はチャンネルに表示する |
 | 卓チャンネル | `POST /api/runs` の `create_discord_channel: true`、または `POST /api/runs/discord-channel`。完結時の閲覧専用・削除は `POST /api/runs/discord-channel/access`。サーバー ID は Secret `DISCORD_GUILD_ID`。チャンネル ID は `runs.discord_channel_id` |
 
 所有権の最終防衛線は Supabase RLS。Worker は募集・応募・予定などで `player_id` を JWT から上書きする。
@@ -39,6 +39,10 @@
 | 6b | GET | `/api/character_status_params?character_id=` | 汎用ステータス／パラメータ行（Issue #6）。書込は POST upsert / DELETE 洗替。作成時は `POST /api/character_full` の `status_params` |
 | 6c | GET | `/api/session-rooms?run_id=` | セッションルーム復元（Issue #7/#19）。Bearer + 名簿連携必須。参加者のみ。秘匿結果は GM 応答にだけ付く |
 | 7 | GET | `/api/comments/recent/with_names` | 最近コメント。失敗時は `/api/comments/recent` |
+| 8 | GET | `/api/schedule_match` | 複数人の予定照合（全員空き／不可／調整中） |
+| 9 | GET | `/api/schedule_free` | 特定日に空いている人（名簿全員・昼/夜） |
+| 10 | GET | `/api/impressions/recent` | トップ向け新着感想。ネタバレ本文は `body: null` |
+| 11 | GET | `/api/schedule_input_status` | 表示月の入力状況（未入力／入力済／入力完了） |
 
 クエリは PostgREST 風（`id=eq...`, `order=...`）を Worker が中継する画面がある。新規クライアントは **パス＋必要最小限の query** に留める。
 
@@ -154,12 +158,26 @@ Web 実装: [`js/home.js`](../js/home.js) の `resolvePlayerLinkBanner`。
 
 | Method | Path | 認証 | 内容 |
 |--------|------|------|------|
-| GET | `/api/impressions?run_id=` | Bearer + 名簿連携 | 卓の感想。参加者は全件、非参加者は自分の投稿のみ |
-| GET | `/api/impressions?scenario_id=` | Bearer + 名簿連携 | 参加卓＋自分の投稿＋卓なし分（閲覧可なら）。`runs` メタ付き |
-| GET | `/api/impressions/feed` | Bearer + 名簿連携 | 一覧用フィード。任意で `scenario_id` / `author_player_id` / `limit`（最大100） |
+| GET | `/api/impressions?run_id=` | 認証任意（ゲスト可） | 卓の感想全件。`can_view_all: true`。`can_post` は名簿連携時のみ true |
+| GET | `/api/impressions?scenario_id=` | 認証任意（ゲスト可） | シナリオの感想全件（卓あり／卓なし）。`runs` メタ付き |
+| GET | `/api/impressions/feed` | 認証任意（ゲスト可） | 一覧用フィード。任意で `scenario_id` / `author_player_id` / `limit`（最大100） |
+| GET | `/api/impressions/recent` | 認証任意（ゲスト可） | トップ向け最新感想。`limit` 既定5・最大20。`is_spoiler=true` のとき `body` は必ず `null`。本文は感想ページ（`/api/impressions` / feed）でのみ返す |
 | POST | `/api/impressions` | Bearer + 名簿連携 | `{ run_id?, scenario_id?, body, is_spoiler? }`。卓ありは `run_id`、卓なし（部活外等）は `scenario_id` のみ。既定 `is_spoiler=true`。作成通知あり |
 
-閲覧判定は Worker の `hasPassedScenario`（部内: いずれかの卓の GM/PL、所有キャラの `character_scenarios`、部活外: `external_passed_scenarios` の `linked_scenario_id`/`scenario_id` またはタイトル一致）。投稿者本人は常に自分の投稿を閲覧可。画面: `impressions/index.html`。SQL: [`sql/impressions.sql`](./sql/impressions.sql)。
+閲覧は公開。ネタバレ本文のワンクッションは画面側（`is_spoiler`）。投稿だけ Discord ログインと名簿連携が必要。画面: `impressions/index.html`。SQL: [`sql/impressions.sql`](./sql/impressions.sql)。
+
+### 年末人気投票（vote）
+
+画面: `vote/index.html`（公開URL `/vote/`）。トップの赤帯からリンクする。ナビへの掲載と `VOTE_ENFORCE_WINDOW=true` は未実施。SQL: [`sql/vote.sql`](./sql/vote.sql)。
+
+| Method | Path | 認証 | 内容 |
+|--------|------|------|------|
+| GET | `/api/vote` | 任意 | `{ year, starts_at, ends_at, open, character_votes: 3, scenario_votes: 3 }`。案内期間は 2026-12-01 12:00〜2026-12-31 12:00（JST） |
+| GET | `/api/vote/me` | Bearer + 名簿連携 | 自分の投票とセリフ投稿 |
+| POST | `/api/vote` | Bearer + 名簿連携 | `{ character_ids: [0〜3件], scenario_ids: [0〜3件] }`。同一対象の重ね票不可。キャラかシナリオを1つ以上。上書き可。ナビ非公開中は期間外でも受付 |
+| POST | `/api/vote/quotes` | Bearer + 名簿連携 | `{ body }`。件数無制限。最大2000文字。ナビ非公開中は期間外でも受付 |
+
+Worker 変数: `VOTE_START` / `VOTE_END`（ISO日時）、`VOTE_YEAR`。期間を厳密にするときだけ `VOTE_ENFORCE_WINDOW=true`。`VOTE_FORCE_OPEN=true` は期間強制時の上書き。
 
 環境変数:
 
@@ -209,6 +227,92 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。Da
 
 Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` を JWT + `room_id` フィルタで購読。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
 
+## スケジュール（ゲスト閲覧可）
+
+認証任意の GET。名簿と `player_availability` は公開 SELECT。Web: `schedule/index.html`。
+
+### `GET /api/schedule_match`
+
+複数プレイヤーの予定を AND 照合する。既存クライアント向けにキー付きオブジェクトを返す。
+
+| 項目 | 内容 |
+|------|------|
+| Query | `player_ids`（カンマ区切り、1〜100件）、`start_date` / `end_date`（`YYYY-MM-DD`） |
+| 400 | `player_ids required` / `valid start_date and end_date required` / `player_ids must contain 1 to 100 values` |
+
+成功キー: `{date}_{afternoon|night}`。値は `{ color, symbol, label }`（調整中は `maybe_players` もある）。`ng` は「不可あり」。行なしと `none`（画面上の `-`）は「未入力」。`ok` / `maybe` だけが揃った場合は全員空きまたは調整中。
+
+### `GET /api/schedule_free`
+
+特定日について名簿全員を昼・夜に振り分ける。空きは `ok`、調整中は `maybe`。`ng` と未入力（`none` 含む）は別グループ。
+
+| 項目 | 内容 |
+|------|------|
+| Query | `date`（`YYYY-MM-DD`、必須） |
+| 400 | `valid date required` |
+| 502 | 名簿または予定の JSON が不正 |
+
+成功（200）の例:
+
+```json
+{
+  "date": "2026-09-19",
+  "afternoon": {
+    "ok": [{ "player_id": "p-001", "player_name": "一郎" }],
+    "maybe": [],
+    "ng": [],
+    "unset": [{ "player_id": "p-002", "player_name": "二郎" }]
+  },
+  "night": {
+    "ok": [{ "player_id": "p-001", "player_name": "一郎" }],
+    "maybe": [],
+    "ng": [],
+    "unset": [{ "player_id": "p-002", "player_name": "二郎" }]
+  },
+  "both_ok": [{ "player_id": "p-001", "player_name": "一郎" }]
+}
+```
+
+- `both_ok` は昼も夜も `ok` の交差
+- 各グループは `player_name` の日本語順
+- Flutter クライアント: `FctzsApiClient.fetchScheduleFree`
+
+### `GET /api/schedule_input_status`
+
+表示月について、名簿（または比較対象）ごとの入力状況を集計する。ゲスト閲覧可。PostgREST の既定 1000 行制限を避けるため Worker 側で集計する。
+
+| 項目 | 内容 |
+|------|------|
+| Query | `start_date` / `end_date`（その月の 1 日〜末日、`YYYY-MM-DD`）、`player_ids`（任意・カンマ区切り、1〜100件） |
+| 400 | `valid start_date and end_date required` / `start_date must be on or before end_date` / `start_date and end_date must be in the same month` / `start_date and end_date must cover the whole month` / `player_ids must contain 1 to 100 values` |
+| 502 | 名簿または予定の JSON が不正 |
+
+判定（表示月の全日）:
+
+- 未入力 (`unset`): ○△× が 1 マスもない（行なしと `none` は同じ未入力）
+- 入力済 (`partial`): ○△× はあるが、昼夜とも `-` の日が 1 日以上残っている
+- 入力完了 (`complete`): 全日で昼か夜の少なくとも一方が ○△×
+
+並びは 未入力 → 入力済 → 入力完了、同順位は `player_name` の日本語順。`player_ids` 省略時は名簿全員。
+
+成功（200）の例:
+
+```json
+{
+  "start_date": "2026-11-01",
+  "end_date": "2026-11-30",
+  "day_count": 30,
+  "players": [
+    { "player_id": "p-002", "player_name": "二郎", "status": "unset" },
+    { "player_id": "p-001", "player_name": "一郎", "status": "complete" }
+  ],
+  "counts": { "unset": 1, "partial": 0, "complete": 1 }
+}
+```
+
+Web: `schedule/index.html` の入力状況表。Flutter には出さない。
+
+---
 
 ## 互換のために残すレガシー入口
 

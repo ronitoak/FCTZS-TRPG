@@ -14,7 +14,7 @@ TRPGコミュニティ向けの会員・キャラクター・シナリオ・卓�
 
 - **読み取り**は公開寄り（一覧・詳細の参照）
 - **書き込み**は所有者（`user_id` / Auth）単位のRLS
-- 卓の参加者の**正**は `run_players` / `run_characters`（Worker が洗替）。`runs` の配列列は非推奨（DROP 候補）
+- 卓の参加者の**正**は `run_players` / `run_characters`（Worker が洗替）。`runs.player_ids` / `runs.characters` は **DROP 済**（2026-07-21）
 - シナリオ「気になる」は `scenario_interests`、GM可能・部活外通過は `player_profiles` 上の列で持つ
 
 ---
@@ -46,7 +46,7 @@ recruitments ── recruitment_applicants
   scenarios / players
 
 comments  … 任意対象 (run / session / recruitment / scenario / character / player / post)
-impressions … 卓単位の感想（参加者限定閲覧）
+impressions … 卓／シナリオ単位の感想（閲覧は公開、ネタバレは画面側でワンクッション）
 posts     … なりきりチャット投稿
 
 session_rooms ──┬── session_scenes
@@ -91,7 +91,9 @@ session_rooms ──┬── session_scenes
 | **recruitments** | 募集投稿 |
 | **recruitment_applicants** | 募集への応募 |
 | **comments** | 各画面へのコメント |
-| **impressions** | 卓（run）またはシナリオ単位の感想。`run_id` NULL 可。閲覧は参加者／通過者限定（Worker判定）。一覧は `impressions/` |
+| **impressions** | 卓（run）またはシナリオ単位の感想。`run_id` NULL 可。閲覧は公開（Worker GET）。投稿は名簿連携。一覧は `impressions/` |
+| **vote_ballots** | 年末投票。年×プレイヤーでキャラ最大3・シナリオ最大3 |
+| **vote_quotes** | 年末投票のセリフ公募 |
 | **posts** | なりきりチャット投稿 |
 | **session_rooms** | セッションルーム。`runs` と 1:1（`run_id` UNIQUE）。`status` open/closed。SQL: `docs/sql/session-room-2026-12.sql.md` |
 | **session_scenes** | ルーム内シーン（名前・並び・`image_key`）。PL の SELECT は現在シーンのみ |
@@ -130,17 +132,17 @@ session_rooms ──┬── session_scenes
 
 ---
 
-## 5. 配列とjunction（移行中の重要ルール）
+## 5. 配列とjunction（現行）
 
 ```text
 書き込み経路（現行）:
   アプリ → Worker
            └─ run_players / run_characters を明示洗替（正）
-              ※ runs.player_ids / characters 列には書かない
+              ※ runs.player_ids / runs.characters は 2026-07-21 に DROP 済
 
 読み取り経路:
   一覧・結合・権限・Cron・フィルタ → run_players / run_characters のみ
-  API 応答の player_ids / characters キー → junction から組み立て（互換）
+  API 応答の player_ids / characters キー → junction から組み立て（応答キーの互換）
 ```
 
 | 項目 | 内容 |
@@ -192,16 +194,18 @@ session_rooms ──┬── session_scenes
 
 ---
 
-## 9. 権限・RLSの考え方
+## 9. 権限の考え方
+
+2026-11-02 決定: **RLS が無効なテーブルは有効化しない。** Phase C（[`database-optimization.md`](./database-optimization.md) §5）の C-1 以降は実行しない。書込みの関門は Worker の JWT 検証である。
+
+すでに RLS が有効なテーブルは無効化しない。`impressions`、`run_players`、`run_characters`、`scenario_interests`、`vote_ballots`、`vote_quotes`。
 
 | 操作 | 方針 |
 |------|------|
 | SELECT | 主要業務テーブルは公開SELECT（一覧閲覧） |
-| INSERT/UPDATE/DELETE | 所有者のみ。親テーブルは `user_id = auth.uid()`、子は親行の所有者を `EXISTS` で確認 |
+| INSERT/UPDATE/DELETE | Worker が Bearer JWT を検証し、所有者 ID をサーバー側で上書きする。無効なテーブルへ RLS は足さない |
 | Discord / 内部同期 | Worker の Service Role。利用者JWTとは分離 |
-| junction | SELECTは公開。DMLは authenticated（trigger経由含む） |
-
-ポリシー名は `fctzs_*` プレフィックス。詳細SQLは `database-optimization.md` Phase C。
+| 既に RLS 有効な6テーブル | 現状のポリシーを維持する |
 
 ---
 
@@ -217,7 +221,7 @@ session_rooms ──┬── session_scenes
 | シナリオ詳細（気になる） | `scenario_interests` + `player_profiles.gmable_scenario_ids` |
 | 卓・セッション | `runs`, `sessions` |
 | 募集一覧 | `recruitment_list` |
-| 予定合わせ | `player_availability`（年月スコープ） |
+| 予定合わせ | `player_availability`（年月スコープ。毎月1日に2か月前の月末以前を Cron 削除） |
 
 Worker は列限定 `select=` と IDスコープを基本とし、`select=*` の全件結合を避けます。
 
@@ -240,4 +244,4 @@ Worker は列限定 `select=` と IDスコープを基本とし、`select=*` の
 | junction | 多対多を行で持つ中間表（配列の正規化先） |
 | 軽量ビュー | 画面カード用に必要列だけ返すビュー |
 | security_invoker | ビュー実行時に呼び出し側の権限・RLSを使う設定 |
-| 互換期間 | junction を正としつつ配列列をミラー／フォールバックとして残している期間 |
+| 応答キーの互換 | 配列列 DROP 後も、API の `player_ids` / `characters` は junction から組み立てて返す |

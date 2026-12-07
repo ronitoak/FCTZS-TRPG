@@ -222,22 +222,16 @@
       const session = (await window.supabase?.auth?.getSession())?.data?.session;
       if (!session) {
         formRoot.innerHTML = loginPromptHtml();
-        list.innerHTML = "";
-        msg.textContent = "";
-        if (formMsg) formMsg.textContent = "";
-        syncPostDetailsOpen();
-        return;
+      } else {
+        renderPostForm();
       }
+      syncPostDetailsOpen();
+      if (formMsg) formMsg.textContent = "";
 
       const filters = readFilters();
       const data = await Utils.apiGet("impressions/feed", buildFeedQuery(filters));
       const items = Array.isArray(data?.items) ? data.items : [];
-
-      renderPostForm();
-      syncPostDetailsOpen();
-      msg.textContent = items.length === 0
-        ? "表示できる感想はありません（未通過シナリオの他者投稿は見えません）。"
-        : "";
+      msg.textContent = "";
 
       list.innerHTML = "";
       if (items.length === 0) {
@@ -281,15 +275,7 @@
       }
       bindSpoilerButtons(list);
     } catch (e) {
-      const statusMatch = String(e.message || "").match(/^(\d+)/);
-      const status = statusMatch ? Number(statusMatch[1]) : 0;
-      if (status === 403) {
-        formRoot.innerHTML = loginPromptHtml();
-        list.innerHTML = "";
-        msg.textContent = "名簿連携が必要です。ホームの案内から自分のプレイヤーを連携してください。";
-      } else {
-        msg.textContent = `読み込み失敗: ${e.message}`;
-      }
+      msg.textContent = `読み込み失敗: ${e.message}`;
     }
   }
 

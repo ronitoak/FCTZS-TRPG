@@ -119,7 +119,7 @@ class _PlayerDetailScreenState extends State<PlayerDetailScreen> {
                 else
                   ...data.characters.map((c) => ListTile(
                         title: Text(str(c['name'])),
-                        subtitle: Text('${str(c['system'])} / ${str(c['state'])}'),
+                        subtitle: Text('${systemDisplayName(c['system'])} / ${str(c['state'])}'),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => CharacterDetailScreen(characterId: str(c['id'])),

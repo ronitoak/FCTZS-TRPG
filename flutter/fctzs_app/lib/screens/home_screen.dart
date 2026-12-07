@@ -6,11 +6,11 @@ import '../theme/app_theme.dart';
 import '../util/style_match.dart';
 import '../widgets/common.dart';
 import '../widgets/my_availability_calendar.dart';
+import 'bbs_screen.dart';
+import 'impressions_screen.dart';
 import 'player_detail_screen.dart';
-import 'recruit_detail_screen.dart';
 import 'run_detail_screen.dart';
 import 'scenario_detail_screen.dart';
-import 'schedule_match_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -23,30 +23,44 @@ class _HomeBundle {
   _HomeBundle({
     required this.signedIn,
     required this.myPlayerId,
-    required this.myPlayerName,
-    required this.myNextSession,
-    required this.myNextRunId,
-    required this.myRecruitments,
-    required this.styleMatches,
-    required this.desiresUnset,
+    required this.mySessions,
     required this.upcoming,
     required this.ongoingRuns,
     required this.comments,
+    required this.impressions,
     required this.scenarioImages,
   });
 
   final bool signedIn;
   final String? myPlayerId;
-  final String? myPlayerName;
-  final Map<String, dynamic>? myNextSession;
-  final String? myNextRunId;
-  final List<Map<String, dynamic>> myRecruitments;
-  final List<StyleMatch> styleMatches;
-  final bool desiresUnset;
+  final List<Map<String, dynamic>> mySessions;
   final List<Map<String, dynamic>> upcoming;
   final List<Map<String, dynamic>> ongoingRuns;
   final List<Map<String, dynamic>> comments;
+  final List<Map<String, dynamic>> impressions;
   final Map<String, String?> scenarioImages;
+}
+
+bool _isSpoiler(Map<String, dynamic> item) {
+  final value = item['is_spoiler'];
+  return value != false && value != 'false';
+}
+
+String _named(dynamic value) {
+  final text = str(value, '');
+  return text.isEmpty || text == '—' ? '' : text;
+}
+
+/// セッション名（Part1 など）は卓の中での回の識別名なので、卓名とセットで出す。
+String upcomingScheduleTitle(Map<String, dynamic> session) {
+  final sessionTitle = _named(session['title']);
+  final runTitle = _named(session['run_title']);
+  if (sessionTitle.isNotEmpty && runTitle.isNotEmpty && sessionTitle != runTitle) {
+    return '$runTitle（$sessionTitle）';
+  }
+  if (runTitle.isNotEmpty) return runTitle;
+  if (sessionTitle.isNotEmpty) return sessionTitle;
+  return '無題セッション';
 }
 
 class _HomeScreenState extends State<HomeScreen> {
@@ -79,6 +93,7 @@ class _HomeScreenState extends State<HomeScreen> {
     List<dynamic> runsRaw = const [];
     List<dynamic> scenariosRaw = const [];
     List<dynamic> comments = const [];
+    List<dynamic> impressions = const [];
     try {
       sessions = await api.fetchSessions();
     } catch (_) {}
@@ -91,12 +106,17 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       comments = await api.fetchRecentComments();
     } catch (_) {}
+    try {
+      impressions = await api.fetchRecentImpressions();
+    } catch (_) {}
 
     final runs = runsRaw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-    final scenarios =
-        scenariosRaw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     final sessionMaps =
         sessions.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final runsById = {
+      for (final run in runs)
+        if (run['id'] != null) run['id'].toString(): run,
+    };
 
     final now = DateTime.now();
     final upcoming = sessionMaps.where((s) {
@@ -106,6 +126,12 @@ class _HomeScreenState extends State<HomeScreen> {
       return start.isAfter(now.subtract(const Duration(hours: 6))) &&
           status != 'done' &&
           status != 'cancelled';
+    }).map((s) {
+      final runTitle = runsById[s['run_id']?.toString()]?['title'];
+      return {
+        ...s,
+        'run_title': ?runTitle,
+      };
     }).toList()
       ..sort((a, b) => str(a['start']).compareTo(str(b['start'])));
 
@@ -114,90 +140,49 @@ class _HomeScreenState extends State<HomeScreen> {
         .toList();
 
     String? myPlayerId;
-    String? myPlayerName;
-    Map<String, dynamic>? myNextSession;
-    String? myNextRunId;
-    var myRecruitments = <Map<String, dynamic>>[];
-    var styleMatches = <StyleMatch>[];
-    var desiresUnset = false;
-
     if (auth.isSignedIn) {
       try {
         final me = await api.fetchMyPlayer(auth.user);
-        if (me != null) {
-          final pid = me['player_id']?.toString();
-          if (pid != null && pid.isNotEmpty) {
-            myPlayerId = pid;
-            myPlayerName = str(me['player_name'], pid);
-            final myRunIds = runs
-                .where((r) => runIncludesPlayer(r, pid))
-                .map((r) => r['id']?.toString())
-                .whereType<String>()
-                .toSet();
-
-            final myUpcoming = sessionMaps.where((s) {
-              final runId = s['run_id']?.toString();
-              if (runId == null || !myRunIds.contains(runId)) return false;
-              final status = str(s['status'], '').toLowerCase();
-              if (status != 'scheduled') return false;
-              final start = DateTime.tryParse(str(s['start'], ''));
-              return start != null && start.isAfter(now);
-            }).toList()
-              ..sort((a, b) => str(a['start']).compareTo(str(b['start'])));
-
-            if (myUpcoming.isNotEmpty) {
-              myNextSession = myUpcoming.first;
-              myNextRunId = myNextSession['run_id']?.toString();
-            }
-
-            try {
-              final allRecruitments = await api.fetchRecruitments();
-              myRecruitments = allRecruitments
-                  .map((e) => Map<String, dynamic>.from(e as Map))
-                  .where((r) => r['owner_player_id']?.toString() == pid)
-                  .toList();
-              final openRecruitments = allRecruitments
-                  .map((e) => Map<String, dynamic>.from(e as Map))
-                  .where((r) {
-                    final status = str(r['status'], '').toLowerCase();
-                    return status == 'open' || status == 'recruiting';
-                  })
-                  .toList();
-
-              Map<String, dynamic>? profile;
-              try {
-                profile = await api.fetchPlayerProfile(pid);
-              } catch (_) {}
-              desiresUnset = isDefaultDesireProfile(profile);
-              if (profile != null && !desiresUnset) {
-                styleMatches = rankStyleMatches(
-                  profile: profile,
-                  scenarios: scenarios,
-                  runs: runs,
-                  openRecruitments: openRecruitments,
-                  playerId: pid,
-                );
-              }
-            } catch (_) {}
-          }
-        }
+        final pid = me?['player_id']?.toString();
+        if (pid != null && pid.isNotEmpty) myPlayerId = pid;
       } catch (_) {}
+    }
+
+    final mySessions = <Map<String, dynamic>>[];
+    if (myPlayerId != null) {
+      final myRunIds = runs
+          .where((run) => runIncludesPlayer(run, myPlayerId!))
+          .map((run) => run['id']?.toString())
+          .whereType<String>()
+          .toSet();
+      for (final session in sessionMaps) {
+        final runId = session['run_id']?.toString() ?? '';
+        if (!myRunIds.contains(runId)) continue;
+        final runTitle = runsById[runId]?['title'];
+        mySessions.add({
+          ...session,
+          'run_title': ?runTitle,
+          'title': upcomingScheduleTitle({
+            ...session,
+            'run_title': ?runTitle,
+          }),
+        });
+      }
     }
 
     return _HomeBundle(
       signedIn: auth.isSignedIn,
       myPlayerId: myPlayerId,
-      myPlayerName: myPlayerName,
-      myNextSession: myNextSession,
-      myNextRunId: myNextRunId,
-      myRecruitments: myRecruitments,
-      styleMatches: styleMatches,
-      desiresUnset: desiresUnset,
+      mySessions: mySessions,
       upcoming: upcoming.take(12).toList(),
       ongoingRuns: ongoing.take(12).toList(),
       comments: comments
           .map((e) => Map<String, dynamic>.from(e as Map))
-          .take(15)
+          .take(5)
+          .toList(),
+      impressions: impressions
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .take(5)
           .toList(),
       scenarioImages: FctzsImages.scenarioImageMap(scenariosRaw),
     );
@@ -209,17 +194,12 @@ class _HomeScreenState extends State<HomeScreen> {
     await next;
   }
 
-  String _recruitStatusLabel(String status) {
-    switch (status.toLowerCase()) {
-      case 'open':
-        return '募集中';
-      case 'fulfilled':
-        return '満員';
-      case 'closed':
-        return '終了';
-      default:
-        return status;
-    }
+  void _openImpressions(BuildContext context, {String? scenarioId}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ImpressionsScreen(initialScenarioId: scenarioId),
+      ),
+    );
   }
 
   @override
@@ -232,10 +212,15 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('FCTZS TRPG部'),
         actions: [
           IconButton(
-            tooltip: 'スケジュール照合',
-            icon: const Icon(Icons.calendar_month_outlined),
+            tooltip: '感想',
+            icon: const Icon(Icons.rate_review_outlined),
+            onPressed: () => _openImpressions(context),
+          ),
+          IconButton(
+            tooltip: 'なりチャ',
+            icon: const Icon(Icons.forum_outlined),
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const ScheduleMatchScreen()),
+              MaterialPageRoute(builder: (_) => const BbsScreen()),
             ),
           ),
           if (auth.isSignedIn)
@@ -301,133 +286,16 @@ class _HomeScreenState extends State<HomeScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.only(bottom: 24),
               children: [
-                if (!data.signedIn)
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: MutedText('Discordログインすると、自分の予定・募集・おすすめが表示されます。'),
-                  )
-                else if (data.myPlayerId == null)
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: MutedText(
-                      'プレイヤー名簿との連携がありません（discord_id 未登録の可能性）。部全体の予定は閲覧できます。',
-                    ),
-                  )
-                else ...[
-                  SectionTitle('${data.myPlayerName ?? data.myPlayerId} のダッシュボード'),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-                    child: MutedText('自分の次回予定'),
-                  ),
-                  if (data.myNextSession == null)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16),
-                      child: MutedText('予定なし'),
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                      child: EntityCard(
-                        title: str(data.myNextSession!['title'], '無題セッション'),
-                        subtitle: formatDateTime(data.myNextSession!['start']),
-                        badge: StatusBadge(str(data.myNextSession!['status'])),
-                        onTap: (data.myNextRunId == null || data.myNextRunId == '—')
-                            ? null
-                            : () => Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        RunDetailScreen(runId: data.myNextRunId!),
-                                  ),
-                                ),
+                if (data.signedIn && data.myPlayerId != null)
+                  MyAvailabilityCalendar(
+                    playerId: data.myPlayerId!,
+                    sessions: data.mySessions,
+                    onSessionTap: (runId) => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => RunDetailScreen(runId: runId),
                       ),
                     ),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    child: MutedText('自分の募集'),
                   ),
-                  if (data.myRecruitments.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16),
-                      child: MutedText('自分が立てた募集はありません'),
-                    )
-                  else
-                    ...data.myRecruitments.map((r) {
-                      final count = str(
-                        r['applicant_count'],
-                        '0',
-                      );
-                      return Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                        child: EntityCard(
-                          title: str(r['scenario_title'], 'シナリオ未定'),
-                          subtitle:
-                              '${_recruitStatusLabel(str(r['status']))} · $count / ${str(r['target_count'], '0')}人',
-                          badge: StatusBadge(str(r['status'])),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => RecruitDetailScreen(
-                                recruitmentId: str(r['id']),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    child: MutedText('プレイスタイルおすすめ'),
-                  ),
-                  if (data.desiresUnset)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const MutedText('プレイスタイル傾向が未設定です。プロフィールで欲求を調整すると表示されます。'),
-                          TextButton(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => PlayerDetailScreen(
-                                  playerId: data.myPlayerId!,
-                                ),
-                              ),
-                            ),
-                            child: const Text('自分のプロフィールを見る'),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (data.styleMatches.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16),
-                      child: MutedText('いま一致する未経験のシナリオはありません'),
-                    )
-                  else
-                    ...data.styleMatches.map((m) {
-                      final s = m.scenario;
-                      final sid = str(s['id']);
-                      final recruitId = m.openRecruitmentId;
-                      return Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                        child: EntityCard(
-                          title: str(s['title'], sid),
-                          subtitle: recruitId != null && recruitId.isNotEmpty
-                              ? '${matchScoreLabel(m.score)} · 募集中あり'
-                              : matchScoreLabel(m.score),
-                          showCover: true,
-                          imageUrl: str(s['image_url'], ''),
-                          imageHeight: 100,
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => ScenarioDetailScreen(scenarioId: sid),
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  MyAvailabilityCalendar(playerId: data.myPlayerId!),
-                  const SectionTitle('部の予定'),
-                ],
                 const SectionTitle('直近の予定'),
                 if (data.upcoming.isEmpty)
                   const Padding(
@@ -440,7 +308,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     return Padding(
                       padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
                       child: EntityCard(
-                        title: str(s['title'], '無題セッション'),
+                        title: upcomingScheduleTitle(s),
                         subtitle: formatDateTime(s['start']),
                         badge: StatusBadge(str(s['status'])),
                         onTap: runId == '—'
@@ -515,6 +383,40 @@ class _HomeScreenState extends State<HomeScreen> {
                             );
                           }
                         },
+                      ),
+                    );
+                  }),
+                Row(
+                  children: [
+                    const Expanded(child: SectionTitle('新着感想')),
+                    TextButton(
+                      onPressed: () => _openImpressions(context),
+                      child: const Text('一覧'),
+                    ),
+                  ],
+                ),
+                if (data.impressions.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: MutedText('まだ感想はありません'),
+                  )
+                else
+                  ...data.impressions.map((item) {
+                    final spoiler = _isSpoiler(item);
+                    final scenarioId = item['scenario_id']?.toString();
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                      child: EntityCard(
+                        title: str(item['scenario_title'], item['scenario_id']),
+                        subtitle: spoiler
+                            ? '${str(item['author'])}\nネタバレを含む感想です'
+                            : '${str(item['author'])}\n${str(item['body'], '')}',
+                        onTap: () => _openImpressions(
+                          context,
+                          scenarioId: scenarioId == null || scenarioId.isEmpty
+                              ? null
+                              : scenarioId,
+                        ),
                       ),
                     );
                   }),

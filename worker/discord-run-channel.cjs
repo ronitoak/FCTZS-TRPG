@@ -4,9 +4,6 @@
 const VIEW_CHANNEL = 1n << 10n;
 const SEND_MESSAGES = 1n << 11n;
 const READ_MESSAGE_HISTORY = 1n << 16n;
-const MANAGE_CHANNELS = 1n << 4n;
-const MANAGE_ROLES = 1n << 28n;
-
 function clipDiscordName(raw, fallback) {
   const text = String(raw || "").trim().replace(/\s+/g, " ");
   if (!text) return fallback;
@@ -21,18 +18,31 @@ function samePlayerIdSet(left, right) {
   return a.every((id, index) => id === b[index]);
 }
 
+function discordCategoryKey(raw) {
+  return String(raw || "")
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
 function findScenarioCategory(channels, scenarioTitle) {
-  const name = clipDiscordName(scenarioTitle, "");
+  const name = discordCategoryKey(clipDiscordName(scenarioTitle, ""));
   if (!name) return null;
-  const rows = Array.isArray(channels) ? channels : [];
-  return rows.find(channel => channel && channel.type === 4 && String(channel.name || "") === name) || null;
+  const rows = (Array.isArray(channels) ? channels : [])
+    .filter(channel => channel && Number(channel.type) === 4 && discordCategoryKey(channel.name) === name);
+  if (rows.length === 0) return null;
+  rows.sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
+  return rows[0];
 }
 
 function buildMemberOverwrites({ guildId, botUserId, memberDiscordIds, readonly }) {
   const talk = readonly ? 0n : SEND_MESSAGES;
   const memberAllow = VIEW_CHANNEL | READ_MESSAGE_HISTORY | talk;
   const memberDeny = readonly ? SEND_MESSAGES : 0n;
-  const botAllow = VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | MANAGE_CHANNELS | MANAGE_ROLES;
+  // チャンネル上書きに管理権限を載せると、Botが持つ権限でも Missing Permissions になる。
+  const botAllow = VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY;
   const overwrites = [
     { id: String(guildId), type: 0, allow: "0", deny: VIEW_CHANNEL.toString() }
   ];

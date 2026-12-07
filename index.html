@@ -49,10 +49,8 @@
       </div>
     </div>
     <!-- 一時告知は更新後に古い情報が残りやすいため、恒常的な案内だけを本文へ配置する。 -->
-    <div style="overflow: hidden; width: 100%; white-space: nowrap; border-radius: 4px; margin-bottom: 20px;">
-      <div style="background: #e53e3e; color: white;  display: flex; width: max-content; animation: inline-loop-slide 25s linear infinite;">
-        <span style="padding-right: 50px; font-size: 24px; font-weight: bold;">クラウドに画像保存できるようにしたお～‼️年末に人気投票やるお～‼️アップロード時に圧縮されるから上げなおして‼️年末に人気投票やるお～‼️</span>
-      </div>
+    <div style="background: #e53e3e; color: white; text-align: center; border-radius: 4px; margin-bottom: 20px; padding: 18px 12px;">
+      <a href="./vote/" style="color: inherit; text-decoration: none; font-size: clamp(1.8rem, 6vw, 2.8rem); font-weight: bold; line-height: 1.3;">＞＞人気投票開幕‼️＜＜</a>
     </div>
     <!-- ゲスト向け活動概要：home.js が直近予定と進行中セッションを描画 -->
     <div id="guest-dashboard">
@@ -113,7 +111,7 @@
           <div class="dashboard-calendar-header">
             <div>
               <h3 id="schedule-alert-title">予定カレンダー</h3>
-              <p class="u-muted">赤く表示された日は予定が未入力です。日付を選択すると入力できます。</p>
+              <p class="u-muted">赤く表示された日は予定が未入力です。昼・夜は -（未入力）／○／△／× で表示されます。日付を選択すると入力できます。</p>
             </div>
             <div class="calendar-header dashboard-calendar-navigation">
               <button id="home-prev-month-btn" type="button" aria-label="前月">◀</button>
@@ -142,7 +140,7 @@
     <hr />
 
     <!-- こんなとこ見るな！ -->    
-    <!-- 開発履歴・新着コメント・新着感想：patch-notes / top_comments / top_impressions の描画先 -->
+    <!-- 開発履歴・新着コメント・新着感想：patch-notes.js / top_comments.js / top_impressions.js の描画先 -->
     <!-- 最新5件だけをトップへ載せ、全履歴は専用ページへ誘導する。 -->
     <section aria-labelledby="notes-title">
       <h2 id="notes-title" class="patch-notes-section-heading">
@@ -155,14 +153,14 @@
     </section>
     <section aria-labelledby="top-comments-title">
       <h2 id="top-comments-title">新着コメント</h2>
-      <div id="top-comments-root"></div>
+      <div id="top-comments-root" data-limit="5"></div>
     </section>
     <section aria-labelledby="top-impressions-title">
       <h2 id="top-impressions-title" class="patch-notes-section-heading">
         <span>新着感想</span>
-        <a class="patch-notes-all-link" href="./impressions/index.html">一覧を見る →</a>
+        <a class="patch-notes-all-link" href="./impressions/index.html">感想一覧を見る →</a>
       </h2>
-      <div id="top-impressions-root"></div>
+      <div id="top-impressions-root" data-limit="5"></div>
     </section>
 
     <!-- 予定一括入力モーダル：home.js が対象月の日別入力欄を生成・保存 -->
@@ -172,6 +170,7 @@
         <div class="form-group">
           <label>対象月: <span id="home-bulk-month-label"></span></label>
         </div>
+        <p class="u-muted bulk-input-hint">タップで - → ○ → △ → × と切り替わります。- は未入力です。</p>
         <div class="bulk-header-row">
           <div class="bulk-date">日付</div>
           <div class="bulk-slot">昼</div>
@@ -190,12 +189,6 @@
     <a href="./docs.html"><small>FCTZS TRPG部</small></a>
   </footer>
   </main>
-  <style>
-  @keyframes inline-loop-slide {
-    0% { transform: translateX(0); }
-    100% { transform: translateX(-50%); }
-  }
-  </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="js/init-supabase.js"></script>
   <script src="js/site-config.js"></script>

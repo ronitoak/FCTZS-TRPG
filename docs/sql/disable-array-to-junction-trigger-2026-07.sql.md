@@ -83,4 +83,4 @@ WHERE event_object_schema = 'public'
 
 - `runs.player_ids` / `characters` 列の削除  
 - junction→配列の逆転トリガー追加（配列書込みは Worker 側で停止済み。列 DROP は別リリース）
-- Phase C（RLS 締め）
+- Phase C（RLS の追加有効化。2026-11-02 に実施しないと決定）

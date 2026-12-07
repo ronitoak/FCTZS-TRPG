@@ -1,5 +1,6 @@
 // トップ画面向けに種類の異なる最新コメントを名称マスタと結合し、正しい詳細画面への導線を作る。
 (function () {
+  const TOP_COMMENTS_LIMIT = 5;
 
   function labelFor(type) {
     if (type === "character") return "キャラクター";
@@ -28,7 +29,7 @@
     }
   }
 
-  async function fetchRecent(limit = 5) {
+  async function fetchRecent(limit = TOP_COMMENTS_LIMIT) {
     return Utils.apiGet("comments/recent", `limit=${encodeURIComponent(limit)}`);
   }
 
@@ -94,14 +95,19 @@ async function fetchNameMaps() {
     const root = document.getElementById(containerId);
     if (!root) return;
 
+    const parsedLimit = Number.parseInt(root.dataset.limit || "", 10);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? parsedLimit
+      : TOP_COMMENTS_LIMIT;
+
     root.innerHTML = `<p>読み込み中…</p>`;
 
     try {
-      const items = await Utils.apiGetWithFallback(
-        "comments/recent_with_names?limit=5",
+      const fetched = await Utils.apiGetWithFallback(
+        `comments/recent_with_names?limit=${limit}`,
         async () => {
           const [legacyItems, maps] = await Promise.all([
-            fetchRecent(5),
+            fetchRecent(limit),
             fetchNameMaps()
           ]);
           return (Array.isArray(legacyItems) ? legacyItems : []).map(comment => ({
@@ -110,8 +116,9 @@ async function fetchNameMaps() {
           }));
         }
       );
+      const items = (Array.isArray(fetched) ? fetched : []).slice(0, limit);
 
-      if (!items?.length) {
+      if (!items.length) {
         root.innerHTML = `<p class="muted">まだコメントはありません</p>`;
         return;
       }

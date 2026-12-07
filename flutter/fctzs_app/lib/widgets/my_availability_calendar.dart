@@ -16,11 +16,11 @@ String statusSymbol(String? status) {
     case 'ng':
       return '×';
     default:
-      return '−';
+      return '-';
   }
 }
 
-/// Web と同じ: 空 → ok → maybe → ng → 空
+/// Web と同じ: none → ok → maybe → ng → none
 String? cycleAvailabilityStatus(String? current) {
   switch (current) {
     case null:
@@ -32,7 +32,7 @@ String? cycleAvailabilityStatus(String? current) {
     case 'maybe':
       return 'ng';
     case 'ng':
-      return null;
+      return 'none';
     default:
       return 'ok';
   }
@@ -43,11 +43,18 @@ String ymd(DateTime d) {
   return '${d.year}-${two(d.month)}-${two(d.day)}';
 }
 
-/// ログイン済みホーム向け: 月カレンダー＋一括入力シート。
+/// ログイン済みホーム向け。本体の月間グリッド＋一括入力シート。
 class MyAvailabilityCalendar extends StatefulWidget {
-  const MyAvailabilityCalendar({super.key, required this.playerId});
+  const MyAvailabilityCalendar({
+    super.key,
+    required this.playerId,
+    this.sessions = const [],
+    this.onSessionTap,
+  });
 
   final String playerId;
+  final List<Map<String, dynamic>> sessions;
+  final void Function(String runId)? onSessionTap;
 
   @override
   State<MyAvailabilityCalendar> createState() => _MyAvailabilityCalendarState();
@@ -92,16 +99,10 @@ class _MyAvailabilityCalendarState extends State<MyAvailabilityCalendar> {
       final slot = row['time_slot']?.toString() ?? '';
       final status = row['status']?.toString() ?? '';
       if (date.isEmpty || slot.isEmpty) continue;
-      if (status == 'none' || status.isEmpty) continue;
       map.putIfAbsent(date, () => {});
-      map[date]![slot] = status;
+      map[date]![slot] = status.isEmpty ? 'none' : status;
     }
     return map;
-  }
-
-  bool _needsInput(Map<String, String>? day) {
-    if (day == null || day.isEmpty) return true;
-    return !day.values.any((s) => s == 'ok' || s == 'maybe' || s == 'ng');
   }
 
   Future<void> _openEditor(List<Map<String, dynamic>> rows) async {
@@ -140,7 +141,7 @@ class _MyAvailabilityCalendarState extends State<MyAvailabilityCalendar> {
       children: [
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: MutedText('予定カレンダー（タップで一括入力）'),
+          child: MutedText('赤く表示された日は予定が未入力です。昼・夜は -（未入力）／○／△／× です。日付をタップすると入力できます。'),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -195,38 +196,15 @@ class _MyAvailabilityCalendarState extends State<MyAvailabilityCalendar> {
               );
             }
             final indexed = _indexRows(snapshot.data ?? const []);
-            final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
+            final rows = snapshot.data ?? const <Map<String, dynamic>>[];
             return Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Column(
-                children: [
-                  for (var day = 1; day <= daysInMonth; day++)
-                    Builder(builder: (context) {
-                      final date = DateTime(_month.year, _month.month, day);
-                      final key = ymd(date);
-                      final slots = indexed[key];
-                      final missing = _needsInput(slots);
-                      final afternoon = slots?['afternoon'];
-                      final night = slots?['night'];
-                      return Card(
-                        color: missing
-                            ? const Color(0xFFFFF5F5)
-                            : FctzsColors.surface,
-                        child: ListTile(
-                          dense: true,
-                          title: Text(
-                            '${date.month}/${date.day}（${_weekday(date.weekday)}）',
-                          ),
-                          subtitle: Text(
-                            '昼${statusSymbol(afternoon)}  夜${statusSymbol(night)}'
-                            '${missing ? '  · 未入力' : ''}',
-                          ),
-                          trailing: const Icon(Icons.edit_outlined, size: 18),
-                          onTap: () => _openEditor(snapshot.data ?? const []),
-                        ),
-                      );
-                    }),
-                ],
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: _MonthGrid(
+                month: _month,
+                availability: indexed,
+                sessions: widget.sessions,
+                onDayTap: () => _openEditor(rows),
+                onSessionTap: widget.onSessionTap,
               ),
             );
           },
@@ -235,9 +213,278 @@ class _MyAvailabilityCalendarState extends State<MyAvailabilityCalendar> {
     );
   }
 
-  String _weekday(int weekday) {
-    const labels = ['月', '火', '水', '木', '金', '土', '日'];
-    return labels[(weekday - 1).clamp(0, 6)];
+}
+
+const _weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+
+class _MonthGrid extends StatelessWidget {
+  const _MonthGrid({
+    required this.month,
+    required this.availability,
+    required this.sessions,
+    required this.onDayTap,
+    required this.onSessionTap,
+  });
+
+  final DateTime month;
+  final Map<String, Map<String, String>> availability;
+  final List<Map<String, dynamic>> sessions;
+  final VoidCallback onDayTap;
+  final void Function(String runId)? onSessionTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final leading = DateTime(month.year, month.month, 1).weekday % 7;
+    final cellCount = leading + daysInMonth;
+    final padded = cellCount + (7 - cellCount % 7) % 7;
+    final today = DateTime.now();
+
+    final sessionsByDate = <String, List<Map<String, dynamic>>>{};
+    for (final session in sessions) {
+      final start = DateTime.tryParse(str(session['start'], ''));
+      if (start == null) continue;
+      final local = start.toLocal();
+      if (local.year != month.year || local.month != month.month) continue;
+      sessionsByDate.putIfAbsent(ymd(local), () => []).add(session);
+    }
+    for (final list in sessionsByDate.values) {
+      list.sort((a, b) => str(a['start']).compareTo(str(b['start'])));
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFFDDDDDD),
+        border: Border.all(color: const Color(0xFFDDDDDD)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Container(
+                    alignment: Alignment.center,
+                    margin: EdgeInsets.only(left: i == 0 ? 0 : 1),
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    color: i == 0
+                        ? const Color(0xFFFED7D7)
+                        : i == 6
+                            ? const Color(0xFFBEE3F8)
+                            : const Color(0xFFF8F9FA),
+                    child: Text(
+                      _weekdays[i],
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: i == 0
+                            ? const Color(0xFFC53030)
+                            : i == 6
+                                ? const Color(0xFF2B6CB0)
+                                : FctzsColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          for (var start = 0; start < padded; start += 7)
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var col = 0; col < 7; col++)
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(left: col == 0 ? 0 : 1),
+                          child: _cell(
+                            index: start + col,
+                            leading: leading,
+                            daysInMonth: daysInMonth,
+                            today: today,
+                            sessionsByDate: sessionsByDate,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell({
+    required int index,
+    required int leading,
+    required int daysInMonth,
+    required DateTime today,
+    required Map<String, List<Map<String, dynamic>>> sessionsByDate,
+  }) {
+    final day = index - leading + 1;
+    if (day < 1 || day > daysInMonth) {
+      return const ColoredBox(
+        color: Color(0xFFFBFBFB),
+        child: SizedBox(height: 72),
+      );
+    }
+    final date = DateTime(month.year, month.month, day);
+    final key = ymd(date);
+    final slots = availability[key];
+    final missing = slots == null ||
+        slots.isEmpty ||
+        !slots.values.any((s) => s == 'ok' || s == 'maybe' || s == 'ng');
+    final isToday = date.year == today.year &&
+        date.month == today.month &&
+        date.day == today.day;
+    final daySessions = sessionsByDate[key] ?? const [];
+
+    return Material(
+      color: missing
+          ? const Color(0xFFFFF5F5)
+          : isToday
+              ? const Color(0xFFFFF8E1)
+              : FctzsColors.surface,
+      child: InkWell(
+        onTap: onDayTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 72),
+          padding: const EdgeInsets.all(3),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '$day',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: missing
+                        ? const Color(0xFFC53030)
+                        : FctzsColors.textMain,
+                  ),
+                ),
+              ),
+              Wrap(
+                spacing: 2,
+                runSpacing: 2,
+                children: [
+                  for (final slot in availabilitySlots)
+                    _AvailabilityChip(
+                      slot: slot,
+                      status: slots?[slot] ?? 'none',
+                    ),
+                ],
+              ),
+              for (final session in daySessions)
+                _SessionChip(
+                  session: session,
+                  onTap: () {
+                    final runId = session['run_id']?.toString() ?? '';
+                    if (runId.isNotEmpty) onSessionTap?.call(runId);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AvailabilityChip extends StatelessWidget {
+  const _AvailabilityChip({required this.slot, required this.status});
+
+  final String slot;
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (status) {
+      'ok' => const Color(0xFF2F855A),
+      'maybe' => const Color(0xFFB7791F),
+      'ng' => const Color(0xFFC53030),
+      _ => const Color(0xFF718096),
+    };
+    final bg = switch (status) {
+      'ok' => const Color(0xFFF0FFF4),
+      'maybe' => const Color(0xFFFFFFF0),
+      'ng' => const Color(0xFFFFF5F5),
+      _ => const Color(0xFFF7FAFC),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border.all(color: color),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        '${slotLabel(slot)}${statusSymbol(status)}',
+        style: TextStyle(
+          fontSize: 9,
+          fontWeight: FontWeight.w700,
+          color: color,
+          height: 1.1,
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionChip extends StatelessWidget {
+  const _SessionChip({required this.session, required this.onTap});
+
+  final Map<String, dynamic> session;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final start = DateTime.tryParse(str(session['start'], ''));
+    final time = start == null
+        ? ''
+        : '${start.toLocal().hour.toString().padLeft(2, '0')}:'
+            '${start.toLocal().minute.toString().padLeft(2, '0')}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Material(
+        color: const Color(0xFFE3F2FD),
+        borderRadius: BorderRadius.circular(4),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(4),
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (time.isNotEmpty)
+                  Text(
+                    time,
+                    style: const TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0D47A1),
+                    ),
+                  ),
+                Text(
+                  str(session['title'], '名称未設定'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10, color: Color(0xFF0D47A1)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -370,7 +617,7 @@ class _AvailabilityEditorSheetState extends State<_AvailabilityEditorSheet> {
               ),
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
-                child: MutedText('タップで ○ → △ → × → − と切り替わります。変更分だけ保存します。'),
+                child: MutedText('タップで - → ○ → △ → × と切り替わります。- は未入力です。変更分だけ保存します。'),
               ),
               const SizedBox(height: 8),
               Expanded(

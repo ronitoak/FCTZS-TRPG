@@ -109,7 +109,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
                 ),
                 ListTile(
                   title: Text(str(c['name']), style: Theme.of(context).textTheme.headlineSmall),
-                  subtitle: Text('${str(c['system'])} / ${str(c['state'])}'),
+                  subtitle: Text('${systemDisplayName(c['system'])} / ${str(c['state'])}'),
                 ),
                 ListTile(
                   title: const Text('プレイヤー'),

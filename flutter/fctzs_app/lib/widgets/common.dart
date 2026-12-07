@@ -10,6 +10,24 @@ String str(dynamic value, [String fallback = '—']) {
   return text.isEmpty ? fallback : text;
 }
 
+const _systemDisplayNames = {
+  'CoC6': 'クトゥルフ神話TRPG',
+  'CoC7': '新クトゥルフ神話TRPG',
+  'クトゥルフ神話TRPG(6版)': 'クトゥルフ神話TRPG',
+  '新クトゥルフ神話TRPG(7版)': '新クトゥルフ神話TRPG',
+  'エモクロアTRPG': 'エモクロアTRPG',
+  'ガイアケアTRPG': 'ガイアケアTRPG',
+  'SW2.5': 'ソード・ワールド2.5',
+  'ソードワールド2.5': 'ソード・ワールド2.5',
+  'ソード・ワールド2.5': 'ソード・ワールド2.5',
+};
+
+String systemDisplayName(dynamic value, [String fallback = '—']) {
+  final raw = str(value, '');
+  if (raw.isEmpty || raw == '—') return fallback;
+  return _systemDisplayNames[raw] ?? raw;
+}
+
 String formatDateTime(dynamic value) {
   if (value == null) return '—';
   final parsed = DateTime.tryParse(value.toString());

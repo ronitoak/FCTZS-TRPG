@@ -40,9 +40,15 @@ async function fetchSessionDetailData(runId) {
 
 function consumeDiscordChannelError() {
   const message = sessionStorage.getItem("fctzs_discord_channel_error");
-  if (!message) return;
-  sessionStorage.removeItem("fctzs_discord_channel_error");
-  Utils.showToast("卓は保存しました。Discordチャンネルは作れませんでした: " + message, "error");
+  const warning = sessionStorage.getItem("fctzs_discord_channel_warning");
+  if (message) {
+    sessionStorage.removeItem("fctzs_discord_channel_error");
+    Utils.showToast("卓は保存しました。Discordチャンネルは作れませんでした: " + message, "error");
+  }
+  if (warning) {
+    sessionStorage.removeItem("fctzs_discord_channel_warning");
+    Utils.showToast(warning, "error");
+  }
 }
 
 async function completeRun(run, channelAction) {
@@ -332,8 +338,8 @@ function registerSessionDetailEvents() {
     if (!currentRunData?.id) return;
     e.target.disabled = true;
     try {
-      await Utils.apiPost("runs/discord-channel", { run_id: currentRunData.id });
-      Utils.showToast("Discordチャンネルを作成しました", "success");
+      const created = await Utils.apiPost("runs/discord-channel", { run_id: currentRunData.id });
+      Utils.showToast(created?.warning || "Discordチャンネルを作成しました", created?.warning ? "error" : "success");
       await refreshSessionDetail();
     } catch (err) {
       console.error(err);
@@ -474,6 +480,8 @@ function registerSessionDetailEvents() {
           const row = Array.isArray(updated) ? updated[0] : updated;
           if (row?.discord_channel_error) {
             Utils.showToast("卓情報は更新しました。Discordの参加者更新に失敗しました: " + row.discord_channel_error, "error");
+          } else if (row?.discord_channel_warning) {
+            Utils.showToast("卓情報を更新しました。" + row.discord_channel_warning, "error");
           } else {
             Utils.showToast("卓情報を更新しました", "success");
           }

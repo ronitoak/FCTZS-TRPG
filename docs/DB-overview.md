@@ -1,6 +1,6 @@
 # FCTZS-TRPG データベース概要
 
-最終更新: 2026-08-30  
+最終更新: 2026-12-07  
 関連ファイル: [`DB_info.txt`](./DB_info.txt)（列の機械可読一覧）、[`database-optimization.md`](./database-optimization.md)（移行・検証SQL）、[`security-checklist.md`](./security-checklist.md)（RLS/GRANT監査）、[`platform-roadmap.md`](./platform-roadmap.md) / [`api-contract.md`](./api-contract.md)（公開基盤・API正本）、[`junction-read-progress.md`](./junction-read-progress.md)  
 ファイル名: `DB-overview.md`（GitHub Pages / ツール互換のため ASCII 名）
 
@@ -48,6 +48,10 @@ recruitments ── recruitment_applicants
 comments  … 任意対象 (run / session / recruitment / scenario / character / player / post)
 impressions … 卓単位の感想（参加者限定閲覧）
 posts     … なりきりチャット投稿
+
+session_rooms ──┬── session_scenes
+                ├── session_messages ── session_message_secrets（秘匿結果・GMのみ）
+                └── session_room_character_states
 ```
 
 ### 関係の読み方
@@ -88,6 +92,11 @@ posts     … なりきりチャット投稿
 | **comments** | 各画面へのコメント |
 | **impressions** | 卓（run）またはシナリオ単位の感想。`run_id` NULL 可。閲覧は参加者／通過者限定（Worker判定）。一覧は `impressions/` |
 | **posts** | なりきりチャット投稿 |
+| **session_rooms** | セッションルーム。`runs` と 1:1（`run_id` UNIQUE）。`open`/`closed`。SQL: `docs/sql/session-room-2026-12.sql.md` |
+| **session_scenes** | ルーム内シーン（名前・並び・R2キー）。PL の SELECT は現在シーンのみ |
+| **session_messages** | 発言/公開ダイス/秘匿ダイス/システム。秘匿の数値は別表 |
+| **session_message_secrets** | 秘匿ダイス結果。GM のみ SELECT |
+| **session_room_character_states** | 部屋内ステータス（シートへ書き戻さない） |
 | **system_attributes** | システム別属性マスタ |
 | **system_skill_bases** | システム別スキル基礎値マスタ |
 

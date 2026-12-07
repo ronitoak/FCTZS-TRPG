@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
+    type: "improvement",
+    title: "セッションルーム用の Room／Scene／Message 基盤を追加した",
+    detail: "卓と1対1のセッションルーム表と、参加者のみ読取・秘匿結果は GM のみの権限を用意した。部屋画面・ダイス UI は後続チケット。"
+  },
+  {
+    date: "2026-12-07",
     type: "feature",
     title: "クトゥルフ能力値カードに SAN を出す",
     detail: "キャラ詳細の能力値／パラメータ欄で、CoC6/CoC7 かつ character_status_params に SAN があるときだけ SAN（現在／最大）を末尾に表示します。未保存の場合は POW から作りません。"

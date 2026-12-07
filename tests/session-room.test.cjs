@@ -388,6 +388,33 @@ test("Issue #11: ログ入口と mode=log・ensure しない配線", () => {
   assert.match(apiClient, /kinds/);
 });
 
+test("Issue #30: ログ取得の includeSystem は部屋 closed のときだけ（done・open でも本体は読める）", () => {
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+  const detailSource = readFileSync(join(root, "js", "session_detail.js"), "utf8");
+
+  // 進行中判定: 部屋 open かつ卓未終了のみ。done・open はログ取得へ進む
+  assert.match(roomSource, /roomStatus === "open" && runStatus !== "done"/);
+
+  // loadLogMessages は closed のときだけ includeSystem を付ける（open では 400 にならない）
+  const loadLogFn = roomSource.match(/async function loadLogMessages[\s\S]*?\n  \}/);
+  assert.ok(loadLogFn, "loadLogMessages が定義されていること");
+  assert.match(
+    loadLogFn[0],
+    /includeSystem:\s*!state\.diceOnly\s*&&\s*String\(state\.snapshot\?\.room\?\.status\)\s*===\s*"closed"/
+  );
+  assert.doesNotMatch(
+    loadLogFn[0],
+    /includeSystem:\s*!state\.diceOnly\s*,/
+  );
+
+  // Worker 側ゲートとも整合（open + include_system 要求は拒否）
+  assert.equal(SR.shouldIncludeSystemMessages({ status: "open" }, true), false);
+  assert.equal(SR.shouldIncludeSystemMessages({ status: "closed" }, true), true);
+
+  // 本チケットでは卓終了時の部屋自動クローズはしない
+  assert.doesNotMatch(detailSource, /completeRun[\s\S]{0,400}session-rooms\/close/);
+});
+
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {
   assert.match(sqlDoc, /session_rooms/);
   assert.match(sqlDoc, /session_scenes/);

@@ -661,7 +661,7 @@
       fromStart: afterSeq == null,
       latest: false,
       limit,
-      includeSystem: !state.diceOnly,
+      includeSystem: !state.diceOnly && String(state.snapshot?.room?.status) === "closed",
       kinds: logFetchKinds()
     });
     const incoming = Array.isArray(res?.messages) ? res.messages : [];

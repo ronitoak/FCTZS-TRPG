@@ -532,7 +532,9 @@ Utils.domReady(async () => {
                 abilities,
                 genericParams: Object.keys(abilities)
                     .filter((k) => !csp.COC_ABILITY_KEYS.includes(k) && k !== "LUCK" && k !== "幸運")
-                    .map((k) => ({ label: k, value: abilities[k] }))
+                    .map((k) => ({ label: k, value: abilities[k] })),
+                // CoC SAN max = 99 − クトゥルフ神話
+                skills: Array.isArray(payload.skills) ? payload.skills : []
             });
             payload.status_params = csp.rowsFromLists("pending", lists).map(({ character_id, ...rest }) => rest);
         }

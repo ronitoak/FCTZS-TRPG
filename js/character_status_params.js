@@ -16,6 +16,11 @@
  *   - パラメータ編集時のみ、派生ステータスの最大値を再計算し、現在値は「減った量」を維持する
  *     （recalcValue: "preserve_deficit"）。SAN 等は max のみ再計算（recalcValue: "keep"）
  *
+ * CoC SAN（FTD-16）:
+ *   - max = 99 − 《クトゥルフ神話》技能（skill_key / name）。欠落は 0、結果は 0〜99 に丸める
+ *   - 現在値の初期シードは従来どおり POW×5（6版）／POW（7版）で、max を超えないよう切り詰め
+ *   - POW から max を捏造しない
+ *
  * 既存能力編集との共存:
  *   - character_attributes は技能・感情・旧フォールバック用に残す
  *   - ステータス／パラメータの正本は本テーブル
@@ -26,6 +31,10 @@
   const PARAM = "param";
   const ENDPOINT = "character_status_params";
   const COC_ABILITY_KEYS = Object.freeze(["STR", "CON", "POW", "DEX", "APP", "SIZ", "INT", "EDU"]);
+  /** system_skill_bases.skill_key / character_skills.name と一致するキー */
+  const CTHULHU_MYTHOS_SKILL_KEY = "クトゥルフ神話";
+  /** 能力マップへ技能値を載せる内部キー（表示ラベルには使わない） */
+  const MYTHOS_ABILITY_KEY = "__cthulhuMythos";
 
   function toIntOrNull(v) {
     if (v === null || v === undefined || String(v).trim() === "") return null;
@@ -55,6 +64,41 @@
       map[label] = toIntOrZero(p?.value);
     }
     return map;
+  }
+
+  /**
+   * 《クトゥルフ神話》技能値を skills 行から取る。無ければ 0。
+   * character_skill_list（display_value）／character_skills（value）／bases（skill_key）を許容。
+   */
+  function resolveCthulhuMythosSkillValue(skills) {
+    const rows = Array.isArray(skills) ? skills : [];
+    for (const s of rows) {
+      const key = String(s?.skill_key ?? "").trim();
+      const name = String(s?.name ?? "").trim();
+      if (key !== CTHULHU_MYTHOS_SKILL_KEY && name !== CTHULHU_MYTHOS_SKILL_KEY) continue;
+      if (s.display_value != null && String(s.display_value).trim() !== "") {
+        return toIntOrZero(s.display_value);
+      }
+      if (s.value != null && String(s.value).trim() !== "") {
+        return toIntOrZero(s.value);
+      }
+      if (s.override_value != null && String(s.override_value).trim() !== "") {
+        return toIntOrZero(s.override_value);
+      }
+      return 0;
+    }
+    return 0;
+  }
+
+  /** SAN 最大値 = 99 − クトゥルフ神話。結果は 0〜99。 */
+  function calcCocSanMax(mythosSkillValue) {
+    return Math.max(0, Math.min(99, 99 - toIntOrZero(mythosSkillValue)));
+  }
+
+  function withMythosAbility(abilities, skills) {
+    const ab = { ...(abilities || {}) };
+    ab[MYTHOS_ABILITY_KEY] = resolveCthulhuMythosSkillValue(skills);
+    return ab;
   }
 
   function calcCoc7Bld(sum) {
@@ -98,8 +142,10 @@
         },
         {
           label: "SAN",
-          maxFrom: (p) => toIntOrZero(p.POW) * 5,
-          seedValueFromMax: true,
+          // max は神話技能依存。現在値シードは従来の POW×5 を max で切り詰め。
+          maxFrom: (p) => calcCocSanMax(p[MYTHOS_ABILITY_KEY]),
+          seedValue: (p) => Math.min(toIntOrZero(p.POW) * 5, calcCocSanMax(p[MYTHOS_ABILITY_KEY])),
+          seedValueFromMax: false,
           recalcValue: "keep"
         }
       ]),
@@ -122,8 +168,10 @@
         },
         {
           label: "SAN",
-          maxFrom: (p) => toIntOrZero(p.POW),
-          seedValueFromMax: true,
+          // max は神話技能依存。現在値シードは従来の POW を max で切り詰め。
+          maxFrom: (p) => calcCocSanMax(p[MYTHOS_ABILITY_KEY]),
+          seedValue: (p) => Math.min(toIntOrZero(p.POW), calcCocSanMax(p[MYTHOS_ABILITY_KEY])),
+          seedValueFromMax: false,
           recalcValue: "keep"
         },
         {
@@ -257,10 +305,11 @@
    * 旧データ／登録時能力値から汎用リストをシードする。
    * input.abilities: キー→数値（CoC は STR…、エモクロアは日本語ラベル）
    * input.genericParams: レジストリ無しシステム向け [{ label, value }]
+   * input.skills: SAN max 用の技能行（クトゥルフ神話）
    */
   function deriveLegacyLists(input) {
     const system = normalizeSystem(input?.system);
-    const ab = { ...(input?.abilities || {}) };
+    const ab = withMythosAbility(input?.abilities || {}, input?.skills);
     const registry = getRegistry(system);
 
     if (!registry) {
@@ -296,6 +345,7 @@
 
   /**
    * キャラ本体 + 属性行 + システム属性マスタから移行用リストを作る。
+   * input.skills があれば CoC SAN max に反映する。
    */
   function listsFromCharacter(input) {
     const character = input?.character || {};
@@ -340,18 +390,20 @@
     return deriveLegacyLists({
       system: character.system,
       abilities,
-      genericParams
+      genericParams,
+      skills: input?.skills
     });
   }
 
   /**
-   * パラメータ変更後に派生ステータスを再計算する。
+   * パラメータ／技能変更後に派生ステータスを再計算する。
    * - レジストリにあるラベルの max を更新
    * - 現在値は recalcValue に従う
    * - レジストリに無い手動追加ステータスはそのまま残す
    * - まだ無い派生ステータスは新規シードしない（手動削除を尊重）
+   * options.skills: CoC SAN max（99−クトゥルフ神話）用
    */
-  function recalculateDerivedStatuses(system, lists) {
+  function recalculateDerivedStatuses(system, lists, options) {
     const registry = getRegistry(system);
     const statuses = (lists?.statuses || []).map((s) => ({
       label: String(s?.label ?? "").trim(),
@@ -367,7 +419,7 @@
       return { statuses, params };
     }
 
-    const pmap = paramMap(params);
+    const pmap = withMythosAbility(paramMap(params), options?.skills);
     // CoC7 幸運ステータスがある場合、再計算用に abilities へ載せる
     const luckStatus = statuses.find((s) => s.label === "幸運");
     if (luckStatus && pmap.LUCK == null && pmap["幸運"] == null) {
@@ -464,6 +516,7 @@
     PARAM,
     ENDPOINT,
     COC_ABILITY_KEYS,
+    CTHULHU_MYTHOS_SKILL_KEY,
     SYSTEM_REGISTRY,
     toIntOrNull,
     toIntOrZero,
@@ -475,6 +528,8 @@
     recalculateDerivedStatuses,
     appendSanToAbilityItems,
     attributeSyncFromParams,
+    resolveCthulhuMythosSkillValue,
+    calcCocSanMax,
     getRegistry,
     calcCoc7Bld,
     calcCoc7Mov

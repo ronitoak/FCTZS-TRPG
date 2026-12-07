@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
+    type: "fix",
+    title: "クトゥルフの SAN 最大値を神話技能連動にした",
+    detail: "CoC6/CoC7 の SAN 最大値を「99−クトゥルフ神話技能」で計算するよう直しました。技能が無い場合は 0 扱いです。現在値の初期値は従来どおり POW 基準で、最大値を超えません。"
+  },
+  {
+    date: "2026-12-07",
     type: "improvement",
     title: "セッションルーム用の Room／Scene／Message 基盤を追加した",
     detail: "卓と1対1のセッションルーム表と、参加者のみ読取・秘匿結果は GM のみの権限を用意した。部屋画面・ダイス UI は後続チケット。"

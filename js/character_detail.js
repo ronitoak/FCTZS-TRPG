@@ -797,7 +797,9 @@ async function ensureStatusParamsLoaded(character, attrRows, systemAttrDefs, sta
   const seeded = mod.listsFromCharacter({
     character,
     attrRows: Array.isArray(attrRows) ? attrRows : [],
-    systemAttrDefs: Array.isArray(systemAttrDefs) ? systemAttrDefs : []
+    systemAttrDefs: Array.isArray(systemAttrDefs) ? systemAttrDefs : [],
+    // CoC SAN max = 99 − クトゥルフ神話
+    skills: Array.isArray(currentSkillRows) ? currentSkillRows : []
   });
   currentStatusParamsLists = seeded;
   currentStatusParamsStored = false;
@@ -869,7 +871,7 @@ async function syncStatusParamsAfterAttributeSave(attrPayload) {
     lists = mod.recalculateDerivedStatuses(currentCharData.system, {
       statuses: currentStatusParamsLists.statuses,
       params: nextParams
-    });
+    }, { skills: Array.isArray(currentSkillRows) ? currentSkillRows : [] });
   } else {
     lists = mod.deriveLegacyLists({
       system: currentCharData.system,
@@ -879,7 +881,8 @@ async function syncStatusParamsAfterAttributeSave(attrPayload) {
         .map((d) => ({
           label: d.label,
           value: abilities[d.label] ?? abilities[d.key] ?? abilities[String(d.key).toUpperCase()] ?? 0
-        }))
+        })),
+      skills: Array.isArray(currentSkillRows) ? currentSkillRows : []
     });
   }
 
@@ -1234,6 +1237,20 @@ document.getElementById('edit-skills-form')?.addEventListener('submit', async (e
         if (skillsPayload.length > 0) {
             await Utils.apiPost("character_skills", skillsPayload);
         }
+        // クトゥルフ神話の変更は SAN max（99−技能）へ即反映する。
+        const mod = CSP();
+        if (mod && currentStatusParamsStored) {
+          const lists = mod.recalculateDerivedStatuses(
+            currentCharData.system,
+            currentStatusParamsLists,
+            { skills: skillsPayload }
+          );
+          try {
+            await saveStatusParamsLists(currentCharData.id, lists, { quiet: true });
+          } catch (syncErr) {
+            console.warn("技能変更に伴う SAN max 同期に失敗:", syncErr);
+          }
+        }
         Utils.showToast("技能値を更新しました", "success");
         await refreshCharacterDetail();
     } catch (err) {
@@ -1265,7 +1282,9 @@ document.getElementById('edit-status-params-form')?.addEventListener('submit', a
     };
     // パラメータ編集後は派生ステータスの max を再計算（手動で触った現在値の意図は維持）。
     if (mod) {
-      lists = mod.recalculateDerivedStatuses(currentCharData.system, lists);
+      lists = mod.recalculateDerivedStatuses(currentCharData.system, lists, {
+        skills: Array.isArray(currentSkillRows) ? currentSkillRows : []
+      });
     }
     try {
       await saveStatusParamsLists(currentCharData.id, lists);

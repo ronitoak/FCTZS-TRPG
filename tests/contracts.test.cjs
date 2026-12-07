@@ -75,6 +75,7 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/session-rooms/close",
     "/api/session-rooms/switch-scene",
     "/api/session-scenes",
+    "/api/session-scenes/image",
     "/api/session-messages",
     "/api/session-dice-rolls",
     "/api/session-message-documents",

@@ -313,6 +313,128 @@ async function fetchScenes(sbServiceFetch, env, tables, roomId) {
   return { scenes: parseRows(text) };
 }
 
+/** room_id 所属を条件に1件取得（他部屋書き込み防止）。 */
+async function fetchSceneInRoom(sbServiceFetch, env, tables, roomId, sceneId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionScenes}?select=*&id=eq.${encodeURIComponent(sceneId)}&room_id=eq.${encodeURIComponent(roomId)}&limit=1`
+  );
+  if (!res.ok) return { error: { status: res.status, detail: text } };
+  const scene = parseOne(text);
+  if (!scene?.id) return { error: { status: 404, message: "Scene not found" } };
+  return { scene };
+}
+
+/**
+ * R2 オブジェクト削除。失敗は呼び出し側で成功扱いにするため deleted=false を返す。
+ */
+async function deleteSceneImageObject(r2Bucket, imageKey, { deleteFn = null } = {}) {
+  if (!SR.isSafeSceneImageKey(imageKey) || !r2Bucket) {
+    return { deleted: false, key: null };
+  }
+  const key = String(imageKey).trim();
+  const del = typeof deleteFn === "function"
+    ? deleteFn
+    : async (targetKey) => r2Bucket.delete(targetKey);
+  try {
+    await del(key);
+    return { deleted: true, key };
+  } catch (err) {
+    console.error("Scene image R2 delete failed:", key, err);
+    return { deleted: false, key };
+  }
+}
+
+/**
+ * Issue #10: シーン画像のアップロード／差し替え。
+ * 順序: R2 put → DB 更新 → 旧オブジェクト削除。DB 失敗時は新オブジェクトを巻き戻す。
+ */
+async function replaceSceneImage(sbServiceFetch, env, tables, {
+  scene,
+  newKey,
+  body,
+  contentType,
+  r2Bucket,
+  putFn = null,
+  deleteFn = null
+}) {
+  if (!scene?.id) return { error: { status: 404, message: "Scene not found" } };
+  if (!SR.isSafeSceneImageKey(newKey)) {
+    return { error: { status: 500, message: "Invalid scene image key" } };
+  }
+  if (!r2Bucket) {
+    return { error: { status: 500, message: "R2_BUCKET is not bound" } };
+  }
+
+  const put = typeof putFn === "function"
+    ? putFn
+    : async (key, data, opts) => r2Bucket.put(key, data, opts);
+
+  try {
+    await put(newKey, body, {
+      httpMetadata: { contentType: contentType || "image/png" }
+    });
+  } catch (err) {
+    console.error("Scene image R2 put failed:", newKey, err);
+    return { error: { status: 500, message: "R2 put failed", detail: String(err?.message || err) } };
+  }
+
+  const oldKey = scene.image_key != null ? String(scene.image_key) : "";
+  const now = new Date().toISOString();
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionScenes}?id=eq.${encodeURIComponent(scene.id)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: { image_key: newKey, updated_at: now }
+    }
+  );
+  if (!res.ok) {
+    await deleteSceneImageObject(r2Bucket, newKey, { deleteFn });
+    return { error: { status: res.status, message: "Scene image update failed", detail: text } };
+  }
+
+  const updated = parseOne(text) || { ...scene, image_key: newKey, updated_at: now };
+  if (oldKey && oldKey !== newKey) {
+    await deleteSceneImageObject(r2Bucket, oldKey, { deleteFn });
+  }
+  return { scene: updated, image_key: newKey, previous_image_key: oldKey || null };
+}
+
+/**
+ * Issue #10: 画像取り外し。DB を NULL にしてから旧オブジェクトを削除。
+ */
+async function clearSceneImage(sbServiceFetch, env, tables, {
+  scene,
+  r2Bucket,
+  deleteFn = null
+}) {
+  if (!scene?.id) return { error: { status: 404, message: "Scene not found" } };
+  const oldKey = scene.image_key != null ? String(scene.image_key) : "";
+  if (!oldKey) {
+    return { scene: { ...scene, image_key: null }, image_key: null, previous_image_key: null };
+  }
+
+  const now = new Date().toISOString();
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionScenes}?id=eq.${encodeURIComponent(scene.id)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: { image_key: null, updated_at: now }
+    }
+  );
+  if (!res.ok) {
+    return { error: { status: res.status, message: "Scene image clear failed", detail: text } };
+  }
+
+  const updated = parseOne(text) || { ...scene, image_key: null, updated_at: now };
+  await deleteSceneImageObject(r2Bucket, oldKey, { deleteFn });
+  return { scene: updated, image_key: null, previous_image_key: oldKey };
+}
+
 async function fetchStatuses(sbServiceFetch, env, tables, roomId) {
   const { res, text } = await sbServiceFetch(
     env,
@@ -840,7 +962,8 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   includeMessages = true,
   afterSeq = 0,
   messageLimit = 200,
-  includeSystem = false
+  includeSystem = false,
+  r2PublicUrl = null
 }) {
   const role = SR.getRoomRole(run, playerId, memberIds);
   const isGm = role === "gm";
@@ -888,12 +1011,21 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
     return { error: { status: 500, message: "Secret leak prevented", detail: leaks.join(",") } };
   }
 
-  const scenes = SR.filterScenesForViewer(scenesResult.scenes, room.current_scene_id, isGm);
+  const publicBase = r2PublicUrl != null
+    ? String(r2PublicUrl)
+    : (env?.R2_PUBLIC_URL != null ? String(env.R2_PUBLIC_URL) : "");
+  const scenes = SR.presentScenesWithImageUrl(
+    SR.filterScenesForViewer(scenesResult.scenes, room.current_scene_id, isGm),
+    publicBase
+  );
   const currentScene = scenes.find((s) => String(s.id) === String(room.current_scene_id))
-    || scenesResult.scenes.find((s) => String(s.id) === String(room.current_scene_id))
+    || SR.presentSceneWithImageUrl(
+      scenesResult.scenes.find((s) => String(s.id) === String(room.current_scene_id)) || null,
+      publicBase
+    )
     || null;
   const currentForViewer = currentScene
-    ? (isGm || String(currentScene.id) === String(room.current_scene_id) ? { ...currentScene } : null)
+    ? (isGm || String(currentScene.id) === String(room.current_scene_id) ? currentScene : null)
     : null;
 
   return {
@@ -1002,7 +1134,8 @@ async function openOrGetRoom(sbServiceFetch, env, tables, {
   playerId,
   runId,
   messageLimit = 200,
-  userId = null
+  userId = null,
+  r2PublicUrl = null
 }) {
   const gate = await requireRoomAccess(sbServiceFetch, env, tables, {
     playerId,
@@ -1043,7 +1176,8 @@ async function openOrGetRoom(sbServiceFetch, env, tables, {
     playerId,
     memberIds,
     includeMessages: true,
-    messageLimit
+    messageLimit,
+    r2PublicUrl
   });
   if (snap.error) return snap;
   return { ...snap, created };
@@ -1157,6 +1291,7 @@ module.exports = {
   fetchRoomByRunId,
   fetchRoomById,
   fetchScenes,
+  fetchSceneInRoom,
   fetchStatuses,
   fetchMessages,
   fetchSecretsForMessages,
@@ -1177,6 +1312,9 @@ module.exports = {
   closeRoomsForRuns,
   switchSceneRpc,
   deleteSceneWithCurrentMove,
+  deleteSceneImageObject,
+  replaceSceneImage,
+  clearSceneImage,
   buildRoomSnapshot,
   requireRoomAccess,
   requireRoomParticipant,

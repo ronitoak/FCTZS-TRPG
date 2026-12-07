@@ -8,6 +8,12 @@ window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
     type: "feature",
+    title: "セッションルームのシーン背景を R2 にアップロードできるようにした",
+    detail: "POST/DELETE /api/session-scenes/image で GM が open 中の部屋に PNG/JPEG/WebP（圧縮後 10MB）を保存する。キーは scenes/ 配下、スナップショットは image_url を返す。部屋画面の選択 UI は後続チケット。"
+  },
+  {
+    date: "2026-12-07",
+    type: "feature",
     title: "セッションルームでサーバー側 CoC ダイスを振れるようにした",
     detail: "POST /api/session-dice-rolls で CC/CCB/CCP と汎用式をサーバー側で判定する。乱数は WebCrypto、秘匿結果は GM のみ。部屋のチャットパレット UI は後続チケット。"
   },

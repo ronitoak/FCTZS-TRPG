@@ -166,6 +166,7 @@ test("Worker は決定版のセッションルーム API ルートを公開す�
     "/api/session-rooms/switch-scene",
     "/api/session-rooms",
     "/api/session-scenes",
+    "/api/session-scenes/image",
     "/api/session-messages",
     "/api/session-dice-rolls",
     "/api/session-message-documents",
@@ -177,6 +178,7 @@ test("Worker は決定版のセッションルーム API ルートを公開す�
   ].forEach((token) => {
     assert.ok(workerSource.includes(token), `欠けています: ${token}`);
   });
+  assert.match(workerSource, /replaceSceneImage|clearSceneImage/);
   assert.match(workerSource, /SessionRoomApi\.requireRoomAccess/);
   assert.match(workerSource, /SessionRoom\.roleCan/);
   assert.match(workerSource, /SessionRoom\.getRoomRole|SessionRoomApi\.requireRoomAccess/);

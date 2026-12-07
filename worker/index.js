@@ -3171,7 +3171,8 @@ async function handleGet(request, env, url) {
         playerId: linked.playerId,
         memberIds: gate.memberIds,
         includeMessages: true,
-        messageLimit
+        messageLimit,
+        r2PublicUrl: resolveR2PublicUrl(env)
       });
       if (snap.error) return sessionRoomError(snap.error);
       return jsonOk(snap.snapshot);
@@ -3196,10 +3197,13 @@ async function handleGet(request, env, url) {
         role: gate.role,
         is_gm: gate.isGm,
         current_scene_id: gate.room.current_scene_id,
-        scenes: SessionRoom.filterScenesForViewer(
-          scenesResult.scenes,
-          gate.room.current_scene_id,
-          gate.isGm
+        scenes: SessionRoom.presentScenesWithImageUrl(
+          SessionRoom.filterScenesForViewer(
+            scenesResult.scenes,
+            gate.room.current_scene_id,
+            gate.isGm
+          ),
+          resolveR2PublicUrl(env)
         )
       });
     }
@@ -3634,7 +3638,8 @@ async function handlePost(request, env, ctx, url) {
         playerId: linked.playerId,
         runId,
         messageLimit: Number(body?.limit || 200),
-        userId: linked.user?.id || null
+        userId: linked.user?.id || null,
+        r2PublicUrl: resolveR2PublicUrl(env)
       });
       if (result.error) return sessionRoomError(result.error);
       return jsonOk({ created: Boolean(result.created), ...result.snapshot }, result.created ? 201 : 200);
@@ -3755,6 +3760,82 @@ async function handlePost(request, env, ctx, url) {
       });
     }
 
+    // Issue #10: シーン画像アップロード／差し替え（汎用 /api/upload は使わない）
+    if (url.pathname === "/api/session-scenes/image") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      if (!env.R2_BUCKET) {
+        return jsonErr("R2_BUCKET is not bound", 500);
+      }
+      let formData;
+      try {
+        formData = await request.formData();
+      } catch {
+        return jsonErr("Invalid multipart form", 400);
+      }
+      const roomId = String(formData.get("room_id") || "").trim();
+      const sceneId = String(formData.get("scene_id") || "").trim();
+      const file = formData.get("file");
+      if (!roomId) return jsonErr("room_id required", 400);
+      if (!sceneId) return jsonErr("scene_id required", 400);
+
+      const tables = sessionRoomTables();
+      const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        capability: "edit_scenes"
+      });
+      if (gate.error) return sessionRoomError(gate.error);
+      if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
+        return jsonErr("Room is read-only", 409);
+      }
+
+      const sceneResult = await SessionRoomApi.fetchSceneInRoom(
+        sbServiceFetch,
+        env,
+        tables,
+        gate.room.id,
+        sceneId
+      );
+      if (sceneResult.error) return sessionRoomError(sceneResult.error);
+
+      if (!file) {
+        return jsonErr("No file uploaded", 400);
+      }
+      const checked = SessionRoom.validateSceneImageFile({
+        name: file.name || "",
+        type: file.type || "",
+        size: file.size
+      });
+      if (!checked.ok) {
+        return jsonErr(checked.error, checked.status);
+      }
+
+      const newKey = SessionRoom.buildSceneImageKey(
+        gate.room.id,
+        sceneResult.scene.id,
+        checked.ext,
+        crypto.randomUUID()
+      );
+      if (!newKey) return jsonErr("Failed to build image key", 500);
+
+      const replaced = await SessionRoomApi.replaceSceneImage(sbServiceFetch, env, tables, {
+        scene: sceneResult.scene,
+        newKey,
+        body: file.stream(),
+        contentType: checked.contentType,
+        r2Bucket: env.R2_BUCKET
+      });
+      if (replaced.error) return sessionRoomError(replaced.error);
+
+      const imageKey = replaced.image_key;
+      return jsonOk({
+        scene_id: sceneResult.scene.id,
+        image_key: imageKey,
+        image_url: SessionRoom.sceneImageUrlFromKey(imageKey, resolveR2PublicUrl(env))
+      }, 201);
+    }
+
     if (url.pathname === "/api/session-scenes") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
@@ -3784,7 +3865,7 @@ async function handlePost(request, env, ctx, url) {
       const sortOrder = body?.sort_order != null && Number.isFinite(Number(body.sort_order))
         ? Number(body.sort_order)
         : maxSort + 1;
-      // image_key のアップロード口は #10。ここでは受け付けない。
+      // image_key のアップロード口は #10（POST /api/session-scenes/image）。ここでは受け付けない。
       const now = new Date().toISOString();
       const { res, text } = await sbServiceFetch(
         env,
@@ -3805,7 +3886,9 @@ async function handlePost(request, env, ctx, url) {
       );
       if (!res.ok) return jsonErr("Scene create failed", res.status, { detail: text });
       const scene = JSON.parse(text)?.[0] || null;
-      return jsonOk({ scene }, 201);
+      return jsonOk({
+        scene: SessionRoom.presentSceneWithImageUrl(scene, resolveR2PublicUrl(env))
+      }, 201);
     }
 
     if (url.pathname === "/api/session-dice-rolls") {
@@ -4927,10 +5010,10 @@ async function handlePatch(request, env, ctx, url) {
           if (!Number.isFinite(sortOrder)) return jsonErr("sort_order invalid", 400);
           patch.sort_order = sortOrder;
         }
-        // image_key 更新は #10。ここでは受け付けない。
+        // image_key 更新は POST/DELETE /api/session-scenes/image 専用。ここでは受け付けない。
         if (Object.prototype.hasOwnProperty.call(body, "image_key")
           || Object.prototype.hasOwnProperty.call(body, "background_r2_key")) {
-          return jsonErr("image_key updates are handled by ticket #10", 400);
+          return jsonErr("image_key updates require /api/session-scenes/image", 400);
         }
         const { res, text } = await sbServiceFetch(
           env,
@@ -5164,7 +5247,50 @@ async function handlePatch(request, env, ctx, url) {
 
 async function handleDelete(request, env, url) {
   if (request.method === "DELETE") {
+    // Issue #10: シーン画像の取り外し
+    if (url.pathname === "/api/session-scenes/image") {
+      try {
+        const linked = await requireLinkedPlayer(request, env);
+        if (linked.response) return linked.response;
+        const roomId = String(url.searchParams.get("room_id") || "").trim();
+        const sceneId = String(url.searchParams.get("scene_id") || "").trim();
+        if (!roomId) return jsonErr("room_id required", 400);
+        if (!sceneId) return jsonErr("scene_id required", 400);
+        const tables = sessionRoomTables();
+        const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
+          playerId: linked.playerId,
+          roomId,
+          capability: "edit_scenes"
+        });
+        if (gate.error) return sessionRoomError(gate.error);
+        if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
+          return jsonErr("Room is read-only", 409);
+        }
+        const sceneResult = await SessionRoomApi.fetchSceneInRoom(
+          sbServiceFetch,
+          env,
+          tables,
+          gate.room.id,
+          sceneId
+        );
+        if (sceneResult.error) return sessionRoomError(sceneResult.error);
+        const cleared = await SessionRoomApi.clearSceneImage(sbServiceFetch, env, tables, {
+          scene: sceneResult.scene,
+          r2Bucket: env.R2_BUCKET
+        });
+        if (cleared.error) return sessionRoomError(cleared.error);
+        return jsonOk({
+          scene_id: sceneResult.scene.id,
+          image_key: null,
+          image_url: null
+        });
+      } catch (e) {
+        return jsonErr(e.message, 500);
+      }
+    }
+
     // セッションルーム: シーン削除（現在シーンは最小 sort_order へ自動移動＋隠し system）
+    // Issue #10: 削除成功後に image_key の R2 オブジェクトも削除する
     if (url.pathname === "/api/session-scenes") {
       try {
         const linked = await requireLinkedPlayer(request, env);
@@ -5188,12 +5314,16 @@ async function handleDelete(request, env, url) {
         if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
           return jsonErr("Room is read-only", 409);
         }
+        const imageKeyToDelete = scene.image_key != null ? String(scene.image_key) : "";
         const deleted = await SessionRoomApi.deleteSceneWithCurrentMove(sbServiceFetch, env, tables, {
           room: gate.room,
           sceneId: scene.id,
           actorPlayerId: linked.playerId
         });
         if (deleted.error) return sessionRoomError(deleted.error);
+        if (imageKeyToDelete) {
+          await SessionRoomApi.deleteSceneImageObject(env.R2_BUCKET, imageKeyToDelete);
+        }
         const result = deleted.result || {};
         return jsonOk({
           deleted: true,
@@ -5206,7 +5336,10 @@ async function handleDelete(request, env, url) {
               status: result.room.status
             }
             : null,
-          current_scene: result.current_scene || null,
+          current_scene: SessionRoom.presentSceneWithImageUrl(
+            result.current_scene || null,
+            resolveR2PublicUrl(env)
+          ),
           message: result.message
             ? SessionRoom.presentMessageForViewer(result.message, null, true)
             : null

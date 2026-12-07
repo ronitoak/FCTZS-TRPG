@@ -1440,13 +1440,15 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
   }
 
   /**
-   * 画像ファイルを長辺1000px程度にリサイズし、WebP形式に圧縮する
+   * 画像ファイルを長辺 maxSide 程度にリサイズし、指定 MIME で再エンコードする。
    * @param {File} file - 元の画像ファイル
    * @param {number} maxSide - 長辺の最大ピクセル数（デフォルト1000）
-   * @param {number} quality - 圧縮品質 0.0 〜 1.0（デフォルト0.8）
-   * @returns {Promise<Blob|File>} - 圧縮後のBlob、またはエラー時や画像以外は元のFile
+   * @param {number} quality - 圧縮品質 0.0 〜 1.0（デフォルト0.8。PNG では無視）
+   * @param {string} outputType - 出力 MIME（デフォルト image/webp）
+   * @param {{ skipIfWithinLimit?: boolean }} options - skipIfWithinLimit 時は縮小不要なら元ファイルを返す
+   * @returns {Promise<Blob|File>}
    */
-  function compressAndResizeImage(file, maxSide = 1000, quality = 0.8) {
+  function compressAndResizeImage(file, maxSide = 1000, quality = 0.8, outputType = "image/webp", options = {}) {
     return new Promise((resolve) => {
       // 画像ファイル以外はそのまま返す
       if (!file || !file.type.startsWith("image/")) {
@@ -1456,15 +1458,24 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
 
       const img = new Image();
       const objectUrl = URL.createObjectURL(file);
+      const mimeOut = outputType || "image/webp";
+      const skipIfWithinLimit = Boolean(options?.skipIfWithinLimit);
 
       img.onload = () => {
         URL.revokeObjectURL(objectUrl);
 
         let width = img.width;
         let height = img.height;
+        const needsResize = width > maxSide || height > maxSide;
+
+        // シーン画像など: 長辺が上限以下なら無加工で送る
+        if (skipIfWithinLimit && !needsResize) {
+          resolve(file);
+          return;
+        }
 
         // 長辺がmaxSideを超えている場合にアスペクト比を維持して縮小
-        if (width > maxSide || height > maxSide) {
+        if (needsResize) {
           if (width > height) {
             height = Math.round((height * maxSide) / width);
             width = maxSide;
@@ -1486,18 +1497,19 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
 
         ctx.drawImage(img, 0, 0, width, height);
 
-        // WebP形式で圧縮。対応していない場合はブラウザのデフォルト形式にフォールバックされる
-        canvas.toBlob(
-          (blob) => {
-            if (blob) {
-              resolve(blob);
-            } else {
-              resolve(file);
-            }
-          },
-          "image/webp",
-          quality
-        );
+        // PNG は可逆のため品質引数なし。JPEG/WebP は quality を渡す。
+        const blobCallback = (blob) => {
+          if (blob) {
+            resolve(blob);
+          } else {
+            resolve(file);
+          }
+        };
+        if (mimeOut === "image/png") {
+          canvas.toBlob(blobCallback, mimeOut);
+        } else {
+          canvas.toBlob(blobCallback, mimeOut, quality);
+        }
       };
 
       img.onerror = () => {
@@ -1507,6 +1519,17 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
 
       img.src = objectUrl;
     });
+  }
+
+  /**
+   * シーン背景用: 形式を維持しつつ長辺 2560px でリサイズ（JPEG/WebP は品質圧縮）。
+   * 長辺が上限以下なら無加工。Issue #10 / #9 向け。
+   */
+  function compressSceneImageKeepFormat(file, maxSide = 2560, quality = 0.8) {
+    const mime = file?.type ? String(file.type).toLowerCase() : "";
+    const allowed = ["image/png", "image/jpeg", "image/webp"];
+    const outputType = allowed.includes(mime) ? mime : "image/png";
+    return compressAndResizeImage(file, maxSide, quality, outputType, { skipIfWithinLimit: true });
   }
 
   /** 画像ファイル選択時にプレビューを表示／非表示する */
@@ -1545,6 +1568,53 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
       console.error("画像アップロードエラー:", err);
       return null;
     }
+  }
+
+  /**
+   * シーン画像を専用エンドポイントへ送る（形式維持・maxSide 2560）。
+   * 汎用 uploadImageAsWebp /api/upload は使わない。Issue #10。
+   * @returns {Promise<{ scene_id: string, image_key: string, image_url: string }|null>}
+   */
+  async function uploadSessionSceneImage(file, { roomId, sceneId } = {}) {
+    try {
+      if (!roomId || !sceneId) throw new Error("roomId and sceneId required");
+      if (!file) throw new Error("file required");
+      const prepared = await compressSceneImageKeepFormat(file, 2560, 0.8);
+      const mime = (prepared.type || file.type || "image/png").toLowerCase();
+      let ext = ".png";
+      if (mime === "image/jpeg") ext = ".jpg";
+      else if (mime === "image/webp") ext = ".webp";
+      else if (mime === "image/png") ext = ".png";
+      else {
+        const fromName = String(file.name || "").match(/\.[^.]+$/);
+        if (fromName) ext = fromName[0].toLowerCase() === ".jpeg" ? ".jpg" : fromName[0].toLowerCase();
+      }
+      const formData = new FormData();
+      formData.append("room_id", String(roomId));
+      formData.append("scene_id", String(sceneId));
+      formData.append("file", prepared, `scene${ext}`);
+      const session = await requireAuthenticatedSession();
+      const res = await fetch(`${API_BASE}/api/session-scenes/image`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        body: formData
+      });
+      const text = await res.text().catch(() => "");
+      if (!res.ok) throw new Error(`${res.status} ${text}`);
+      return text ? JSON.parse(text) : null;
+    } catch (err) {
+      console.error("シーン画像アップロードエラー:", err);
+      return null;
+    }
+  }
+
+  /** シーン画像を取り外す（DELETE /api/session-scenes/image）。 */
+  async function deleteSessionSceneImage({ roomId, sceneId } = {}) {
+    if (!roomId || !sceneId) throw new Error("roomId and sceneId required");
+    return apiDelete(
+      "session-scenes/image",
+      `room_id=${encodeURIComponent(roomId)}&scene_id=${encodeURIComponent(sceneId)}`
+    );
   }
 
   /** 募集人数表示（下限-上限）。target_count を上限として扱う。 */
@@ -1618,6 +1688,7 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     // Toast
     showToast,
     // Image Upload helper
-    compressAndResizeImage, setupImagePreview, uploadImageAsWebp,
+    compressAndResizeImage, compressSceneImageKeepFormat, setupImagePreview,
+    uploadImageAsWebp, uploadSessionSceneImage, deleteSessionSceneImage,
   });
 })();

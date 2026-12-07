@@ -124,6 +124,7 @@ ORDER BY tablename;
 | 予定一日占有の Worker 化 | `POST /api/player_availability/session_block` |
 | 所有者フィールドのサーバー解決 | 募集 / 応募 / 予定 / プロフィール / キャラ作成 |
 | R2 MIME・拡張子・5MB・type 制限 | `/api/upload` |
+| シーン画像: GM+open・PNG/JPEG/WebP・圧縮後 10MB・`scenes/` キー | `POST`/`DELETE` `/api/session-scenes/image` |
 | Discord テストWebhook切替 | `DISCORD_USE_TEST_WEBHOOK` + `DISCORD_TEST_WEBHOOK_URL` |
 | セッションルーム参加者判定・秘匿分離 | `/api/session-rooms*`（Issue #7/#19）。SQL: `docs/sql/session-room-2026-12.sql.md` |
 | legacy `worker/worker.js` | 非デプロイスタブ（`wrangler.toml` は `index.js`）。詳細は [`legacy-api-retirement.md`](./legacy-api-retirement.md) |

@@ -63,7 +63,7 @@ value,integer,NO,現在値（status）または値（param）
 max_value,integer,YES,最大値（status のみ。param は NULL）
 sort_order,integer,NO,表示順
 user_id,uuid,YES,作成者 Auth UUID
-共存方針: ステータス／パラメータの正本は本テーブル。character_attributes は技能・感情・旧フォールバック用に残し、パラメータ保存時は既知能力キーを attributes へも同期する。登録時にシステム別レジストリで計算して保存し、既存キャラは初回表示時に遅延移行する。
+共存方針: ステータス／パラメータの正本は本テーブル。character_attributes は技能・感情・旧フォールバック用のミラー。パラメータ保存時は既知能力キーを attributes へ同期し（value_emotion は送らない）、params から消した既知ラベルは attributes からも削除する。attributes 側の能力値保存は、正本リストがある場合は既存 params の値更新のみ（洗い替え・削除復活なし）。登録時にシステム別レジストリで計算して保存し、既存キャラは初回表示時に遅延移行する。
 
 character_skills テーブル（習得技能値）
 カラム名,データ型,Nullable,説明

@@ -21,10 +21,12 @@
  *   - 現在値の初期シードは従来どおり POW×5（6版）／POW（7版）で、max を超えないよう切り詰め
  *   - POW から max を捏造しない
  *
- * 既存能力編集との共存:
- *   - character_attributes は技能・感情・旧フォールバック用に残す
- *   - ステータス／パラメータの正本は本テーブル
- *   - パラメータ保存時、既知の能力キーは character_attributes へも同期して旧経路を壊さない
+ * 既存能力編集との共存（Issue #16 R-2）:
+ *   - 編集可能パラメータの正本は character_status_params
+ *   - character_attributes は技能・感情・旧フォールバック用のミラー
+ *   - パラメータ保存時、既知能力キーを attributes へ同期（value_emotion は送らない）
+ *   - パラメータから消した既知ラベルは attributes からも削除し、ココフォリア等のフォールバック復活を防ぐ
+ *   - attributes 保存は、既に status_params がある場合は既存 params の値更新のみ（洗い替えしない）
  */
 (function (global) {
   const STATUS = "status";
@@ -488,8 +490,42 @@
   }
 
   /**
+   * params ラベルと character_attributes.key の表記揺れ。
+   * 削除伝播時に別名キーも消してフォールバック復活を防ぐ。
+   */
+  const PARAM_ATTR_KEY_ALIASES = Object.freeze({
+    身体: Object.freeze(["身体", "STRENGTH", "strength", "BODY", "body"]),
+    精神: Object.freeze(["精神", "POWER", "power", "SPIRIT", "spirit"]),
+    知力: Object.freeze(["知力", "INTELLECT", "intellect", "INTELLIGENCE", "intelligence"]),
+    器用: Object.freeze(["器用", "DEXTERITY", "dexterity"]),
+    五感: Object.freeze(["五感", "SENSES", "senses", "SENSE", "sense"]),
+    魅力: Object.freeze(["魅力", "APPEARANCE", "appearance", "CHARISMA", "charisma"]),
+    社会: Object.freeze(["社会", "SOCIAL", "social"]),
+    運勢: Object.freeze(["運勢", "LUCK", "luck"]),
+    真価: Object.freeze(["真価", "TRUE_VALUE", "true_value"]),
+    STR: Object.freeze(["STR", "str"]),
+    CON: Object.freeze(["CON", "con"]),
+    POW: Object.freeze(["POW", "pow"]),
+    DEX: Object.freeze(["DEX", "dex"]),
+    APP: Object.freeze(["APP", "app"]),
+    SIZ: Object.freeze(["SIZ", "siz"]),
+    INT: Object.freeze(["INT", "int"]),
+    EDU: Object.freeze(["EDU", "edu"])
+  });
+
+  function attributeKeysForParamLabel(label) {
+    const s = String(label ?? "").trim();
+    if (!s) return [];
+    const aliases = PARAM_ATTR_KEY_ALIASES[s];
+    if (aliases) return aliases.slice();
+    const upper = s.toUpperCase();
+    return upper === s ? [s] : [s, upper];
+  }
+
+  /**
    * 能力値属性行と params を突き合わせるための同期用ペイロード。
-   * 既知ラベルのみ character_attributes へ戻す（感情キーは触らない）。
+   * 既知ラベルのみ character_attributes へ戻す。
+   * value_emotion は送らない（明示 null で感情列を潰さない／upsert で既存値を維持）。
    */
   function attributeSyncFromParams(characterId, system, params) {
     const registry = getRegistry(system);
@@ -498,18 +534,55 @@
     const rows = [];
     for (const label of labels) {
       if (pmap[label] == null) continue;
-      // CoC は大文字キー、エモクロア系は日本語キーのまま attribute key になりがち。
-      // 既存 create 経路は CoC を upper、エモクロアは小文字 key。詳細編集は def.key を使う。
-      const key = COC_ABILITY_KEYS.includes(label) ? label : label;
+      // ミラーの正規キーは params ラベル（CoC は STR…、エモクロア系は日本語ラベル）。
       rows.push({
         character_id: characterId,
-        key,
-        value_int: toIntOrZero(pmap[label]),
-        value_emotion: null
+        key: label,
+        value_int: toIntOrZero(pmap[label])
       });
     }
     // 幸運がパラメータではなくステータス側だけの場合もあるため、ここでは LUCK を強制しない。
     return rows;
+  }
+
+  /**
+   * params から消えた既知ラベルに対応する attributes.key 一覧。
+   * 別名キーも含め、削除 API に渡せる形で返す。
+   */
+  function attributeKeysAbsentFromParams(system, params) {
+    const registry = getRegistry(system);
+    const labels = registry ? registry.paramLabels : [];
+    const present = new Set(
+      (Array.isArray(params) ? params : [])
+        .map((p) => String(p?.label ?? "").trim())
+        .filter(Boolean)
+    );
+    const keys = [];
+    for (const label of labels) {
+      if (present.has(label)) continue;
+      keys.push(...attributeKeysForParamLabel(label));
+    }
+    return [...new Set(keys)];
+  }
+
+  /**
+   * 正本 params がある前提で、能力値マップから既存 params の値だけを更新する。
+   * 削除済みラベルの復活やリスト全体の洗い替えはしない。
+   */
+  function patchParamsFromAbilities(params, abilities) {
+    const ab = abilities || {};
+    return (Array.isArray(params) ? params : []).map((p) => {
+      const label = String(p?.label ?? "").trim();
+      if (!label) return { ...p };
+      if (Object.prototype.hasOwnProperty.call(ab, label) && ab[label] != null) {
+        return { label, value: toIntOrZero(ab[label]) };
+      }
+      const upper = label.toUpperCase();
+      if (Object.prototype.hasOwnProperty.call(ab, upper) && ab[upper] != null) {
+        return { label, value: toIntOrZero(ab[upper]) };
+      }
+      return { label: p.label, value: toIntOrZero(p.value) };
+    });
   }
 
   const api = {
@@ -519,6 +592,7 @@
     COC_ABILITY_KEYS,
     CTHULHU_MYTHOS_SKILL_KEY,
     SYSTEM_REGISTRY,
+    PARAM_ATTR_KEY_ALIASES,
     toIntOrNull,
     toIntOrZero,
     normalizeSystem,
@@ -529,6 +603,9 @@
     recalculateDerivedStatuses,
     appendSanToAbilityItems,
     attributeSyncFromParams,
+    attributeKeysForParamLabel,
+    attributeKeysAbsentFromParams,
+    patchParamsFromAbilities,
     resolveCthulhuMythosSkillValue,
     calcCocSanMax,
     getRegistry,

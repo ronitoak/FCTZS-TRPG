@@ -8,6 +8,12 @@ window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-07",
     type: "fix",
+    title: "ステータス／パラメータと能力値ミラーの同期を整理した",
+    detail: "編集可能パラメータの正本を character_status_params に揃え、attributes 保存で既存 params を洗い替えないようにしました。パラメータ削除は attributes へ伝播し、同期時に感情値を null で潰しません。"
+  },
+  {
+    date: "2026-12-07",
+    type: "fix",
     title: "派生ステータス再計算で現在値をクランプしない",
     detail: "能力値変更時の再計算で、HP 等は符号付きの減った量を維持し、SAN／共鳴は現在値を触らず最大値だけ更新します。最大値超過や負の現在値も保存・再計算で潰しません。"
   },

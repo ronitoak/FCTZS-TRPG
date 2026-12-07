@@ -855,6 +855,32 @@ async function saveStatusParamsLists(characterId, lists, options = {}) {
   }
 }
 
+/**
+ * status_params 正本 → character_attributes ミラー同期。
+ * 既知ラベルの upsert と、params から消えたキー（別名含む）の削除を行う。
+ */
+async function syncAttributesMirrorFromParams(characterId, system, params) {
+  const mod = CSP();
+  if (!mod) return;
+  const syncRows = mod.attributeSyncFromParams(characterId, system, params);
+  if (syncRows.length) {
+    await Utils.apiPost("character_attributes", syncRows);
+  }
+  const removeKeys = typeof mod.attributeKeysAbsentFromParams === "function"
+    ? mod.attributeKeysAbsentFromParams(system, params)
+    : [];
+  for (const key of removeKeys) {
+    try {
+      await Utils.apiDelete(
+        "character_attributes",
+        `character_id=eq.${encodeURIComponent(characterId)}&key=eq.${encodeURIComponent(key)}`
+      );
+    } catch (err) {
+      console.warn("attributes 削除同期に失敗:", key, err);
+    }
+  }
+}
+
 async function syncStatusParamsAfterAttributeSave(attrPayload) {
   const mod = CSP();
   if (!mod || !currentCharData) return;
@@ -867,7 +893,6 @@ async function syncStatusParamsAfterAttributeSave(attrPayload) {
   for (const r of intRows) {
     if (!r.key) continue;
     abilities[String(r.key)] = toIntOrNull(r.value_int);
-    // 表示ラベル解決用に現行マップも混ぜる。
   }
   for (const [k, v] of currentCharAttrsMap.entries()) {
     if (abilities[k] == null && v?.value_int != null) abilities[k] = toIntOrNull(v.value_int);
@@ -877,19 +902,17 @@ async function syncStatusParamsAfterAttributeSave(attrPayload) {
     if (def?.label) abilities[def.label] = toIntOrNull(r.value_int);
   }
 
+  // 正本が既にある（DB保存済み、またはシード済みのメモリ上リスト）場合は洗い替えしない。
+  // 既存 params の値更新と派生ステータス再計算のみ行い、削除済みラベルを復活させない（Issue #16 R-2）。
+  const hasExistingLists = currentStatusParamsStored
+    || (currentStatusParamsLists?.statuses?.length > 0)
+    || (currentStatusParamsLists?.params?.length > 0);
+
   let lists;
-  if (currentStatusParamsStored) {
-    // 既存 params を能力値で更新し、派生ステータスを再計算。
-    const nextParams = (currentStatusParamsLists.params || []).map((p) => {
-      if (Object.prototype.hasOwnProperty.call(abilities, p.label) && abilities[p.label] != null) {
-        return { label: p.label, value: abilities[p.label] };
-      }
-      const upper = String(p.label).toUpperCase();
-      if (Object.prototype.hasOwnProperty.call(abilities, upper) && abilities[upper] != null) {
-        return { label: p.label, value: abilities[upper] };
-      }
-      return { ...p };
-    });
+  if (hasExistingLists) {
+    const nextParams = typeof mod.patchParamsFromAbilities === "function"
+      ? mod.patchParamsFromAbilities(currentStatusParamsLists.params, abilities)
+      : (currentStatusParamsLists.params || []).map((p) => ({ ...p }));
     lists = mod.recalculateDerivedStatuses(currentCharData.system, {
       statuses: currentStatusParamsLists.statuses,
       params: nextParams
@@ -1310,16 +1333,13 @@ document.getElementById('edit-status-params-form')?.addEventListener('submit', a
     }
     try {
       await saveStatusParamsLists(currentCharData.id, lists);
-      // 既知能力キーは character_attributes へも同期して旧経路を維持する。
+      // 正本 params → attributes ミラー（upsert + 削除伝播。感情列は触らない）。
       if (mod) {
-        const syncRows = mod.attributeSyncFromParams(
+        await syncAttributesMirrorFromParams(
           currentCharData.id,
           currentCharData.system,
           lists.params
         );
-        if (syncRows.length) {
-          await Utils.apiPost("character_attributes", syncRows);
-        }
       }
       document.getElementById('edit-status-params-modal')?.close();
       await refreshCharacterDetail();

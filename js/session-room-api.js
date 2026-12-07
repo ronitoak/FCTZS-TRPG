@@ -132,17 +132,24 @@
 
   async function postDice(roomId, {
     command,
-    secret = false,
+    visibility = "all",
+    visibleToPlayerIds = [],
     senderCharacterId = null,
     speakerLabel = null
   }) {
-    return Utils.apiPost("session-dice-rolls", {
+    const payload = {
       room_id: roomId,
       command,
-      secret: Boolean(secret),
+      visibility: visibility === "gm" || visibility === "selected" ? visibility : "all",
       sender_character_id: senderCharacterId,
       speaker_label: speakerLabel
-    });
+    };
+    if (payload.visibility === "selected") {
+      payload.visible_to_player_ids = Array.isArray(visibleToPlayerIds)
+        ? visibleToPlayerIds.map((id) => String(id)).filter(Boolean)
+        : [];
+    }
+    return Utils.apiPost("session-dice-rolls", payload);
   }
 
   async function fetchDocument(messageId) {

@@ -61,9 +61,17 @@
           <div id="sr-chat-input-row" class="session-room-chat-input">
             <select id="sr-speaker" class="session-room-speaker" aria-label="発言者"></select>
             <input id="sr-npc-name" class="session-room-npc-name" type="text" maxlength="40" placeholder="NPC名" hidden>
-            <label id="sr-secret-wrap" class="session-room-secret-wrap" hidden>
-              <input type="checkbox" id="sr-secret"> 秘匿
-            </label>
+            <div id="sr-visibility-wrap" class="session-room-visibility-wrap">
+              <label class="session-room-visibility-label">
+                公開範囲
+                <select id="sr-visibility" class="session-room-visibility-select" aria-label="公開範囲">
+                  <option value="all" selected>全員</option>
+                  <option value="gm">GMのみ</option>
+                  <option value="selected">参加者を選ぶ</option>
+                </select>
+              </label>
+              <div id="sr-visibility-targets" class="session-room-visibility-targets" hidden></div>
+            </div>
             <input id="sr-input" class="session-room-input" type="text" placeholder="発言、またはダイスコマンド" autocomplete="off">
             <button type="button" id="sr-doc-compose-btn" class="session-room-doc-compose-btn">資料</button>
             <button type="button" id="sr-send" class="session-room-send">送信</button>

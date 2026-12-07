@@ -147,7 +147,9 @@ async function resolveEditionForRun(sbServiceFetch, env, tables, {
 
 /**
  * ダイスロール投稿。エラー時はメッセージ行を作らない。
- * 秘匿は messages(dice_result=NULL) + secrets を対で作り、secrets 失敗時は messages を削除。
+ * visibility が gm / selected のときは messages(dice_result=NULL) + secrets を対で作り、
+ * secrets 失敗時は messages を削除する。all は kind=dice で結果をメッセージに載せる。
+ * PL が gm / selected を指定しても 403 にはしない。
  */
 async function postDiceRoll(sbServiceFetch, env, tables, {
   room,
@@ -155,21 +157,41 @@ async function postDiceRoll(sbServiceFetch, env, tables, {
   role,
   playerId,
   command,
-  secret = false,
+  visibility = "all",
+  visibleToPlayerIds = undefined,
+  visible_to_player_ids = undefined,
+  participantIds = null,
   senderCharacterId = null,
   speakerLabel = null,
   rng = globalThis.crypto
 }) {
-  const isSecret = Boolean(secret);
-  if (isSecret && !SR.roleCan(role, "post_secret_dice")) {
-    return { error: { status: 403, message: "Forbidden", detail: "秘匿ロールは GM のみです" } };
-  }
-  if (!isSecret && !SR.roleCan(role, "post_dice")) {
+  if (!SR.roleCan(role, "post_dice")) {
     return { error: { status: 403, message: "Forbidden" } };
   }
   if (!SR.isRoomWritable(room, run)) {
     return { error: { status: 409, message: "Room is read-only" } };
   }
+
+  const participants = Array.isArray(participantIds)
+    ? participantIds
+    : SR.participantIdsForRun(run, []);
+  const normalized = SR.normalizeDiceVisibility({
+    visibility,
+    visible_to_player_ids: visibleToPlayerIds !== undefined
+      ? visibleToPlayerIds
+      : visible_to_player_ids
+  }, { participantIds: participants });
+  if (!normalized.ok) {
+    return {
+      error: {
+        status: 400,
+        message: "Invalid visibility",
+        detail: "公開範囲の指定が不正です",
+        reason: "invalid_visibility"
+      }
+    };
+  }
+  const isSecret = normalized.visibility !== "all";
 
   const rawCommand = command != null ? String(command) : "";
   const parsed = SD.parseDiceCommand(rawCommand);
@@ -239,6 +261,14 @@ async function postDiceRoll(sbServiceFetch, env, tables, {
   });
   if (messageInsert.error) return messageInsert;
 
+  const secretRecord = isSecret
+    ? {
+      dice_result: rolled.dice_result,
+      visibility: normalized.visibility,
+      visible_to_player_ids: normalized.visibleToPlayerIds
+    }
+    : null;
+
   if (isSecret) {
     const secretInsert = await insertSecret(
       sbServiceFetch,
@@ -246,7 +276,7 @@ async function postDiceRoll(sbServiceFetch, env, tables, {
       tables,
       messageInsert.message.id,
       room.id,
-      rolled.dice_result
+      secretRecord
     );
     if (secretInsert.error) {
       await deleteMessage(sbServiceFetch, env, tables, messageInsert.message.id);
@@ -256,8 +286,8 @@ async function postDiceRoll(sbServiceFetch, env, tables, {
 
   const presented = SR.presentMessageForViewer(
     messageInsert.message,
-    isSecret ? rolled.dice_result : null,
-    true
+    secretRecord,
+    { isGm: role === "gm", playerId }
   );
   return {
     message: presented,
@@ -504,11 +534,18 @@ async function fetchSecretsForMessages(sbServiceFetch, env, tables, messageIds) 
   const encoded = ids.map(encodeURIComponent).join(",");
   const { res, text } = await sbServiceFetch(
     env,
-    `/rest/v1/${tables.sessionMessageSecrets}?select=message_id,dice_result&message_id=in.(${encoded})`
+    `/rest/v1/${tables.sessionMessageSecrets}?select=message_id,dice_result,visibility,visible_to_player_ids&message_id=in.(${encoded})`
   );
   if (!res.ok) return map;
   for (const row of parseRows(text)) {
-    if (row?.message_id) map.set(String(row.message_id), row.dice_result);
+    if (!row?.message_id) continue;
+    map.set(String(row.message_id), {
+      dice_result: row.dice_result,
+      visibility: row.visibility === "selected" ? "selected" : "gm",
+      visible_to_player_ids: Array.isArray(row.visible_to_player_ids)
+        ? row.visible_to_player_ids.map((id) => String(id))
+        : []
+    });
   }
   return map;
 }
@@ -559,14 +596,29 @@ async function insertMessage(sbServiceFetch, env, tables, row, { maxAttempts = 3
   return { error: lastError || { status: 500, message: "Message insert failed" } };
 }
 
-async function insertSecret(sbServiceFetch, env, tables, messageId, roomId, diceResult) {
+async function insertSecret(sbServiceFetch, env, tables, messageId, roomId, secret) {
+  const record = secret && typeof secret === "object" && !Array.isArray(secret)
+    && (Object.prototype.hasOwnProperty.call(secret, "visibility")
+      || Object.prototype.hasOwnProperty.call(secret, "dice_result"))
+    ? secret
+    : { dice_result: secret, visibility: "gm", visible_to_player_ids: [] };
+  const visibility = record.visibility === "selected" ? "selected" : "gm";
+  const visibleTo = visibility === "selected" && Array.isArray(record.visible_to_player_ids)
+    ? record.visible_to_player_ids.map((id) => String(id))
+    : [];
   const { res, text } = await sbServiceFetch(
     env,
     `/rest/v1/${tables.sessionMessageSecrets}`,
     {
       method: "POST",
       headers: { Prefer: "return=representation" },
-      body: [{ message_id: messageId, room_id: roomId, dice_result: diceResult }]
+      body: [{
+        message_id: messageId,
+        room_id: roomId,
+        dice_result: record.dice_result,
+        visibility,
+        visible_to_player_ids: visibleTo
+      }]
     }
   );
   if (!res.ok) return { error: { status: res.status, detail: text } };
@@ -1049,7 +1101,7 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   }
 
   let secrets = new Map();
-  if (isGm && messages.length) {
+  if (messages.length) {
     const secretIds = messages
       .filter((row) => String(row.kind) === "secret_dice")
       .map((row) => row.id);
@@ -1061,8 +1113,9 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
     .map((row) => row.id);
   const titles = await fetchDocumentTitles(sbServiceFetch, env, tables, documentIds);
 
-  const presented = SR.presentMessagesForViewer(messages, secrets, isGm, titles);
-  const leaks = isGm ? [] : SR.findSecretLeaksInPayload({ messages: presented });
+  const viewer = { isGm, playerId: playerId != null ? String(playerId) : null };
+  const presented = SR.presentMessagesForViewer(messages, secrets, viewer, titles);
+  const leaks = SR.findSecretLeaksForViewer(presented, secrets, viewer);
   if (leaks.length) {
     return { error: { status: 500, message: "Secret leak prevented", detail: leaks.join(",") } };
   }

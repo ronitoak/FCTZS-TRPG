@@ -50,7 +50,7 @@ impressions … 卓単位の感想（参加者限定閲覧）
 posts     … なりきりチャット投稿
 
 session_rooms ──┬── session_scenes
-                ├── session_messages ──┬── session_message_secrets（秘匿結果・GMのみ）
+                ├── session_messages ──┬── session_message_secrets（秘匿結果・GM/本人/開示先）
                 │                      └── session_message_documents（資料本文）
                 └── session_room_statuses
 ```
@@ -96,7 +96,7 @@ session_rooms ──┬── session_scenes
 | **session_rooms** | セッションルーム。`runs` と 1:1（`run_id` UNIQUE）。`status` open/closed。SQL: `docs/sql/session-room-2026-12.sql.md` |
 | **session_scenes** | ルーム内シーン（名前・並び・`image_key`）。PL の SELECT は現在シーンのみ |
 | **session_messages** | chat/dice/secret_dice/system/document。秘匿結果・資料本文は別表。system は RLS で進行中非表示 |
-| **session_message_secrets** | 秘匿ダイス結果（jsonb）。GM のみ SELECT。Realtime 非掲載 |
+| **session_message_secrets** | 秘匿ダイス結果（jsonb）と `visibility` / `visible_to_player_ids`。SELECT は GM・振った本人・開示先。Realtime 非掲載。SQL: `docs/sql/session-dice-visibility-2026-12.sql.md` |
 | **session_message_documents** | 資料 title/body。参加者 SELECT。Realtime 非掲載 |
 | **session_room_statuses** | 部屋内ステータス行スナップショット（シートへ書き戻さない） |
 | **system_attributes** | システム別属性マスタ |

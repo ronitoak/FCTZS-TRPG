@@ -10,6 +10,7 @@ const crypto = require("node:crypto");
 
 const SD = require("../worker/session-dice.cjs");
 const SR = require("../worker/session-room.cjs");
+const SessionRoomApi = require("../worker/session-room-api.cjs");
 const SessionRoomChat = require("../js/session-room-chat.js");
 
 const root = join(__dirname, "..");
@@ -371,10 +372,12 @@ test("秘匿: PL 向け表現に dice_result キーが出ない。GM には出�
 
   const gm = SR.presentMessageForViewer(secretMsg, result, true);
   assert.deepEqual(gm.dice_result, result);
+  assert.equal(gm.visibility, "gm");
 
-  // PL が secret を要求できない capability
-  assert.equal(SR.roleCan("pl", "post_secret_dice"), false);
+  // GM / PL どちらも秘匿を振れる
+  assert.equal(SR.roleCan("pl", "post_secret_dice"), true);
   assert.equal(SR.roleCan("gm", "post_secret_dice"), true);
+  assert.equal(SR.roleCan("pl", "post_dice"), true);
 });
 
 test("乱数: 非暗号乱数・動的コード評価を呼ばない。棄却サンプリングの分布スモーク", () => {
@@ -456,4 +459,171 @@ test("Worker / API が POST /api/session-dice-rolls と理由コードを公開�
   assert.match(apiSource, /resolveEditionForRun/);
   assert.match(apiSource, /session-dice\.cjs/);
   assert.match(workerSource, /error\.reason/);
+  assert.match(workerSource, /invalid_visibility|normalizeDiceVisibility|visibility: body\?\.visibility/);
+  assert.doesNotMatch(workerSource, /body\?\.secret/);
+  assert.match(apiSource, /visibility/);
+  assert.match(apiSource, /visible_to_player_ids/);
+});
+
+const DICE_TABLES = Object.freeze({
+  sessionMessages: "session_messages",
+  sessionMessageSecrets: "session_message_secrets"
+});
+
+function diceRollBase() {
+  return {
+    room: { id: "room-1", status: "open" },
+    run: { id: "run-1", gm_id: "p-gm", status: "active" },
+    role: "pl",
+    playerId: "p-pl",
+    command: "1d6",
+    participantIds: ["p-gm", "p-pl", "p-a", "p-b"]
+  };
+}
+
+test("不正な公開範囲は 400 invalid_visibility で行を作らない", async () => {
+  const calls = [];
+  const sb = async (_env, path, options = {}) => {
+    calls.push({ path, method: options.method || "GET", body: options.body });
+    return { res: { ok: true, status: 201 }, text: "[]" };
+  };
+  const cases = [
+    { visibility: "friends" },
+    { visibility: "selected", visibleToPlayerIds: [] },
+    { visibility: "selected", visibleToPlayerIds: ["p-stranger"] },
+    { visibility: "selected", visibleToPlayerIds: "p-a" },
+    { visibility: 1 }
+  ];
+  for (const extra of cases) {
+    const posted = await SessionRoomApi.postDiceRoll(sb, {}, DICE_TABLES, {
+      ...diceRollBase(),
+      ...extra
+    });
+    assert.equal(posted.error.status, 400, JSON.stringify(extra));
+    assert.equal(posted.error.reason, "invalid_visibility");
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("PL の gm / selected は 403 にならず、全員公開は secret 行を作らない", async () => {
+  const calls = [];
+  const sb = async (_env, path, options = {}) => {
+    const method = options.method || "GET";
+    calls.push({ path: String(path), method, body: options.body });
+    if (method === "POST" && String(path).includes("session_messages")) {
+      const row = options.body[0];
+      return {
+        res: { ok: true, status: 201 },
+        text: JSON.stringify([{
+          id: "m1",
+          room_id: row.room_id,
+          seq: 3,
+          kind: row.kind,
+          dice_command: row.dice_command,
+          dice_result: row.dice_result,
+          sender_player_id: row.sender_player_id,
+          speaker_label: row.speaker_label,
+          body: null
+        }])
+      };
+    }
+    if (method === "POST" && String(path).includes("session_message_secrets")) {
+      return {
+        res: { ok: true, status: 201 },
+        text: JSON.stringify([{ message_id: "m1" }])
+      };
+    }
+    return { res: { ok: true, status: 200 }, text: "[]" };
+  };
+
+  const publicRoll = await SessionRoomApi.postDiceRoll(sb, {}, DICE_TABLES, {
+    ...diceRollBase(),
+    visibility: "all"
+  });
+  assert.equal(publicRoll.kind, "dice");
+  assert.equal(publicRoll.message.kind, "dice");
+  assert.equal(publicRoll.message.dice_result.total >= 1, true);
+  assert.equal(calls.some((c) => c.path.includes("session_message_secrets")), false);
+
+  calls.length = 0;
+  const gmOnly = await SessionRoomApi.postDiceRoll(sb, {}, DICE_TABLES, {
+    ...diceRollBase(),
+    role: "pl",
+    playerId: "p-pl",
+    visibility: "gm"
+  });
+  assert.equal(gmOnly.error, undefined);
+  assert.equal(gmOnly.kind, "secret_dice");
+  assert.equal(gmOnly.message.visibility, "gm");
+  assert.ok(gmOnly.message.dice_result);
+  assert.equal(gmOnly.message.dice_result == null, false);
+  const secretBody = calls.find((c) => c.path.includes("session_message_secrets"))?.body?.[0];
+  assert.equal(secretBody.visibility, "gm");
+  assert.deepEqual(secretBody.visible_to_player_ids, []);
+  assert.equal(calls.find((c) => c.path.includes("session_messages"))?.body?.[0].dice_result, null);
+  assert.equal(calls.find((c) => c.path.includes("session_messages"))?.body?.[0].kind, "secret_dice");
+
+  calls.length = 0;
+  const selected = await SessionRoomApi.postDiceRoll(sb, {}, DICE_TABLES, {
+    ...diceRollBase(),
+    role: "pl",
+    visibility: "selected",
+    visibleToPlayerIds: ["p-a", "p-b"]
+  });
+  assert.equal(selected.error, undefined);
+  assert.equal(selected.kind, "secret_dice");
+  assert.deepEqual(selected.message.visible_to_player_ids, ["p-a", "p-b"]);
+  const selectedBody = calls.find((c) => c.path.includes("session_message_secrets"))?.body?.[0];
+  assert.equal(selectedBody.visibility, "selected");
+  assert.deepEqual(selectedBody.visible_to_player_ids, ["p-a", "p-b"]);
+  assert.equal(selectedBody.dice_result.type, "generic");
+});
+
+test("画面は結果がある秘匿だけ出目を描き、無いときは秘匿とだけ出す", () => {
+  global.Utils = {
+    escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    },
+    renderMultilineText(value) {
+      return String(value ?? "");
+    }
+  };
+  const hidden = SessionRoomChat.renderMessageHtml({
+    kind: "secret_dice",
+    dice_command: "1d6",
+    seq: 1,
+    speaker_label: "PL",
+    sender_player_id: "p-pl"
+  }, { isGm: true, myPlayerId: "p-other" });
+  assert.match(hidden, /秘匿/);
+  assert.doesNotMatch(hidden, /session-room-line-dice/);
+
+  const shown = SessionRoomChat.renderMessageHtml({
+    kind: "secret_dice",
+    dice_command: "1d6",
+    dice_result: { type: "generic", total: 4, terms: [{ sign: 1, dice: { count: 1, sides: 6, rolls: [4] } }] },
+    seq: 2,
+    speaker_label: "PL",
+    sender_player_id: "p-pl"
+  }, { isGm: false, myPlayerId: "p-pl" });
+  assert.match(shown, /session-room-line-dice/);
+  assert.match(shown, /1d6\(4\) = 4/);
+  assert.doesNotMatch(shown, /class="session-room-line-secret"/);
+
+  const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+  const apiClient = readFileSync(join(root, "js", "session-room-api.js"), "utf8");
+  assert.match(html, /id="sr-visibility"/);
+  assert.match(html, /参加者を選ぶ/);
+  assert.match(html, /GMのみ/);
+  assert.doesNotMatch(html, /id="sr-secret"/);
+  assert.match(roomSource, /readDiceVisibility/);
+  assert.match(roomSource, /resetDiceVisibility/);
+  assert.doesNotMatch(roomSource, /sr-secret/);
+  assert.match(apiClient, /visibility/);
+  assert.doesNotMatch(apiClient, /secret:\s*Boolean/);
 });

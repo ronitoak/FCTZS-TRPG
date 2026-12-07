@@ -20,6 +20,7 @@
     playerName: null,
     snapshot: null,
     charactersById: new Map(),
+    playersById: new Map(),
     myCharacterIds: [],
     runCharacterIds: [],
     scenarioSystem: "",
@@ -343,7 +344,6 @@
     }
     if ($("sr-settings-wrap")) $("sr-settings-wrap").hidden = state.logMode || !(state.isGm && state.writable);
     if ($("sr-scenes-create")) $("sr-scenes-create").hidden = closed || !state.isGm;
-    if ($("sr-secret-wrap")) $("sr-secret-wrap").hidden = !(state.isGm && state.writable);
     if ($("sr-log-filter-wrap")) $("sr-log-filter-wrap").hidden = !state.logMode;
     if ($("sr-load-older")) $("sr-load-older").hidden = state.logMode || state.messages.length === 0;
     if ($("sr-load-more")) $("sr-load-more").hidden = !(state.logMode && state.hasMore);
@@ -509,6 +509,71 @@
     }
   }
 
+  /** 自分以外の参加者（GM + PL）。自分は常に結果が見えるので一覧に出さない。 */
+  function otherParticipants() {
+    const self = String(state.playerId || "");
+    const ids = new Set();
+    const gmId = state.snapshot?.run?.gm_id;
+    if (gmId) ids.add(String(gmId));
+    for (const id of state.snapshot?.member_player_ids || []) {
+      if (id) ids.add(String(id));
+    }
+    ids.delete(self);
+    return [...ids].map((id) => ({
+      id,
+      name: state.playersById.get(id)?.player_name || id
+    })).sort((a, b) => a.name.localeCompare(b.name, "ja"));
+  }
+
+  function renderVisibilityTargets() {
+    const box = $("sr-visibility-targets");
+    if (!box) return;
+    const previously = new Set(
+      [...box.querySelectorAll("input[type=checkbox]:checked")].map((el) => el.value)
+    );
+    const participants = otherParticipants();
+    if (!participants.length) {
+      box.innerHTML = `<p class="session-room-visibility-empty">選べる参加者がいません</p>`;
+      return;
+    }
+    box.innerHTML = participants.map((person) => {
+      const checked = previously.has(person.id) ? " checked" : "";
+      return `<label class="session-room-visibility-target">
+        <input type="checkbox" value="${Utils.escapeHtml(person.id)}"${checked}>
+        ${Utils.escapeHtml(person.name)}
+      </label>`;
+    }).join("");
+  }
+
+  function readDiceVisibility() {
+    const value = $("sr-visibility")?.value || "all";
+    if (value === "gm") return { visibility: "gm", visibleToPlayerIds: [] };
+    if (value !== "selected") return { visibility: "all", visibleToPlayerIds: [] };
+    const visibleToPlayerIds = [...document.querySelectorAll("#sr-visibility-targets input[type=checkbox]:checked")]
+      .map((el) => el.value)
+      .filter(Boolean);
+    return { visibility: "selected", visibleToPlayerIds };
+  }
+
+  function resetDiceVisibility() {
+    const select = $("sr-visibility");
+    if (select) select.value = "all";
+    const box = $("sr-visibility-targets");
+    if (!box) return;
+    box.hidden = true;
+    box.querySelectorAll("input[type=checkbox]").forEach((el) => {
+      el.checked = false;
+    });
+  }
+
+  function syncVisibilityTargets() {
+    const box = $("sr-visibility-targets");
+    if (!box) return;
+    const open = $("sr-visibility")?.value === "selected";
+    box.hidden = !open;
+    if (open) renderVisibilityTargets();
+  }
+
   async function sendCurrentInput() {
     if (!state.writable) return;
     const input = $("sr-input");
@@ -519,14 +584,20 @@
       return;
     }
     const speaker = resolveSpeakerPayload();
-    const secret = Boolean($("sr-secret")?.checked) && state.isGm;
+    const isDice = SessionRoomChat.looksLikeDiceCommand(text);
+    const visibilityChoice = readDiceVisibility();
+    if (isDice && visibilityChoice.visibility === "selected" && visibilityChoice.visibleToPlayerIds.length < 1) {
+      Utils.showToast("公開する参加者を1人以上選んでください", "error");
+      return;
+    }
     const sendBtn = $("sr-send");
     if (sendBtn) sendBtn.disabled = true;
     try {
-      if (SessionRoomChat.looksLikeDiceCommand(text)) {
+      if (isDice) {
         await SessionRoomApi.postDice(state.roomId, {
           command: text,
-          secret,
+          visibility: visibilityChoice.visibility,
+          visibleToPlayerIds: visibilityChoice.visibleToPlayerIds,
           senderCharacterId: speaker.senderCharacterId,
           speakerLabel: speaker.speakerLabel
         });
@@ -538,7 +609,7 @@
         });
       }
       if (input) input.value = "";
-      if ($("sr-secret")) $("sr-secret").checked = false;
+      resetDiceVisibility();
       await pullNewMessages();
     } catch (err) {
       console.error(err);
@@ -784,6 +855,11 @@
     state.charactersById = new Map(
       (Array.isArray(characters) ? characters : []).map((c) => [String(c.id), c])
     );
+    const players = await Utils.apiGet("players?select=player_id,player_name").catch(() => []);
+    state.playersById = new Map(
+      (Array.isArray(players) ? players : []).map((p) => [String(p.player_id), p])
+    );
+    renderVisibilityTargets();
     state.myCharacterIds = (Array.isArray(characters) ? characters : [])
       .filter((c) => String(c.player_id) === String(state.playerId))
       .map((c) => String(c.id));
@@ -1103,6 +1179,10 @@
 
     $("sr-npc-name")?.addEventListener("change", () => {
       state.npcName = $("sr-npc-name").value.trim();
+    });
+
+    $("sr-visibility")?.addEventListener("change", () => {
+      syncVisibilityTargets();
     });
 
     $("sr-input")?.addEventListener("keydown", async (e) => {

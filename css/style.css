@@ -4924,10 +4924,57 @@ body.session-room-page {
 
 .session-room-input { flex: 1; min-width: 120px; }
 
-.session-room-secret-wrap {
+.session-room-visibility-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   font-size: 12px;
   color: #c9c2dd;
+}
+
+.session-room-visibility-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   white-space: nowrap;
+}
+
+.session-room-visibility-select {
+  background: #171230;
+  border: 1px solid #5a4c8a;
+  color: #eee;
+  border-radius: 6px;
+  padding: 6px;
+  font-size: 13px;
+}
+
+.session-room-visibility-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 120px;
+  overflow: auto;
+  padding: 4px 6px;
+  background: #171230;
+  border: 1px solid #5a4c8a;
+  border-radius: 6px;
+  min-width: 140px;
+}
+
+.session-room-visibility-targets[hidden] {
+  display: none !important;
+}
+
+.session-room-visibility-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.session-room-visibility-empty {
+  margin: 0;
+  color: #9d8fd0;
 }
 
 .session-room-send {

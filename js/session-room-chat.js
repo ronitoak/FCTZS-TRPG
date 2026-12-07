@@ -147,7 +147,6 @@
   }
 
   function renderMessageHtml(message, {
-    isGm = false,
     myPlayerId = null,
     showTime = false,
     showDate = false
@@ -174,7 +173,8 @@
       const cmd = Utils.escapeHtml(message.dice_command || "");
       let resultHtml = "";
       if (kind === "secret_dice") {
-        if (isGm && message.dice_result) {
+        // 結果の有無は API が可視ルールで決める。GM 以外（本人・開示先）にも出る。
+        if (message.dice_result) {
           resultHtml = `<div class="session-room-line-dice">${Utils.escapeHtml(formatDiceResult(message.dice_result))}</div>`;
         } else {
           resultHtml = `<div class="session-room-line-secret">秘匿</div>`;

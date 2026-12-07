@@ -3261,13 +3261,16 @@ async function handleGet(request, env, url) {
         kinds
       });
       if (messagesResult.error) return sessionRoomError(messagesResult.error);
-      let secrets = new Map();
-      if (SessionRoom.roleCan(gate.role, "read_secrets")) {
-        const secretIds = messagesResult.messages
-          .filter((row) => String(row.kind) === "secret_dice")
-          .map((row) => row.id);
-        secrets = await SessionRoomApi.fetchSecretsForMessages(sbServiceFetch, env, tables, secretIds);
-      }
+      // 秘匿は GM 限定ではなく、GM・振った本人・開示先にマージする。Realtime は secrets を配信しない。
+      const secretIds = messagesResult.messages
+        .filter((row) => String(row.kind) === "secret_dice")
+        .map((row) => row.id);
+      const secrets = await SessionRoomApi.fetchSecretsForMessages(
+        sbServiceFetch,
+        env,
+        tables,
+        secretIds
+      );
       const documentIds = messagesResult.messages
         .filter((row) => String(row.kind) === "document")
         .map((row) => row.id);
@@ -3277,16 +3280,15 @@ async function handleGet(request, env, url) {
         tables,
         documentIds
       );
+      const viewer = { isGm: gate.isGm, playerId: linked.playerId };
       const messages = SessionRoom.presentMessagesForViewer(
         messagesResult.messages,
         secrets,
-        gate.isGm,
+        viewer,
         titles
       );
-      if (!gate.isGm) {
-        const leaks = SessionRoom.findSecretLeaksInPayload({ messages });
-        if (leaks.length) return jsonErr("Secret leak prevented", 500, { detail: leaks.join(",") });
-      }
+      const leaks = SessionRoom.findSecretLeaksForViewer(messages, secrets, viewer);
+      if (leaks.length) return jsonErr("Secret leak prevented", 500, { detail: leaks.join(",") });
       return jsonOk({
         room_id: gate.room.id,
         role: gate.role,
@@ -3931,13 +3933,12 @@ async function handlePost(request, env, ctx, url) {
       const command = body?.command != null ? String(body.command) : "";
       if (!roomId) return jsonErr("room_id required", 400);
       if (!command) return jsonErr("command required", 400);
-      const secret = Boolean(body?.secret);
       const tables = sessionRoomTables();
-      const capability = secret ? "post_secret_dice" : "post_dice";
+      // secret boolean は廃止。公開範囲は visibility。PL の gm / selected も 403 にしない。
       const gate = await SessionRoomApi.requireRoomAccess(sbServiceFetch, env, tables, {
         playerId: linked.playerId,
         roomId,
-        capability
+        capability: "post_dice"
       });
       if (gate.error) return sessionRoomError(gate.error);
       if (!SessionRoom.isRoomWritable(gate.room, gate.run)) {
@@ -3953,12 +3954,14 @@ async function handlePost(request, env, ctx, url) {
         role: gate.role,
         playerId: linked.playerId,
         command,
-        secret,
+        visibility: body?.visibility,
+        visibleToPlayerIds: body?.visible_to_player_ids,
+        participantIds: SessionRoom.participantIdsForRun(gate.run, gate.memberIds),
         senderCharacterId,
         speakerLabel
       });
       if (posted.error) return sessionRoomError(posted.error);
-      // ロールした本人（秘匿も GM のみ）には結果付きで返す。PL 向け配信は #7 の取得経路。
+      // 振った本人には公開範囲によらず結果付きで返す。他参加者は取得 API の可視ルールに従う。
       return jsonOk({ message: posted.message }, 201);
     }
 

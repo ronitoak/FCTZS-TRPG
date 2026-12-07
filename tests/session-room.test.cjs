@@ -44,7 +44,8 @@ test("getRoomRole / capability: GM・PL のみ。観戦者なし", () => {
   assert.equal(SR.roleCan("gm", "switch_scene"), true);
   assert.equal(SR.roleCan("pl", "switch_scene"), false);
   assert.equal(SR.roleCan("pl", "post_chat"), true);
-  assert.equal(SR.roleCan("pl", "post_secret_dice"), false);
+  assert.equal(SR.roleCan("pl", "post_secret_dice"), true);
+  assert.equal(SR.roleCan("gm", "post_secret_dice"), true);
   assert.equal(SR.roleCan("gm", "close_room"), true);
   assert.equal(SR.roleCan(null, "read_room"), false);
   assert.equal(SR.isParticipantOfRun(run, "p-pl", ["p-pl"]), true);
@@ -158,18 +159,117 @@ test("document は title のみマージし body は載せない", () => {
   assert.equal(view.body, null);
 });
 
-test("presentMessagesForViewer は secrets Map を GM にだけ結合する", () => {
+test("presentMessagesForViewer は GM のみの秘匿を無関係な PL に結合しない", () => {
   const messages = [
     { id: "a", kind: "chat", body: "こんにちは", seq: 1 },
-    { id: "b", kind: "secret_dice", dice_command: "CC<=50", seq: 2 }
+    {
+      id: "b",
+      kind: "secret_dice",
+      dice_command: "CC<=50",
+      seq: 2,
+      sender_player_id: "p-gm"
+    }
   ];
   const secrets = new Map([["b", { label: "成功", total: 12 }]]);
-  const forPl = SR.presentMessagesForViewer(messages, secrets, false);
+  const forPl = SR.presentMessagesForViewer(messages, secrets, { isGm: false, playerId: "p-pl" });
   assert.equal(Object.prototype.hasOwnProperty.call(forPl[1], "dice_result"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(forPl[1], "visibility"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(forPl[1], "visible_to_player_ids"), false);
   assert.deepEqual(SR.findSecretLeaksInPayload(forPl), []);
+  assert.deepEqual(SR.findSecretLeaksForViewer(forPl, secrets, { isGm: false, playerId: "p-pl" }), []);
 
-  const forGm = SR.presentMessagesForViewer(messages, secrets, true);
+  const forGm = SR.presentMessagesForViewer(messages, secrets, { isGm: true, playerId: "p-gm" });
   assert.deepEqual(forGm[1].dice_result, { label: "成功", total: 12 });
+  assert.equal(forGm[1].visibility, "gm");
+  assert.deepEqual(forGm[1].visible_to_player_ids, []);
+});
+
+test("公開範囲: 全員 / GMのみ / 選んだ参加者 / 本人。終了後も同じ", () => {
+  const result = { total: 4, type: "generic" };
+  const participants = ["p-gm", "p-pl", "p-a", "p-b"];
+
+  assert.deepEqual(
+    SR.normalizeDiceVisibility({ visibility: undefined }, { participantIds: participants }),
+    { ok: true, visibility: "all", visibleToPlayerIds: [] }
+  );
+  assert.equal(SR.normalizeDiceVisibility({ visibility: "nope" }).reason, "invalid_visibility");
+  assert.equal(
+    SR.normalizeDiceVisibility({ visibility: "selected", visible_to_player_ids: [] }).reason,
+    "invalid_visibility"
+  );
+  assert.equal(
+    SR.normalizeDiceVisibility({
+      visibility: "selected",
+      visible_to_player_ids: ["p-a", "stranger"]
+    }, { participantIds: participants }).reason,
+    "invalid_visibility"
+  );
+  assert.deepEqual(
+    SR.normalizeDiceVisibility({
+      visibility: "selected",
+      visible_to_player_ids: ["p-a", "p-a", "p-b"]
+    }, { participantIds: participants }),
+    { ok: true, visibility: "selected", visibleToPlayerIds: ["p-a", "p-b"] }
+  );
+
+  const gmRoll = {
+    id: "gm-roll",
+    kind: "secret_dice",
+    sender_player_id: "p-gm",
+    dice_command: "1d6"
+  };
+  const gmSecret = {
+    dice_result: result,
+    visibility: "gm",
+    visible_to_player_ids: []
+  };
+  const gmView = SR.presentMessageForViewer(gmRoll, gmSecret, { isGm: true, playerId: "p-gm" });
+  assert.deepEqual(gmView.dice_result, result);
+  const plMiss = SR.presentMessageForViewer(gmRoll, gmSecret, { isGm: false, playerId: "p-pl" });
+  for (const key of ["dice_result", "visibility", "visible_to_player_ids"]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(plMiss, key), false, key);
+  }
+
+  const plRoll = {
+    id: "pl-roll",
+    kind: "secret_dice",
+    sender_player_id: "p-pl",
+    dice_command: "1d6"
+  };
+  const plGmSecret = {
+    dice_result: result,
+    visibility: "gm",
+    visible_to_player_ids: []
+  };
+  const roller = SR.presentMessageForViewer(plRoll, plGmSecret, { isGm: false, playerId: "p-pl" });
+  assert.deepEqual(roller.dice_result, result);
+  assert.equal(roller.visibility, "gm");
+  const other = SR.presentMessageForViewer(plRoll, plGmSecret, { isGm: false, playerId: "p-a" });
+  assert.equal(Object.prototype.hasOwnProperty.call(other, "dice_result"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(other, "visible_to_player_ids"), false);
+  const gmSeesPl = SR.presentMessageForViewer(plRoll, plGmSecret, { isGm: true, playerId: "p-gm" });
+  assert.deepEqual(gmSeesPl.dice_result, result);
+
+  const selectedSecret = {
+    dice_result: result,
+    visibility: "selected",
+    visible_to_player_ids: ["p-a", "p-b"]
+  };
+  const selectedA = SR.presentMessageForViewer(plRoll, selectedSecret, { isGm: false, playerId: "p-a" });
+  const selectedB = SR.presentMessageForViewer(plRoll, selectedSecret, { isGm: false, playerId: "p-b" });
+  const outsider = SR.presentMessageForViewer(plRoll, selectedSecret, { isGm: false, playerId: "p-c" });
+  assert.deepEqual(selectedA.dice_result, result);
+  assert.deepEqual(selectedA.visible_to_player_ids, ["p-a", "p-b"]);
+  assert.equal(selectedA.visibility, "selected");
+  assert.deepEqual(selectedB.visible_to_player_ids, ["p-a", "p-b"]);
+  assert.equal(Object.prototype.hasOwnProperty.call(outsider, "dice_result"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(outsider, "visibility"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(outsider, "visible_to_player_ids"), false);
+  assert.deepEqual(SR.findSecretLeaksInPayload({ messages: [outsider] }), []);
+
+  // 終了後ログも同じ関数。部屋 status では公開範囲を広げない。
+  const again = SR.presentMessageForViewer(plRoll, selectedSecret, { isGm: false, playerId: "p-c" });
+  assert.deepEqual(again, outsider);
 });
 
 test("発言上限は 2000 字。資料は title100 / body20000", () => {
@@ -362,7 +462,8 @@ test("Worker は決定版のセッションルーム API ルートを公開す�
   });
   assert.match(workerSource, /replaceSceneImage|clearSceneImage/);
   assert.match(workerSource, /SessionRoomApi\.requireRoomAccess/);
-  assert.match(workerSource, /SessionRoom\.roleCan/);
+  assert.match(workerSource, /SessionRoom\.findSecretLeaksForViewer/);
+  assert.match(workerSource, /SessionRoom\.participantIdsForRun/);
   assert.match(workerSource, /SessionRoom\.getRoomRole|SessionRoomApi\.requireRoomAccess/);
   assert.match(workerSource, /session_message_secrets/);
   assert.match(workerSource, /session_message_documents/);
@@ -731,6 +832,15 @@ test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針が�
   assert.match(sqlDoc, /追加しない[\s\S]*session_message_secrets/);
   assert.match(sqlDoc, /追加しない[\s\S]*session_message_documents/);
   assert.match(sqlDoc, /secret_dice' OR dice_result IS NULL/);
+  assert.match(sqlDoc, /can_view_session_message_secret/);
+  assert.match(sqlDoc, /visibility text NOT NULL DEFAULT 'gm'/);
+  assert.match(sqlDoc, /visible_to_player_ids text\[\] NOT NULL DEFAULT '\{\}'/);
+  const visibilitySql = readFileSync(join(root, "docs", "sql", "session-dice-visibility-2026-12.sql.md"), "utf8");
+  assert.match(visibilitySql, /ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'gm'/);
+  assert.match(visibilitySql, /CHECK \(visibility IN \('gm', 'selected'\)\)/);
+  assert.match(visibilitySql, /DROP POLICY IF EXISTS fctzs_session_message_secrets_gm_select/);
+  assert.match(visibilitySql, /can_view_session_message_secret\(message_id\)/);
+  assert.match(visibilitySql, /本番に未適用/);
   assert.match(sqlDoc, /image_key/);
   assert.match(sqlDoc, /last_seq/);
   assert.match(sqlDoc, /\bstatus\b.*open.*closed|CHECK \(status IN/);

@@ -3,6 +3,8 @@
 決定版定義（`issue-7-spec.md`）準拠。Supabase Dashboard の SQL Editor で実行してください（エージェントは DB を直接操作しません）。  
 **Worker デプロイ前に適用してください。**
 
+既にこのスキーマを適用済みのデータベースへ秘匿の公開範囲（Issue #44）を足すときは、このファイルを再実行せず [`session-dice-visibility-2026-12.sql.md`](./session-dice-visibility-2026-12.sql.md) を実行してください。そちらの SQL も、この文書を書いた時点では本番に未適用です。
+
 > Issue #7 初版 SQL を既に適用済みの場合は、下の「A. 破壊的マイグレーション」を実行してから「B. 決定版スキーマ」を実行してください。  
 > 部屋 UI（#9）未公開のため、既存ルームデータの破棄を許容します。Staging でデータが無い場合も同じ手順で問題ありません。
 
@@ -13,7 +15,7 @@
 | `session_rooms` | 卓（`runs`）と 1:1。`status` open/closed・`last_seq`・現在シーン |
 | `session_scenes` | 名前・`image_key`（R2）・並び |
 | `session_messages` | chat / dice / secret_dice / system / document。秘匿結果・資料本文は別表 |
-| `session_message_secrets` | 秘匿ダイス結果（jsonb）。**GM のみ SELECT**。Realtime 非掲載 |
+| `session_message_secrets` | 秘匿ダイス結果（jsonb）。SELECT は GM・振った本人・開示先（`can_view_session_message_secret`）。Realtime 非掲載。既存 DB への列追加は [`session-dice-visibility-2026-12.sql.md`](./session-dice-visibility-2026-12.sql.md) |
 | `session_message_documents` | 資料 title/body。参加者 SELECT。Realtime 非掲載 |
 | `session_room_statuses` | ステータス行スナップショット（label/value/max_value）。シートへ書き戻さない |
 
@@ -260,6 +262,8 @@ CREATE TABLE IF NOT EXISTS public.session_message_secrets (
   message_id uuid PRIMARY KEY REFERENCES public.session_messages (id) ON DELETE CASCADE,
   room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
   dice_result jsonb NOT NULL,
+  visibility text NOT NULL DEFAULT 'gm' CHECK (visibility IN ('gm', 'selected')),
+  visible_to_player_ids text[] NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -493,6 +497,40 @@ REVOKE ALL ON FUNCTION public.delete_session_scene(uuid, uuid, text) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION public.delete_session_scene(uuid, uuid, text) TO service_role;
 
 -- ---------------------------------------------------------------------------
+-- 秘匿結果の可視（GM・振った本人・selected の開示先）
+-- 'all' は secrets 行を作らない。既存行の DEFAULT は 'gm'。
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.can_view_session_message_secret(p_message_id uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.session_message_secrets AS s
+    JOIN public.session_messages AS m ON m.id = s.message_id
+    WHERE s.message_id = p_message_id
+      AND (
+        public.is_session_room_gm(s.room_id)
+        OR (
+          m.sender_player_id IS NOT NULL
+          AND m.sender_player_id = public.fctzs_auth_player_id()
+        )
+        OR (
+          s.visibility = 'selected'
+          AND public.fctzs_auth_player_id() IS NOT NULL
+          AND public.fctzs_auth_player_id() = ANY (s.visible_to_player_ids)
+        )
+      )
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.can_view_session_message_secret(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.can_view_session_message_secret(uuid) TO authenticated;
+
+-- ---------------------------------------------------------------------------
 -- RLS
 -- ---------------------------------------------------------------------------
 ALTER TABLE public.session_rooms ENABLE ROW LEVEL SECURITY;
@@ -531,9 +569,10 @@ CREATE POLICY fctzs_session_messages_select_participant ON public.session_messag
   );
 
 DROP POLICY IF EXISTS fctzs_session_message_secrets_gm_select ON public.session_message_secrets;
-CREATE POLICY fctzs_session_message_secrets_gm_select ON public.session_message_secrets
+DROP POLICY IF EXISTS fctzs_session_message_secrets_select_viewer ON public.session_message_secrets;
+CREATE POLICY fctzs_session_message_secrets_select_viewer ON public.session_message_secrets
   FOR SELECT TO authenticated
-  USING (public.is_session_room_gm(room_id));
+  USING (public.can_view_session_message_secret(message_id));
 
 DROP POLICY IF EXISTS fctzs_session_message_documents_select_participant ON public.session_message_documents;
 CREATE POLICY fctzs_session_message_documents_select_participant ON public.session_message_documents
@@ -606,7 +645,7 @@ ORDER BY tablename;
 ## Staging メモ
 
 1. 非参加者 JWT で SELECT → 0 件
-2. PL JWT で secrets → 0 件、messages に system が混ざらない
+2. 範囲外の PL JWT で secrets → 0 件。振った本人と selected の開示先は自分の行だけ見える。messages に system が混ざらない
 3. closed 後に `include_system` は Worker API 経由のみ（RLS は常に system 除外）
 4. authenticated 直 INSERT は拒否
 ```

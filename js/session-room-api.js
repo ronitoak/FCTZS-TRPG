@@ -158,6 +158,13 @@
     );
   }
 
+  /** 資料タブの一覧。本文は含まない。並びは新しい順。 */
+  async function listDocuments(roomId) {
+    return Utils.apiGet(
+      `session-rooms/documents?room_id=${encodeURIComponent(roomId)}`
+    );
+  }
+
   async function patchStatus(roomId, characterId, label, value) {
     return Utils.apiPatch("session-room-statuses", {
       room_id: roomId,
@@ -230,6 +237,7 @@
     postDocument,
     postDice,
     fetchDocument,
+    listDocuments,
     patchStatus,
     subscribeRoom
   });

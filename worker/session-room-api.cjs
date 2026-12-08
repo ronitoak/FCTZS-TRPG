@@ -577,6 +577,120 @@ async function fetchDocumentByMessageId(sbServiceFetch, env, tables, messageId) 
   return { document: doc };
 }
 
+/** 資料一覧の1ページ。チャット初期表示（80件）とは別で、本文列は取らない。 */
+const DOCUMENT_LIST_PAGE_SIZE = 1000;
+
+/**
+ * kind=document のメタデータだけを seq 降順で集める。
+ * チャットの latest ページに乗らない古い資料も、ページを跨いで全件返す。
+ */
+async function fetchDocumentMessagesForList(sbServiceFetch, env, tables, roomId) {
+  const messages = [];
+  let beforeSeq = null;
+  for (;;) {
+    let path = `/rest/v1/${tables.sessionMessages}?select=id,speaker_label,seq,created_at&room_id=eq.${encodeURIComponent(roomId)}&kind=eq.document&order=seq.desc&limit=${DOCUMENT_LIST_PAGE_SIZE}`;
+    if (beforeSeq != null) path += `&seq=lt.${beforeSeq}`;
+    const { res, text } = await sbServiceFetch(env, path);
+    if (!res.ok) return { error: { status: res.status, detail: text }, messages: [] };
+    const page = parseRows(text);
+    messages.push(...page);
+    if (page.length < DOCUMENT_LIST_PAGE_SIZE) break;
+    const oldest = Number(page[page.length - 1]?.seq);
+    if (!Number.isFinite(oldest) || (beforeSeq != null && oldest >= beforeSeq)) break;
+    beforeSeq = oldest;
+  }
+  return { messages };
+}
+
+/**
+ * タイトルだけを message_id 単位で取る。body 列は select しない。
+ */
+async function fetchDocumentTitlesStrict(sbServiceFetch, env, tables, messageIds) {
+  const map = new Map();
+  const ids = [...new Set((messageIds || []).map((id) => String(id)).filter(Boolean))];
+  const chunkSize = 100;
+  for (let index = 0; index < ids.length; index += chunkSize) {
+    const encoded = ids.slice(index, index + chunkSize).map(encodeURIComponent).join(",");
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionMessageDocuments}?select=message_id,title&message_id=in.(${encoded})`
+    );
+    if (!res.ok) return { error: { status: res.status, detail: text } };
+    for (const row of parseRows(text)) {
+      if (row?.message_id) map.set(String(row.message_id), row.title);
+    }
+  }
+  return { titles: map };
+}
+
+/**
+ * 資料タブの行。本文は載せず、新しい順。
+ * titles に無い行もメッセージとしては残す（タイトルは空文字）。
+ */
+function presentRoomDocumentList(messages, titlesByMessageId) {
+  const titleMap = titlesByMessageId instanceof Map
+    ? titlesByMessageId
+    : new Map(Object.entries(titlesByMessageId || {}));
+  return (Array.isArray(messages) ? messages : [])
+    .filter((row) => row?.id)
+    .map((row) => {
+      const stored = titleMap.get(String(row.id));
+      return {
+        message_id: row.id,
+        title: stored != null ? String(stored) : "",
+        speaker_label: row.speaker_label ?? null,
+        seq: row.seq,
+        created_at: row.created_at ?? null
+      };
+    })
+    .sort((a, b) => {
+      const seqDiff = Number(b.seq) - Number(a.seq);
+      if (seqDiff !== 0 && Number.isFinite(seqDiff)) return seqDiff;
+      const left = String(a.created_at || "");
+      const right = String(b.created_at || "");
+      if (left === right) return 0;
+      return left < right ? 1 : -1;
+    });
+}
+
+/**
+ * 部屋の資料一覧。権限はメッセージ閲覧と同じ read_room。
+ * 参加者（GM / PL）は全件。秘匿資料という区分は無い。
+ */
+async function listRoomDocuments(sbServiceFetch, env, tables, {
+  playerId,
+  roomId
+}) {
+  if (!roomId) return { error: { status: 400, message: "room_id required" } };
+  const gate = await requireRoomAccess(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "read_room"
+  });
+  if (gate.error) return { error: gate.error };
+
+  const messagesResult = await fetchDocumentMessagesForList(
+    sbServiceFetch,
+    env,
+    tables,
+    gate.room.id
+  );
+  if (messagesResult.error) return { error: messagesResult.error };
+  if (!messagesResult.messages.length) return { documents: [] };
+
+  const titlesResult = await fetchDocumentTitlesStrict(
+    sbServiceFetch,
+    env,
+    tables,
+    messagesResult.messages.map((row) => row.id)
+  );
+  if (titlesResult.error) return { error: titlesResult.error };
+
+  return {
+    documents: presentRoomDocumentList(messagesResult.messages, titlesResult.titles)
+  };
+}
+
 /**
  * seq は BEFORE INSERT トリガーが採番する。Worker は seq を送らない。
  * unique violation 時は最大3回再試行（定義 §3）。
@@ -1406,6 +1520,10 @@ module.exports = {
   fetchSecretsForMessages,
   fetchDocumentTitles,
   fetchDocumentByMessageId,
+  fetchDocumentMessagesForList,
+  fetchDocumentTitlesStrict,
+  presentRoomDocumentList,
+  listRoomDocuments,
   insertMessage,
   insertSecret,
   insertDocument,

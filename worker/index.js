@@ -3143,6 +3143,21 @@ async function handleGet(request, env, url) {
     }
 
     // ---- セッションルーム（Issue #7 / #19）読取 ----
+    // 資料タブ用。チャットのページングとは別で、本文は含めない（Issue #56）。
+    if (request.method === "GET" && url.pathname === "/api/session-rooms/documents") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      const roomId = url.searchParams.get("room_id");
+      if (!roomId) return jsonErr("room_id required", 400);
+      const tables = sessionRoomTables();
+      const listed = await SessionRoomApi.listRoomDocuments(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId
+      });
+      if (listed.error) return sessionRoomError(listed.error);
+      return jsonOk(Array.isArray(listed.documents) ? listed.documents : []);
+    }
+
     if (request.method === "GET" && url.pathname === "/api/session-rooms") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;

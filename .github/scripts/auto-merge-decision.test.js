@@ -7,6 +7,7 @@ const {
   deployWorkflowsForFiles,
   isWorkersBuildsNoise,
   looksLikeProtectionBlock,
+  closingIssueNumbers,
 } = require("./auto-merge-decision");
 
 function gg(overrides = {}) {
@@ -183,6 +184,47 @@ test("マージ後の workflow_dispatch はフロントを常に、API と Flutt
       { filename: "flutter/lib/main.dart" },
     ]),
     ["cloudflare-pages.yml", "cloudflare-worker.yml", "flutter-web.yml"]
+  );
+});
+
+test("本文の Fixes / Closes / Resolves はこのリポジトリの issue だけを返す", () => {
+  const owner = "ronitoak";
+  const repo = "FCTZS-TRPG";
+  const found = closingIssueNumbers(
+    [
+      "足します。Fixes #54",
+      "CLOSES: #10",
+      "fixed #11",
+      "resolve #12",
+      "Resolves #10, resolves #13, resolves octo-org/octo-repo#100",
+      "Fixes ronitoak/FCTZS-TRPG#14",
+      "Closes Ronitoak/fctzs-trpg#15",
+      "Resolves https://github.com/ronitoak/FCTZS-TRPG/issues/16",
+      "Fixes https://github.com/other/repo/issues/17",
+      "Fixes #18, #19",
+      "see #20",
+      "prefix #21",
+      "This fixes a leak",
+      "`Fixes #22`",
+      "```",
+      "Closes #23",
+      "```",
+      "Closed #24",
+    ].join("\n"),
+    owner,
+    repo
+  );
+  assert.deepEqual(found.numbers, [54, 10, 11, 12, 13, 14, 15, 16, 18, 24]);
+  assert.deepEqual(found.otherRepos, ["octo-org/octo-repo#100", "other/repo#17"]);
+});
+
+test("キーワードが無い本文は issue を返さない", () => {
+  const found = closingIssueNumbers("", "ronitoak", "FCTZS-TRPG");
+  assert.deepEqual(found.numbers, []);
+  assert.deepEqual(found.otherRepos, []);
+  assert.deepEqual(
+    closingIssueNumbers("関連: #54", "ronitoak", "FCTZS-TRPG").numbers,
+    []
   );
 });
 

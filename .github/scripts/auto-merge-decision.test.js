@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
   decide,
+  deployWorkflowsForFiles,
   isWorkersBuildsNoise,
   looksLikeProtectionBlock,
 } = require("./auto-merge-decision");
@@ -137,6 +138,52 @@ test("fctzs-trpg の 0 秒失敗はノイズにしない", () => {
 
 test("名前が Workers Builds / fctzs でも同じノイズとして扱う", () => {
   assert.equal(decide([gg(), noise({ name: "Workers Builds / fctzs" })], []).merge, true);
+});
+
+test("マージ後の workflow_dispatch はフロントを常に、API と Flutter は差分だけ", () => {
+  assert.deepEqual(deployWorkflowsForFiles([{ filename: "docs/cloudflare-pages.md" }]), [
+    "cloudflare-pages.yml",
+  ]);
+  assert.deepEqual(deployWorkflowsForFiles([{ filename: "worker/src/index.js" }]), [
+    "cloudflare-pages.yml",
+    "cloudflare-worker.yml",
+  ]);
+  assert.deepEqual(
+    deployWorkflowsForFiles([
+      { filename: "README.md", previous_filename: "worker/old.js" },
+    ]),
+    ["cloudflare-pages.yml", "cloudflare-worker.yml"]
+  );
+  assert.deepEqual(
+    deployWorkflowsForFiles([{ filename: ".github/workflows/cloudflare-worker.yml" }]),
+    ["cloudflare-pages.yml", "cloudflare-worker.yml"]
+  );
+  assert.deepEqual(deployWorkflowsForFiles([{ filename: "flutter/lib/main.dart" }]), [
+    "cloudflare-pages.yml",
+    "flutter-web.yml",
+  ]);
+  assert.deepEqual(deployWorkflowsForFiles([{ filename: "wrangler.flutter.toml" }]), [
+    "cloudflare-pages.yml",
+    "flutter-web.yml",
+  ]);
+  assert.deepEqual(
+    deployWorkflowsForFiles([{ filename: "scripts/build-flutter-web.mjs" }]),
+    ["cloudflare-pages.yml", "flutter-web.yml"]
+  );
+  assert.deepEqual(
+    deployWorkflowsForFiles([{ filename: ".github/workflows/flutter-web.yml" }]),
+    ["cloudflare-pages.yml", "flutter-web.yml"]
+  );
+  assert.deepEqual(deployWorkflowsForFiles([{ filename: "worker-notes.txt" }]), [
+    "cloudflare-pages.yml",
+  ]);
+  assert.deepEqual(
+    deployWorkflowsForFiles([
+      { filename: "worker/src/index.js" },
+      { filename: "flutter/lib/main.dart" },
+    ]),
+    ["cloudflare-pages.yml", "cloudflare-worker.yml", "flutter-web.yml"]
+  );
 });
 
 test("保護で拒否された応答だけを保護ブロックとみなす", () => {

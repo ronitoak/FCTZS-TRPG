@@ -86,6 +86,44 @@ function decide(checkRuns, statuses) {
   };
 }
 
+function changedPaths(files) {
+  const paths = [];
+  for (const file of files || []) {
+    if (!file) continue;
+    if (typeof file === "string") {
+      paths.push(file);
+      continue;
+    }
+    if (file.filename) paths.push(file.filename);
+    if (file.previous_filename) paths.push(file.previous_filename);
+  }
+  return paths;
+}
+
+function isUnder(path, dir) {
+  return path === dir || path.startsWith(`${dir}/`);
+}
+
+// GITHUB_TOKEN のマージは push を起動しない。マージ後に workflow_dispatch する対象。
+// フロントは常に。API と Flutter は、各 workflow の push paths と同じ条件。
+function deployWorkflowsForFiles(files) {
+  const paths = changedPaths(files);
+  const workflows = ["cloudflare-pages.yml"];
+  const api = paths.some(
+    (path) => isUnder(path, "worker") || path === ".github/workflows/cloudflare-worker.yml"
+  );
+  const flutter = paths.some(
+    (path) =>
+      isUnder(path, "flutter") ||
+      path === "wrangler.flutter.toml" ||
+      path === "scripts/build-flutter-web.mjs" ||
+      path === ".github/workflows/flutter-web.yml"
+  );
+  if (api) workflows.push("cloudflare-worker.yml");
+  if (flutter) workflows.push("flutter-web.yml");
+  return workflows;
+}
+
 function looksLikeProtectionBlock(statusCode, message) {
   if (statusCode !== 403 && statusCode !== 405 && statusCode !== 422) return false;
   const text = String(message || "");
@@ -100,5 +138,6 @@ module.exports = {
   isFctzsWorkersBuildsName,
   isGitGuardianName,
   isWorkersBuildsNoise,
+  deployWorkflowsForFiles,
   looksLikeProtectionBlock,
 };

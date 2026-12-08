@@ -9,13 +9,15 @@ on:
   status:
 
 permissions:
+  actions: write
   checks: read
   contents: write
   pull-requests: write
   statuses: read
 
+# マージとそれに続く workflow_dispatch は1本ずつ。並走すると main が先に進み、差分に応じたデプロイを取りこぼす。
 concurrency:
-  group: auto-merge-${{ github.event.check_suite.head_sha || github.event.sha }}
+  group: auto-merge
   cancel-in-progress: false
 
 jobs:

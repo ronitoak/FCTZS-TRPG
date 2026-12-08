@@ -6,6 +6,7 @@
 const fs = require("node:fs");
 const {
   decide,
+  deployWorkflowsForFiles,
   looksLikeProtectionBlock,
 } = require("./auto-merge-decision");
 
@@ -131,10 +132,33 @@ async function noteProtection(owner, repo, pr) {
   info(`#${pr.number} の本文に、トークンが保護で拒否された旨を追記した`);
 }
 
+async function waitUntilMainAt(owner, repo, sha) {
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const { data } = await gh(`/repos/${owner}/${repo}/git/ref/heads/main`);
+    if (data && data.object && data.object.sha === sha) return;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("main がマージコミットに進まないためデプロイを起動しなかった");
+}
+
+async function dispatchDeploys(owner, repo, pr, sha) {
+  await waitUntilMainAt(owner, repo, sha);
+  const files = await ghPaged(`/repos/${owner}/${repo}/pulls/${pr.number}/files`);
+  const workflows = deployWorkflowsForFiles(files);
+  for (const workflow of workflows) {
+    await gh(`/repos/${owner}/${repo}/actions/workflows/${workflow}/dispatches`, {
+      method: "POST",
+      body: { ref: "main" },
+    });
+    info(`#${pr.number} のあと ${workflow} を main で workflow_dispatch した`);
+  }
+}
+
 async function mergePullRequest(owner, repo, pr) {
   const from = mergeFrom(pr);
+  let merged;
   try {
-    await gh(`/repos/${owner}/${repo}/pulls/${pr.number}/merge`, {
+    const response = await gh(`/repos/${owner}/${repo}/pulls/${pr.number}/merge`, {
       method: "PUT",
       body: {
         merge_method: "merge",
@@ -142,14 +166,20 @@ async function mergePullRequest(owner, repo, pr) {
         commit_message: pr.title || "",
       },
     });
-    info(`#${pr.number} をマージコミットでマージした`);
+    merged = response.data;
   } catch (error) {
     const message = error.apiMessage || error.message;
     info(`#${pr.number} のマージは見送った (${error.status || "error"}): ${message}`);
     if (looksLikeProtectionBlock(error.status, message) || pr.mergeable_state === "blocked") {
       await noteProtection(owner, repo, pr);
     }
+    return;
   }
+  if (!merged || !merged.sha) {
+    throw new Error(`#${pr.number} のマージ応答に sha が無い`);
+  }
+  info(`#${pr.number} をマージコミットでマージした`);
+  await dispatchDeploys(owner, repo, pr, merged.sha);
 }
 
 async function main() {

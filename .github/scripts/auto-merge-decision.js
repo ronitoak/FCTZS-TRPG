@@ -124,6 +124,59 @@ function deployWorkflowsForFiles(files) {
   return workflows;
 }
 
+function stripMarkdownCode(body) {
+  return String(body || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]*`/g, " ");
+}
+
+// GITHUB_TOKEN のマージは、本文の Fixes / Closes / Resolves で issue を閉じない。
+// GitHub と同じく、キーワード（変化形と任意のコロン）の直後にある参照だけを拾う。
+// #N と、この owner/repo の owner/repo#N・issues URL だけを返す。他リポジトリは numbers に入れない。
+function closingIssueNumbers(body, owner, repo) {
+  const source = stripMarkdownCode(body);
+  const wantOwner = String(owner || "").toLowerCase();
+  const wantRepo = String(repo || "").toLowerCase();
+  const pattern =
+    /(?<![A-Za-z0-9_/])(?:fixes|fixed|fix|closes|closed|close|resolves|resolved|resolve)\b\s*:?\s*(?:https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/issues\/([1-9]\d*)|([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9]\d*)|#([1-9]\d*))/gi;
+  const numbers = [];
+  const seen = new Set();
+  const otherRepos = [];
+  const seenOther = new Set();
+  let match;
+  while ((match = pattern.exec(source))) {
+    let refOwner = "";
+    let refRepo = "";
+    let number = 0;
+    if (match[3]) {
+      refOwner = match[1];
+      refRepo = match[2];
+      number = Number(match[3]);
+    } else if (match[6]) {
+      refOwner = match[4];
+      refRepo = match[5];
+      number = Number(match[6]);
+    } else {
+      number = Number(match[7]);
+    }
+    if (refOwner || refRepo) {
+      if (refOwner.toLowerCase() !== wantOwner || refRepo.toLowerCase() !== wantRepo) {
+        const label = `${refOwner}/${refRepo}#${number}`;
+        if (!seenOther.has(label.toLowerCase())) {
+          seenOther.add(label.toLowerCase());
+          otherRepos.push(label);
+        }
+        continue;
+      }
+    }
+    if (!seen.has(number)) {
+      seen.add(number);
+      numbers.push(number);
+    }
+  }
+  return { numbers, otherRepos };
+}
+
 function looksLikeProtectionBlock(statusCode, message) {
   if (statusCode !== 403 && statusCode !== 405 && statusCode !== 422) return false;
   const text = String(message || "");
@@ -139,5 +192,6 @@ module.exports = {
   isGitGuardianName,
   isWorkersBuildsNoise,
   deployWorkflowsForFiles,
+  closingIssueNumbers,
   looksLikeProtectionBlock,
 };

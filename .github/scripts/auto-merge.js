@@ -1,6 +1,8 @@
 "use strict";
 
 // check_suite / status の完了を受けて、main 向けのオープンな PR をマージコミットで取り込む。
+// マージ後は workflow_dispatch でデプロイし、本文の Fixes / Closes / Resolves が指す
+// このリポジトリの issue を同じトークンで閉じる。他リポジトリは閉じない。
 // トークンはログに出さない。ブランチ保護は変更しない。
 
 const fs = require("node:fs");
@@ -8,6 +10,7 @@ const {
   decide,
   deployWorkflowsForFiles,
   looksLikeProtectionBlock,
+  closingIssueNumbers,
 } = require("./auto-merge-decision");
 
 const PROTECTION_MARKER = "<!-- fctzs-auto-merge:token-blocked -->";
@@ -154,6 +157,39 @@ async function dispatchDeploys(owner, repo, pr, sha) {
   }
 }
 
+async function closeLinkedIssues(owner, repo, pr) {
+  const found = closingIssueNumbers(pr.body, owner, repo);
+  for (const ref of found.otherRepos) {
+    info(`他リポジトリの ${ref} は閉じない`);
+  }
+  for (const number of found.numbers) {
+    let issue;
+    try {
+      const response = await gh(`/repos/${owner}/${repo}/issues/${number}`);
+      issue = response.data;
+    } catch (error) {
+      if (error.status === 404) {
+        info(`#${number} は無いので閉じない`);
+        continue;
+      }
+      throw error;
+    }
+    if (issue && issue.pull_request) {
+      info(`#${number} はプルリクエストなので閉じない`);
+      continue;
+    }
+    if (issue && issue.state === "closed") {
+      info(`#${number} は既に閉じているのでスキップする`);
+      continue;
+    }
+    await gh(`/repos/${owner}/${repo}/issues/${number}`, {
+      method: "PATCH",
+      body: { state: "closed", state_reason: "completed" },
+    });
+    info(`#${pr.number} の本文に従い #${number} を閉じた`);
+  }
+}
+
 async function mergePullRequest(owner, repo, pr) {
   const from = mergeFrom(pr);
   let merged;
@@ -179,7 +215,18 @@ async function mergePullRequest(owner, repo, pr) {
     throw new Error(`#${pr.number} のマージ応答に sha が無い`);
   }
   info(`#${pr.number} をマージコミットでマージした`);
-  await dispatchDeploys(owner, repo, pr, merged.sha);
+  const failures = [];
+  try {
+    await dispatchDeploys(owner, repo, pr, merged.sha);
+  } catch (error) {
+    failures.push(error && error.message ? error.message : "デプロイの起動に失敗した");
+  }
+  try {
+    await closeLinkedIssues(owner, repo, pr);
+  } catch (error) {
+    failures.push(error && error.message ? error.message : "issue を閉じられなかった");
+  }
+  if (failures.length > 0) throw new Error(failures.join(" / "));
 }
 
 async function main() {

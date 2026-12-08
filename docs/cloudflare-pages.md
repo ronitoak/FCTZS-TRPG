@@ -202,6 +202,7 @@ Secrets（`CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）を入れたあと�
 ### 5.4 以後の自動デプロイ
 
 - `main` に push するたびに、このフロント用 workflow（**Deploy to Cloudflare Pages**）が自動実行される
+- `main` 向けのオープンかつドラフトでないプルリクエストは、GitGuardian Security Checks が成功し、他のチェックが成功・スキップ、または Workers Builds の `fctzs` がログなしで約0秒失敗しているとき、**Auto-merge pull requests** がマージコミットで取り込む。レビューは待たない。この workflow 自身は `main` に入るまで動かないので、最初の1回は手動。マージ後は `workflow_dispatch` で **Deploy to Cloudflare Pages** を必ず起動し、差分が `worker/**` か API の workflow なら **Deploy API Worker**、Flutter の対象パスなら **Deploy Flutter Web** も起動する
 - API Worker `fctzs-trpg` は [§4.1](#41-デプロイ経路github-actions) の **Deploy API Worker**。`worker/**` かその workflow ファイルが `main` に入ったときだけデプロイする
 - 旧 **Deploy to GitHub Pages (legacy)** は手動専用。常用しない
 - GitHub → **Settings** → **Pages** で Source が GitHub Actions のままなら、二重公開を避けるため無効化してよい

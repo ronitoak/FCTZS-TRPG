@@ -1,0 +1,38 @@
+name: Auto-merge pull requests
+
+# main 上のこのファイルだけが check_suite / status で起動する。
+# GitHub は Actions が作った check suite では workflow を再起動しない。
+# ジョブ条件はその二重のガードで、自分の実行ではマージ判断をしない。
+on:
+  check_suite:
+    types: [completed]
+  status:
+
+permissions:
+  actions: write
+  checks: read
+  contents: write
+  pull-requests: write
+  statuses: read
+
+# マージとそれに続く workflow_dispatch は1本ずつ。並走すると main が先に進み、差分に応じたデプロイを取りこぼす。
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: github.event_name == 'status' || github.event.check_suite.app.slug != 'github-actions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Merge when checks allow
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/scripts/auto-merge.js

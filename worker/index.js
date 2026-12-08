@@ -88,7 +88,8 @@ const SUPABASE_TABLES = Object.freeze({
   sessionMessages: "session_messages",
   sessionMessageSecrets: "session_message_secrets",
   sessionMessageDocuments: "session_message_documents",
-  sessionRoomStatuses: "session_room_statuses"
+  sessionRoomStatuses: "session_room_statuses",
+  sessionRoomBoardImages: "session_room_board_images"
 });
 
 const R2_ALLOWED_TYPES = Object.freeze(["character", "scenario", "run", "general"]);
@@ -3880,6 +3881,105 @@ async function handlePost(request, env, ctx, url) {
       }, 201);
     }
 
+    // Issue #54: 掲示画像の追加（GM・open のみ。汎用 /api/upload は使わない）
+    if (url.pathname === "/api/session-board-images") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let formData;
+      try {
+        formData = await request.formData();
+      } catch {
+        return jsonErr("Invalid multipart form", 400);
+      }
+      const roomId = String(formData.get("room_id") || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const file = formData.get("file");
+      const tables = sessionRoomTables();
+      const created = await SessionRoomApi.createBoardImage(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        title: formData.get("title"),
+        file: file && typeof file === "object"
+          ? {
+            name: file.name || "",
+            type: file.type || "",
+            size: file.size,
+            body: typeof file.stream === "function" ? file.stream() : file
+          }
+          : null,
+        r2Bucket: env.R2_BUCKET,
+        objectId: crypto.randomUUID(),
+        r2PublicUrl: resolveR2PublicUrl(env)
+      });
+      if (created.error) return sessionRoomError(created.error);
+      return jsonOk({ board_image: created.board_image }, 201);
+    }
+
+    // Issue #54: 掲示画像からのスポット開始、または一括終了。メッセージは作らない。
+    if (url.pathname === "/api/session-rooms/spotlight") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonErr("Invalid JSON", 400);
+      }
+      const roomId = String(body?.room_id || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const tables = sessionRoomTables();
+      const result = await SessionRoomApi.setSpotlight(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        boardImageId: body?.board_image_id != null ? String(body.board_image_id).trim() : null,
+        clear: body?.clear === true,
+        r2Bucket: env.R2_BUCKET,
+        spotlightId: crypto.randomUUID(),
+        r2PublicUrl: resolveR2PublicUrl(env)
+      });
+      if (result.error) return sessionRoomError(result.error);
+      return jsonOk({ spotlight: result.spotlight || null });
+    }
+
+    // Issue #54: その場アップロードでスポット開始。add_to_board="1" のとき掲示にも載せる。
+    if (url.pathname === "/api/session-rooms/spotlight-image") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let formData;
+      try {
+        formData = await request.formData();
+      } catch {
+        return jsonErr("Invalid multipart form", 400);
+      }
+      const roomId = String(formData.get("room_id") || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const file = formData.get("file");
+      const tables = sessionRoomTables();
+      const result = await SessionRoomApi.startSpotlightUpload(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        title: formData.get("title"),
+        addToBoard: formData.get("add_to_board"),
+        file: file && typeof file === "object"
+          ? {
+            name: file.name || "",
+            type: file.type || "",
+            size: file.size,
+            body: typeof file.stream === "function" ? file.stream() : file
+          }
+          : null,
+        r2Bucket: env.R2_BUCKET,
+        objectId: crypto.randomUUID(),
+        spotlightId: crypto.randomUUID(),
+        r2PublicUrl: resolveR2PublicUrl(env)
+      });
+      if (result.error) return sessionRoomError(result.error);
+      return jsonOk({
+        spotlight: result.spotlight || null,
+        board_image: result.board_image || null
+      }, 201);
+    }
+
     if (url.pathname === "/api/session-scenes") {
       const linked = await requireLinkedPlayer(request, env);
       if (linked.response) return linked.response;
@@ -5019,6 +5119,39 @@ async function handlePost(request, env, ctx, url) {
 
 async function handlePatch(request, env, ctx, url) {
   if (request.method === "PATCH") {
+    // Issue #54: 掲示画像のタイトル変更（GM・open のみ）
+    if (url.pathname === "/api/session-board-images") {
+      try {
+        const linked = await requireLinkedPlayer(request, env);
+        if (linked.response) return linked.response;
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonErr("Invalid JSON", 400);
+        }
+        const roomId = String(body?.room_id || "").trim();
+        const boardImageId = String(body?.board_image_id || "").trim();
+        if (!roomId) return jsonErr("room_id required", 400);
+        if (!boardImageId) return jsonErr("board_image_id required", 400);
+        if (!Object.prototype.hasOwnProperty.call(body || {}, "title")) {
+          return jsonErr("title required", 400);
+        }
+        const tables = sessionRoomTables();
+        const updated = await SessionRoomApi.updateBoardImageTitle(sbServiceFetch, env, tables, {
+          playerId: linked.playerId,
+          roomId,
+          boardImageId,
+          title: body.title,
+          r2PublicUrl: resolveR2PublicUrl(env)
+        });
+        if (updated.error) return sessionRoomError(updated.error);
+        return jsonOk({ board_image: updated.board_image });
+      } catch (e) {
+        return jsonErr(e.message, 500);
+      }
+    }
+
     // セッションルーム: シーン編集 / 部屋内ステータス（Issue #7）
     if (url.pathname === "/api/session-scenes") {
       try {
@@ -5292,6 +5425,39 @@ async function handlePatch(request, env, ctx, url) {
 
 async function handleDelete(request, env, url) {
   if (request.method === "DELETE") {
+    // Issue #54: 掲示画像の削除。表示中ならスポットも終える。R2 失敗は成功扱い。
+    if (url.pathname === "/api/session-board-images") {
+      try {
+        const linked = await requireLinkedPlayer(request, env);
+        if (linked.response) return linked.response;
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonErr("Invalid JSON", 400);
+        }
+        const roomId = String(body?.room_id || "").trim();
+        const boardImageId = String(body?.board_image_id || "").trim();
+        if (!roomId) return jsonErr("room_id required", 400);
+        if (!boardImageId) return jsonErr("board_image_id required", 400);
+        const tables = sessionRoomTables();
+        const removed = await SessionRoomApi.deleteBoardImage(sbServiceFetch, env, tables, {
+          playerId: linked.playerId,
+          roomId,
+          boardImageId,
+          r2Bucket: env.R2_BUCKET
+        });
+        if (removed.error) return sessionRoomError(removed.error);
+        return jsonOk({
+          deleted: true,
+          board_image_id: removed.board_image_id,
+          spotlight_cleared: Boolean(removed.spotlight_cleared)
+        });
+      } catch (e) {
+        return jsonErr(e.message, 500);
+      }
+    }
+
     // Issue #10: シーン画像の取り外し
     if (url.pathname === "/api/session-scenes/image") {
       try {

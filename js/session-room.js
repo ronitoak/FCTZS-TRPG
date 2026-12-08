@@ -39,6 +39,17 @@
     layout: { ...DEFAULT_LAYOUT },
     chatDragging: false,
     layoutSyncing: false,
+    boardLayout: {
+      x: null,
+      y: null,
+      width: 320,
+      heightRatio: 0.62,
+      open: false,
+      anchor: "left"
+    },
+    boardDragging: false,
+    boardLayoutSyncing: false,
+    boardTitleTargetId: null,
     logMode: false,
     diceOnly: false,
     hasMore: false
@@ -78,6 +89,24 @@
   function saveLayout() {
     if (!Number.isFinite(state.layout.x) || !Number.isFinite(state.layout.y)) return;
     StageFloat.saveChatFloatLayout(localStorage, state.layout);
+  }
+
+  function loadBoardLayout() {
+    try {
+      if (typeof StageFloat.loadBoardFloatLayout !== "function") return state.boardLayout;
+      return StageFloat.loadBoardFloatLayout(localStorage);
+    } catch (_) {
+      return state.boardLayout;
+    }
+  }
+
+  function saveBoardLayout() {
+    if (typeof StageFloat.saveBoardFloatLayout !== "function") return;
+    StageFloat.saveBoardFloatLayout(localStorage, state.boardLayout);
+  }
+
+  function canEditBoard() {
+    return Boolean(state.isGm && state.writable && !state.logMode);
   }
 
   /** CSS resize が書いた幅・高さを読む。枠線込みの offset を保存すると毎回数px太る。 */
@@ -344,6 +373,10 @@
     if ($("sr-log-filter-wrap")) $("sr-log-filter-wrap").hidden = !state.logMode;
     if ($("sr-load-older")) $("sr-load-older").hidden = state.logMode || state.messages.length === 0;
     if ($("sr-load-more")) $("sr-load-more").hidden = !(state.logMode && state.hasMore);
+    const compose = $("sr-board-compose");
+    if (compose) compose.hidden = !canEditBoard();
+    const bannerEnd = $("sr-spotlight-end");
+    if (bannerEnd) bannerEnd.hidden = !canEditBoard();
   }
 
   function renderChatLog({ stickToBottom = true, stickToTop = false } = {}) {
@@ -466,6 +499,187 @@
     chat.style.left = `${placed.x}px`;
     chat.style.top = `${placed.y}px`;
     saveLayout();
+  }
+
+  function applyBoardLayout() {
+    const board = $("sr-board");
+    if (!board) return;
+    const open = Boolean(state.boardLayout.open);
+    board.hidden = !open;
+    const toggle = $("sr-board-btn");
+    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open) return;
+
+    if (isMobile()) {
+      board.style.left = "";
+      board.style.top = "";
+      board.style.right = "";
+      board.style.bottom = "";
+      board.style.width = "";
+      board.style.height = "";
+      return;
+    }
+
+    const main = document.querySelector(".session-room-main");
+    const stageW = main ? main.clientWidth : 0;
+    const stageH = main ? main.clientHeight : 0;
+    if (!main || stageW <= 0 || stageH <= 0) return;
+
+    board.style.width = `${state.boardLayout.width}px`;
+    board.style.right = "auto";
+    board.style.bottom = "auto";
+    let height = Math.round(stageH * state.boardLayout.heightRatio);
+    const minH = Math.round(stageH * 0.35);
+    const maxH = stageH - 8;
+    height = Math.min(maxH, Math.max(minH, height));
+    if (height < 0) height = 0;
+    board.style.height = `${height}px`;
+
+    const placed = StageFloat.resolveChatFloatPosition(
+      state.boardLayout,
+      { width: stageW, height: stageH },
+      { width: board.offsetWidth, height: board.offsetHeight }
+    );
+    state.boardLayout.x = placed.x;
+    state.boardLayout.y = placed.y;
+    state.boardLayout.anchor = null;
+    board.style.left = `${placed.x}px`;
+    board.style.top = `${placed.y}px`;
+    saveBoardLayout();
+  }
+
+  function rememberBoardPosition(pos) {
+    const same = state.boardLayout.x === pos.x && state.boardLayout.y === pos.y && state.boardLayout.anchor == null;
+    state.boardLayout.x = pos.x;
+    state.boardLayout.y = pos.y;
+    state.boardLayout.anchor = null;
+    const board = $("sr-board");
+    if (!board || same) return;
+    board.style.left = `${pos.x}px`;
+    board.style.top = `${pos.y}px`;
+    board.style.right = "auto";
+    board.style.bottom = "auto";
+  }
+
+  function setBoardOpen(open) {
+    state.boardLayout.open = Boolean(open);
+    saveBoardLayout();
+    applyBoardLayout();
+    if (open) renderBoard();
+  }
+
+  function boardImages() {
+    return Array.isArray(state.snapshot?.board_images) ? state.snapshot.board_images : [];
+  }
+
+  function renderBoard() {
+    const list = $("sr-board-list");
+    if (!list) return;
+    const compose = $("sr-board-compose");
+    if (compose) compose.hidden = !canEditBoard();
+    const images = boardImages();
+    if (!images.length) {
+      list.innerHTML = `<p class="session-room-board-empty">まだ画像がありません</p>`;
+      return;
+    }
+    const editable = canEditBoard();
+    list.innerHTML = images.map((image) => {
+      const id = Utils.escapeHtml(image.id);
+      const title = image.title ? Utils.escapeHtml(image.title) : "無題";
+      const src = Utils.sanitizeUrlForAttr(image.image_url || "");
+      const actions = editable
+        ? `<div class="session-room-board-card-actions">
+            <button type="button" data-board-rename="${id}">タイトル変更</button>
+            <button type="button" data-board-delete="${id}">削除</button>
+            <button type="button" data-board-spot="${id}">スポット表示</button>
+          </div>`
+        : "";
+      return `<article class="session-room-board-card">
+        <button type="button" class="session-room-board-open" data-board-open="${id}">
+          ${src ? `<img src="${src}" alt="${title}">` : ""}
+          <span class="session-room-board-card-title">${title}</span>
+        </button>
+        ${actions}
+      </article>`;
+    }).join("");
+  }
+
+  function openBoardImage(boardImageId) {
+    const image = boardImages().find((row) => String(row.id) === String(boardImageId));
+    if (!image) return;
+    const title = $("sr-board-viewer-title");
+    const img = $("sr-board-viewer-image");
+    if (title) title.textContent = image.title || "無題";
+    if (img) {
+      img.src = Utils.sanitizeUrlForAttr(image.image_url || "");
+      img.alt = image.title || "掲示画像";
+    }
+    $("sr-board-viewer")?.showModal();
+  }
+
+  function spotlightStorageKey() {
+    return `fctzs_session_room_spotlight_dismissed_v1:${state.roomId || ""}`;
+  }
+
+  function readDismissedSpotlightId() {
+    try {
+      return localStorage.getItem(spotlightStorageKey()) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function dismissSpotlightLocally() {
+    const current = state.logMode ? null : state.snapshot?.spotlight;
+    if (current?.id) {
+      try {
+        localStorage.setItem(spotlightStorageKey(), String(current.id));
+      } catch (_) { /* 保存できない環境ではこの表示だけ閉じる */ }
+    }
+    const modal = $("sr-spotlight-modal");
+    if (modal?.open) modal.close();
+  }
+
+  function syncSpotlight() {
+    const modal = $("sr-spotlight-modal");
+    const banner = $("sr-spotlight-banner");
+    const spotlight = state.logMode ? null : (state.snapshot?.spotlight || null);
+    if (banner) banner.hidden = !(spotlight && state.isGm && !state.logMode);
+    if (!modal) return;
+    if (!spotlight) {
+      if (modal.open) modal.close();
+      return;
+    }
+    if (readDismissedSpotlightId() === String(spotlight.id)) {
+      if (modal.open) modal.close();
+      return;
+    }
+    const title = $("sr-spotlight-title");
+    const img = $("sr-spotlight-image");
+    if (title) title.textContent = spotlight.title || "スポット表示";
+    if (img) {
+      img.src = Utils.sanitizeUrlForAttr(spotlight.image_url || "");
+      img.alt = spotlight.title || "スポット画像";
+    }
+    if (!modal.open && typeof modal.showModal === "function") modal.showModal();
+  }
+
+  async function refreshBoardAndSpotlight() {
+    const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
+    if (!state.snapshot || !snap) return;
+    state.snapshot.board_images = Array.isArray(snap.board_images) ? snap.board_images : [];
+    state.snapshot.spotlight = snap.spotlight || null;
+    renderBoard();
+    syncSpotlight();
+  }
+
+  function boardErrorMessage(err, fallback) {
+    const parsed = SessionRoomApi.parseApiError(err);
+    const text = `${parsed.error || ""} ${parsed.detail || ""} ${err?.bodyText || ""}`;
+    if (text.includes("Board image limit reached")) return "掲示は30件までです";
+    if (text.includes("Room is read-only") || parsed.status === 409) return "終了した部屋では変更できません";
+    if (parsed.status === 403) return "GM だけが変更できます";
+    return fallback;
   }
 
   function rememberChatPosition(pos) {
@@ -973,6 +1187,15 @@
         applyWritableUi();
         renderCast();
         renderChatLog();
+        renderBoard();
+        syncSpotlight();
+      },
+      async onBoard() {
+        try {
+          await refreshBoardAndSpotlight();
+        } catch (err) {
+          console.warn("board refresh failed", err);
+        }
       },
       async onMessage() {
         const known = new Set(state.messages.map((row) => String(row.id)));
@@ -1041,12 +1264,173 @@
     }
   }
 
+  async function submitBoardAdd() {
+    if (!canEditBoard()) return;
+    const file = $("sr-board-file")?.files?.[0];
+    if (!file) {
+      Utils.showToast("画像を選んでください", "error");
+      return;
+    }
+    const title = $("sr-board-title")?.value || "";
+    try {
+      await SessionRoomApi.uploadBoardImage(file, { roomId: state.roomId, title });
+      if ($("sr-board-file")) $("sr-board-file").value = "";
+      if ($("sr-board-title")) $("sr-board-title").value = "";
+      Utils.showToast("掲示に追加しました", "success");
+      await refreshBoardAndSpotlight();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(boardErrorMessage(err, "掲示への追加に失敗しました"), "error");
+    }
+  }
+
+  async function saveBoardTitle() {
+    if (!canEditBoard() || !state.boardTitleTargetId) return;
+    const title = $("sr-board-title-input")?.value ?? "";
+    try {
+      await SessionRoomApi.updateBoardImageTitle(state.roomId, state.boardTitleTargetId, title);
+      $("sr-board-title-modal")?.close();
+      state.boardTitleTargetId = null;
+      Utils.showToast("タイトルを変更しました", "success");
+      await refreshBoardAndSpotlight();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(boardErrorMessage(err, "タイトルの変更に失敗しました"), "error");
+    }
+  }
+
+  async function deleteBoardImage(boardImageId) {
+    if (!canEditBoard() || !boardImageId) return;
+    if (!confirm("この画像を掲示から削除しますか？")) return;
+    try {
+      await SessionRoomApi.deleteBoardImage(state.roomId, boardImageId);
+      Utils.showToast("掲示から削除しました", "success");
+      await refreshBoardAndSpotlight();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(boardErrorMessage(err, "削除に失敗しました"), "error");
+    }
+  }
+
+  async function spotBoardImage(boardImageId) {
+    if (!canEditBoard() || !boardImageId) return;
+    try {
+      await SessionRoomApi.startSpotlight(state.roomId, boardImageId);
+      Utils.showToast("スポット表示を開始しました", "success");
+      await refreshBoardAndSpotlight();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(boardErrorMessage(err, "スポット表示を開始できませんでした"), "error");
+    }
+  }
+
+  async function submitSpotlightUpload() {
+    if (!canEditBoard()) return;
+    const file = $("sr-spotlight-upload-file")?.files?.[0];
+    if (!file) {
+      Utils.showToast("画像を選んでください", "error");
+      return;
+    }
+    const title = $("sr-spotlight-upload-title")?.value || "";
+    const addToBoard = Boolean($("sr-spotlight-add-to-board")?.checked);
+    try {
+      await SessionRoomApi.uploadSpotlightImage(file, {
+        roomId: state.roomId,
+        title,
+        addToBoard
+      });
+      $("sr-spotlight-upload-modal")?.close();
+      Utils.showToast("スポット表示を開始しました", "success");
+      await refreshBoardAndSpotlight();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(boardErrorMessage(err, "スポット表示を開始できませんでした"), "error");
+    }
+  }
+
+  async function endSpotlight() {
+    if (!canEditBoard()) return;
+    try {
+      await SessionRoomApi.clearSpotlight(state.roomId);
+      Utils.showToast("スポット表示を終了しました", "success");
+      await refreshBoardAndSpotlight();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(boardErrorMessage(err, "スポット表示を終了できませんでした"), "error");
+    }
+  }
+
   function bindUi() {
     document.addEventListener("click", async (e) => {
       const t = e.target;
 
+      if (t.closest("#sr-spotlight-modal")) {
+        dismissSpotlightLocally();
+        return;
+      }
+
       if (t.closest("[data-close-modal]")) {
         t.closest("dialog")?.close();
+        return;
+      }
+
+      if (t.id === "sr-board-btn") {
+        setBoardOpen(!state.boardLayout.open);
+        return;
+      }
+      if (t.id === "sr-board-close") {
+        setBoardOpen(false);
+        return;
+      }
+      if (t.id === "sr-board-add") {
+        await submitBoardAdd();
+        return;
+      }
+      if (t.id === "sr-spotlight-upload-open") {
+        const box = $("sr-spotlight-add-to-board");
+        if (box) box.checked = false;
+        const title = $("sr-spotlight-upload-title");
+        if (title) title.value = "";
+        const file = $("sr-spotlight-upload-file");
+        if (file) file.value = "";
+        $("sr-spotlight-upload-modal")?.showModal();
+        return;
+      }
+      if (t.id === "sr-spotlight-upload-submit") {
+        await submitSpotlightUpload();
+        return;
+      }
+      if (t.id === "sr-spotlight-end") {
+        await endSpotlight();
+        return;
+      }
+      if (t.id === "sr-board-title-save") {
+        await saveBoardTitle();
+        return;
+      }
+      const boardOpen = t.closest?.("[data-board-open]");
+      if (boardOpen) {
+        openBoardImage(boardOpen.getAttribute("data-board-open"));
+        return;
+      }
+      const boardRename = t.closest?.("[data-board-rename]");
+      if (boardRename) {
+        const id = boardRename.getAttribute("data-board-rename");
+        const image = boardImages().find((row) => String(row.id) === String(id));
+        state.boardTitleTargetId = id;
+        const input = $("sr-board-title-input");
+        if (input) input.value = image?.title || "";
+        $("sr-board-title-modal")?.showModal();
+        return;
+      }
+      const boardDelete = t.closest?.("[data-board-delete]");
+      if (boardDelete) {
+        await deleteBoardImage(boardDelete.getAttribute("data-board-delete"));
+        return;
+      }
+      const boardSpot = t.closest?.("[data-board-spot]");
+      if (boardSpot) {
+        await spotBoardImage(boardSpot.getAttribute("data-board-spot"));
         return;
       }
 
@@ -1081,6 +1465,8 @@
           applyWritableUi();
           renderCast();
           renderChatLog();
+          renderBoard();
+          syncSpotlight();
         } catch (err) {
           console.error(err);
           Utils.showToast("部屋を閉じられませんでした", "error");
@@ -1376,7 +1762,63 @@
       ro.observe(chat);
     }
 
-    window.addEventListener("resize", () => applyChatLayout());
+    window.addEventListener("resize", () => {
+      applyChatLayout();
+      applyBoardLayout();
+    });
+
+    const board = $("sr-board");
+    const boardHead = board?.querySelector(".session-room-board-head");
+    if (board && boardHead) {
+      StageFloat.bindStageFloatDrag({
+        panel: board,
+        handle: boardHead,
+        getStage: () => document.querySelector(".session-room-main"),
+        isEnabled: () => !isMobile() && !board.hidden,
+        onStart() {
+          state.boardDragging = true;
+        },
+        onPosition(pos) {
+          rememberBoardPosition(pos);
+        },
+        onEnd() {
+          state.boardDragging = false;
+          saveBoardLayout();
+        }
+      });
+    }
+    if (board && typeof ResizeObserver !== "undefined") {
+      const boardObserver = new ResizeObserver(() => {
+        if (state.boardDragging || state.boardLayoutSyncing) return;
+        if (isMobile() || board.hidden) return;
+        const main = document.querySelector(".session-room-main");
+        if (!main || main.clientWidth <= 0 || main.clientHeight <= 0) return;
+        if (board.offsetWidth <= 0 || board.offsetHeight <= 0) return;
+        state.boardLayoutSyncing = true;
+        try {
+          const width = readInlinePx(board, "width", board.offsetWidth);
+          const heightPx = readInlinePx(board, "height", board.offsetHeight);
+          state.boardLayout.width = Math.min(720, Math.max(260, Math.round(width)));
+          state.boardLayout.heightRatio = Math.min(0.95, Math.max(0.35, heightPx / main.clientHeight));
+          if (Number.isFinite(state.boardLayout.x) && Number.isFinite(state.boardLayout.y)) {
+            const pos = StageFloat.clampStageFloatPosition(
+              {
+                x: state.boardLayout.x,
+                y: state.boardLayout.y,
+                width: board.offsetWidth,
+                height: board.offsetHeight
+              },
+              { width: main.clientWidth, height: main.clientHeight }
+            );
+            rememberBoardPosition(pos);
+          }
+          saveBoardLayout();
+        } finally {
+          state.boardLayoutSyncing = false;
+        }
+      });
+      boardObserver.observe(board);
+    }
   }
 
   function closeMenus() {
@@ -1389,6 +1831,7 @@
     state.runId = Utils.getQueryParam("run_id");
     state.logMode = String(Utils.getQueryParam("mode") || "").toLowerCase() === "log";
     state.layout = loadLayout();
+    state.boardLayout = loadBoardLayout();
     if (state.logMode) {
       document.title = "セッションルームのログ | FCTZS TRPG部";
     }
@@ -1453,6 +1896,9 @@
       renderChatLog({ stickToBottom: !state.logMode, stickToTop: state.logMode });
       renderDocumentsList();
       applyChatLayout();
+      renderBoard();
+      syncSpotlight();
+      applyBoardLayout();
       if (!state.logMode) {
         await refreshPalette();
         startRealtime();

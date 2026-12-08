@@ -2,7 +2,7 @@
 
 /**
  * ステージ内フローティングパネルの位置とドラッグ（Issue #55）。
- * セッションルームのチャットで使い、将来の掲示ウィンドウからも同じ関数を呼ぶ。
+ * チャットと掲示ウィンドウが同じ掴み処理を使う。チャットのドラッグ処理は変えない。
  */
 (function (global) {
   const STAGE_FLOAT_MARGIN = 12;
@@ -148,7 +148,103 @@
       const y = storedCoordinate(layout?.y);
       if (x != null) payload.x = x;
       if (y != null) payload.y = y;
+      const existing = readStoredLayoutObject(storage);
+      if (existing.board && typeof existing.board === "object" && !Array.isArray(existing.board)) {
+        payload.board = existing.board;
+      }
       storage.setItem(CHAT_LAYOUT_KEY, JSON.stringify(payload));
+    } catch (_) { /* 容量超過などは無視 */ }
+  }
+
+  const BOARD_WIDTH_MIN = 260;
+  const BOARD_WIDTH_MAX = 720;
+  const BOARD_HEIGHT_RATIO_MIN = 0.35;
+  const BOARD_HEIGHT_RATIO_MAX = 0.95;
+  const BOARD_DEFAULT_WIDTH = 320;
+  const BOARD_DEFAULT_HEIGHT_RATIO = 0.62;
+
+  function readStoredLayoutObject(storage) {
+    try {
+      if (!storage || typeof storage.getItem !== "function") return {};
+      const raw = storage.getItem(CHAT_LAYOUT_KEY);
+      if (raw == null || raw === "") return {};
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      return parsed;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function emptyBoardLayout() {
+    return {
+      x: null,
+      y: null,
+      width: BOARD_DEFAULT_WIDTH,
+      heightRatio: BOARD_DEFAULT_HEIGHT_RATIO,
+      open: false,
+      anchor: "left"
+    };
+  }
+
+  function parseBoardFloatLayout(parsed) {
+    const width = clampRange(
+      parsed?.width,
+      BOARD_WIDTH_MIN,
+      BOARD_WIDTH_MAX,
+      BOARD_DEFAULT_WIDTH
+    );
+    const heightRatio = clampRange(
+      parsed?.heightRatio,
+      BOARD_HEIGHT_RATIO_MIN,
+      BOARD_HEIGHT_RATIO_MAX,
+      BOARD_DEFAULT_HEIGHT_RATIO
+    );
+    const open = Boolean(parsed?.open);
+    const x = Number(parsed?.x);
+    const y = Number(parsed?.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      return { x, y, width, heightRatio, open, anchor: null };
+    }
+    return {
+      x: null,
+      y: null,
+      width,
+      heightRatio,
+      open,
+      anchor: "left"
+    };
+  }
+
+  /** チャットと同じ localStorage オブジェクトの board 欄。全卓共通。初期は閉・左上。 */
+  function loadBoardFloatLayout(storage) {
+    try {
+      const parsed = readStoredLayoutObject(storage);
+      if (!parsed.board || typeof parsed.board !== "object" || Array.isArray(parsed.board)) {
+        return emptyBoardLayout();
+      }
+      return parseBoardFloatLayout(parsed.board);
+    } catch (_) {
+      return emptyBoardLayout();
+    }
+  }
+
+  function saveBoardFloatLayout(storage, layout) {
+    try {
+      if (!storage || typeof storage.setItem !== "function") return;
+      const existing = readStoredLayoutObject(storage);
+      const fields = parseBoardFloatLayout(layout || {});
+      const board = {
+        width: fields.width,
+        heightRatio: fields.heightRatio,
+        open: Boolean(layout?.open)
+      };
+      const x = storedCoordinate(layout?.x);
+      const y = storedCoordinate(layout?.y);
+      if (x != null) board.x = x;
+      if (y != null) board.y = y;
+      existing.board = board;
+      storage.setItem(CHAT_LAYOUT_KEY, JSON.stringify(existing));
     } catch (_) { /* 容量超過などは無視 */ }
   }
 
@@ -292,6 +388,8 @@
     loadChatFloatLayout,
     saveChatFloatLayout,
     resolveChatFloatPosition,
+    loadBoardFloatLayout,
+    saveBoardFloatLayout,
     bindStageFloatDrag
   });
 

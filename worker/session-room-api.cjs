@@ -1025,16 +1025,30 @@ async function closeRoom(sbServiceFetch, env, tables, roomId) {
   if (!room?.id) {
     const current = await fetchRoomById(sbServiceFetch, env, tables, roomId);
     if (current.error) return current;
-    if (String(current.room.status) === "closed") return { room: current.room, alreadyClosed: true };
+    if (String(current.room.status) === "closed") {
+      const cleared = await clearSpotlightIfPresent(sbServiceFetch, env, tables, current.room);
+      return { room: cleared.room || current.room, alreadyClosed: true };
+    }
     return { error: { status: 409, message: "Room close failed" } };
   }
-  return { room };
+  const cleared = await clearSpotlightIfPresent(sbServiceFetch, env, tables, room);
+  return { room: cleared.room || room };
 }
 
 async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
   const ids = [...new Set((runIds || []).map((id) => String(id)).filter(Boolean))];
   if (ids.length === 0) return;
   const encoded = ids.map(encodeURIComponent).join(",");
+  let openRooms = [];
+  try {
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionRooms}?select=*&run_id=in.(${encoded})&status=eq.open`
+    );
+    if (res.ok) openRooms = parseRows(text);
+  } catch (err) {
+    console.error("open room prefetch before close failed:", err);
+  }
   await sbServiceFetch(
     env,
     `/rest/v1/${tables.sessionRooms}?run_id=in.(${encoded})&status=eq.open`,
@@ -1044,6 +1058,13 @@ async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
       body: { status: "closed", updated_at: new Date().toISOString() }
     }
   );
+  for (const room of openRooms) {
+    try {
+      await clearSpotlightIfPresent(sbServiceFetch, env, tables, room);
+    } catch (err) {
+      console.error("spotlight clear on run close failed:", err);
+    }
+  }
 }
 
 async function switchSceneRpc(sbServiceFetch, env, tables, { roomId, sceneId, actorPlayerId = null }) {
@@ -1251,6 +1272,11 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
     ? (isGm || String(currentScene.id) === String(room.current_scene_id) ? currentScene : null)
     : null;
 
+  // 掲示テーブル未作成の環境では空にする。部屋の既存取得は落とさない。
+  const boardResult = await fetchBoardImages(sbServiceFetch, env, tables, room.id);
+  if (boardResult.error) return { error: boardResult.error };
+  const boardImages = SR.presentBoardImages(boardResult.boardImages, publicBase);
+
   return {
     snapshot: {
       room: {
@@ -1274,7 +1300,9 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
       scenes,
       statuses: SR.normalizeStatusRows(statusesResult.statuses),
       messages: presented,
-      member_player_ids: memberIds
+      member_player_ids: memberIds,
+      board_images: boardImages,
+      spotlight: SR.presentSpotlight(room, publicBase)
     }
   };
 }
@@ -1506,6 +1534,590 @@ async function updateRoomStatus(sbServiceFetch, env, tables, {
   return { status: parseOne(text) };
 }
 
+function isSchemaMissingError(status, text) {
+  const body = text != null ? String(text) : "";
+  if (/PGRST204|PGRST205|42P01|42703/.test(body)) return true;
+  if (/schema cache|does not exist|Could not find the /i.test(body)) return true;
+  if (Number(status) === 404 && /session_room_board_images|spotlight_/.test(body)) return true;
+  return false;
+}
+
+function boardTableName(tables) {
+  return tables?.sessionRoomBoardImages || "session_room_board_images";
+}
+
+function newObjectId(explicit) {
+  if (explicit != null && String(explicit).trim() !== "") return String(explicit).trim();
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return null;
+}
+
+/**
+ * 掲示一覧。テーブル未作成は unavailable で空配列（スナップショットを落とさない）。
+ */
+async function fetchBoardImages(sbServiceFetch, env, tables, roomId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${boardTableName(tables)}?select=*&room_id=eq.${encodeURIComponent(roomId)}&order=sort_order.asc,created_at.asc`
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      console.warn("session_room_board_images is unavailable:", text);
+      return { boardImages: [], unavailable: true, detail: text };
+    }
+    return { error: { status: res.status, detail: text }, boardImages: [] };
+  }
+  return { boardImages: parseRows(text) };
+}
+
+async function fetchBoardImageInRoom(sbServiceFetch, env, tables, roomId, boardImageId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${boardTableName(tables)}?select=*&id=eq.${encodeURIComponent(boardImageId)}&room_id=eq.${encodeURIComponent(roomId)}&limit=1`
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Board is not available", detail: text } };
+    }
+    return { error: { status: res.status, detail: text } };
+  }
+  const row = parseOne(text);
+  if (!row?.id) return { error: { status: 404, message: "Board image not found" } };
+  return { boardImage: row };
+}
+
+async function deleteOwnedImageObject(r2Bucket, imageKey, { deleteFn = null, roomId = null, kind = "board" } = {}) {
+  const key = imageKey != null ? String(imageKey).trim() : "";
+  const owns = kind === "spotlight"
+    ? SR.spotlightImageKeyBelongsToRoom(key, roomId)
+    : SR.boardImageKeyBelongsToRoom(key, roomId);
+  if (!owns) return { deleted: false, key: key || null };
+  if (typeof deleteFn !== "function" && !r2Bucket) return { deleted: false, key };
+  const del = typeof deleteFn === "function"
+    ? deleteFn
+    : async (targetKey) => r2Bucket.delete(targetKey);
+  try {
+    await del(key);
+    return { deleted: true, key };
+  } catch (err) {
+    console.error("Room image R2 delete failed:", key, err);
+    return { deleted: false, key };
+  }
+}
+
+function roomHasSpotlightValue(room) {
+  if (!room) return false;
+  const id = room.spotlight_id != null ? String(room.spotlight_id).trim() : "";
+  const key = room.spotlight_image_key != null ? String(room.spotlight_image_key).trim() : "";
+  return Boolean(id || key);
+}
+
+function isDirectSpotlight(room) {
+  if (!room) return false;
+  const boardId = room.spotlight_board_image_id;
+  if (boardId != null && String(boardId).trim() !== "") return false;
+  return SR.spotlightImageKeyBelongsToRoom(room.spotlight_image_key, room.id);
+}
+
+/**
+ * 部屋行のスポット列を更新する。成功後、直前が直接アップロードなら旧キーを消す。
+ * 掲示由来のキーはここでは消さない。R2 削除失敗は成功扱いにする。
+ */
+async function applySpotlightChange(sbServiceFetch, env, tables, {
+  room,
+  next,
+  r2Bucket = null,
+  deleteFn = null
+}) {
+  if (!room?.id) return { error: { status: 404, message: "Room not found" } };
+  const previousKey = room.spotlight_image_key != null ? String(room.spotlight_image_key) : "";
+  const previousDirect = isDirectSpotlight(room);
+  const now = new Date().toISOString();
+  const body = {
+    spotlight_id: next?.spotlight_id ?? null,
+    spotlight_image_key: next?.spotlight_image_key ?? null,
+    spotlight_title: next?.spotlight_title ?? null,
+    spotlight_board_image_id: next?.spotlight_board_image_id ?? null,
+    updated_at: now
+  };
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(room.id)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body
+    }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return {
+        error: { status: 500, message: "Spotlight columns are not available", detail: text },
+        schemaMissing: true
+      };
+    }
+    return { error: { status: res.status, message: "Spotlight update failed", detail: text } };
+  }
+  const updated = parseOne(text) || { ...room, ...body };
+  const nextKey = body.spotlight_image_key != null ? String(body.spotlight_image_key) : "";
+  if (previousDirect && previousKey && previousKey !== nextKey) {
+    await deleteOwnedImageObject(r2Bucket, previousKey, {
+      deleteFn,
+      roomId: room.id,
+      kind: "spotlight"
+    });
+  }
+  return { room: updated };
+}
+
+/** close 用。列が無い・削除に失敗しても部屋の close 自体は成功にする。 */
+async function clearSpotlightIfPresent(sbServiceFetch, env, tables, room) {
+  if (!roomHasSpotlightValue(room)) return { cleared: false };
+  try {
+    const result = await applySpotlightChange(sbServiceFetch, env, tables, {
+      room,
+      next: {
+        spotlight_id: null,
+        spotlight_image_key: null,
+        spotlight_title: null,
+        spotlight_board_image_id: null
+      },
+      r2Bucket: env?.R2_BUCKET || null
+    });
+    if (result.error) {
+      console.error("Spotlight clear on close failed:", result.error);
+      return { cleared: false };
+    }
+    return { cleared: true, room: result.room };
+  } catch (err) {
+    console.error("Spotlight clear on close failed:", err);
+    return { cleared: false };
+  }
+}
+
+async function requireWritableRoom(sbServiceFetch, env, tables, { playerId, roomId, capability }) {
+  const gate = await requireRoomAccess(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability
+  });
+  if (gate.error) return gate;
+  if (!SR.isRoomWritable(gate.room, gate.run)) {
+    return { error: { status: 409, message: "Room is read-only" } };
+  }
+  return gate;
+}
+
+async function putRoomImage(r2Bucket, key, body, contentType, putFn) {
+  if (!key) return { error: { status: 500, message: "Invalid image key" } };
+  if (!r2Bucket && typeof putFn !== "function") {
+    return { error: { status: 500, message: "R2_BUCKET is not bound" } };
+  }
+  const put = typeof putFn === "function"
+    ? putFn
+    : async (targetKey, data, opts) => r2Bucket.put(targetKey, data, opts);
+  try {
+    await put(key, body, { httpMetadata: { contentType: contentType || "image/png" } });
+    return { ok: true };
+  } catch (err) {
+    console.error("Room image R2 put failed:", key, err);
+    return { error: { status: 500, message: "R2 put failed", detail: String(err?.message || err) } };
+  }
+}
+
+async function insertBoardImageRow(sbServiceFetch, env, tables, row) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${boardTableName(tables)}`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: [row]
+    }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Board is not available", detail: text } };
+    }
+    return { error: { status: res.status, message: "Board image create failed", detail: text } };
+  }
+  const inserted = parseOne(text);
+  if (!inserted?.id) return { error: { status: 500, message: "Board image create failed" } };
+  return { boardImage: inserted };
+}
+
+async function deleteBoardImageRow(sbServiceFetch, env, tables, roomId, boardImageId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${boardTableName(tables)}?id=eq.${encodeURIComponent(boardImageId)}&room_id=eq.${encodeURIComponent(roomId)}`,
+    { method: "DELETE", headers: { Prefer: "return=representation" } }
+  );
+  if (!res.ok) {
+    return { error: { status: res.status, message: "Board image delete failed", detail: text } };
+  }
+  return { ok: true };
+}
+
+/**
+ * 掲示画像の追加。権限・open 判定のあとでファイルを見る。30件で 400。
+ */
+async function createBoardImage(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  title = null,
+  file = null,
+  r2Bucket = null,
+  putFn = null,
+  deleteFn = null,
+  objectId = null,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_board"
+  });
+  if (gate.error) return gate;
+
+  const titleCheck = SR.normalizeBoardTitle(title);
+  if (!titleCheck.ok) {
+    return { error: { status: titleCheck.status, message: titleCheck.error } };
+  }
+  if (!file) return { error: { status: 400, message: "No file uploaded" } };
+  const checked = SR.validateSceneImageFile({
+    name: file.name || "",
+    type: file.type || "",
+    size: file.size
+  });
+  if (!checked.ok) return { error: { status: checked.status, message: checked.error } };
+
+  const existing = await fetchBoardImages(sbServiceFetch, env, tables, gate.room.id);
+  if (existing.unavailable) {
+    return { error: { status: 500, message: "Board is not available", detail: existing.detail } };
+  }
+  if (existing.error) return { error: existing.error };
+  if (existing.boardImages.length >= SR.BOARD_IMAGE_LIMIT) {
+    return { error: { status: 400, message: "Board image limit reached" } };
+  }
+
+  const maxSort = existing.boardImages.reduce(
+    (max, row) => Math.max(max, Number(row.sort_order) || 0),
+    -1
+  );
+  const oid = newObjectId(objectId);
+  const newKey = SR.buildBoardImageKey(gate.room.id, checked.ext, oid);
+  if (!newKey) return { error: { status: 500, message: "Failed to build image key" } };
+
+  const put = await putRoomImage(r2Bucket, newKey, file.body, checked.contentType, putFn);
+  if (put.error) return put;
+
+  const now = new Date().toISOString();
+  const inserted = await insertBoardImageRow(sbServiceFetch, env, tables, {
+    room_id: gate.room.id,
+    image_key: newKey,
+    title: titleCheck.title,
+    sort_order: maxSort + 1,
+    created_by: playerId,
+    created_at: now,
+    updated_at: now
+  });
+  if (inserted.error) {
+    await deleteOwnedImageObject(r2Bucket, newKey, {
+      deleteFn,
+      roomId: gate.room.id,
+      kind: "board"
+    });
+    return inserted;
+  }
+
+  const publicBase = r2PublicUrl != null
+    ? String(r2PublicUrl)
+    : (env?.R2_PUBLIC_URL != null ? String(env.R2_PUBLIC_URL) : "");
+  return {
+    board_image: SR.presentBoardImage(inserted.boardImage, publicBase),
+    image_key: newKey,
+    room: gate.room
+  };
+}
+
+async function updateBoardImageTitle(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  boardImageId,
+  title,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_board"
+  });
+  if (gate.error) return gate;
+  if (!boardImageId) return { error: { status: 400, message: "board_image_id required" } };
+  if (title == null) return { error: { status: 400, message: "title required" } };
+  const titleCheck = SR.normalizeBoardTitle(title);
+  if (!titleCheck.ok) {
+    return { error: { status: titleCheck.status, message: titleCheck.error } };
+  }
+
+  const found = await fetchBoardImageInRoom(sbServiceFetch, env, tables, gate.room.id, boardImageId);
+  if (found.error) return found;
+
+  const now = new Date().toISOString();
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${boardTableName(tables)}?id=eq.${encodeURIComponent(found.boardImage.id)}&room_id=eq.${encodeURIComponent(gate.room.id)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: { title: titleCheck.title, updated_at: now }
+    }
+  );
+  if (!res.ok) {
+    return { error: { status: res.status, message: "Board image update failed", detail: text } };
+  }
+  const updated = parseOne(text) || { ...found.boardImage, title: titleCheck.title, updated_at: now };
+  const publicBase = r2PublicUrl != null
+    ? String(r2PublicUrl)
+    : (env?.R2_PUBLIC_URL != null ? String(env.R2_PUBLIC_URL) : "");
+  return { board_image: SR.presentBoardImage(updated, publicBase) };
+}
+
+async function deleteBoardImage(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  boardImageId,
+  r2Bucket = null,
+  deleteFn = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_board"
+  });
+  if (gate.error) return gate;
+  if (!boardImageId) return { error: { status: 400, message: "board_image_id required" } };
+
+  const found = await fetchBoardImageInRoom(sbServiceFetch, env, tables, gate.room.id, boardImageId);
+  if (found.error) return found;
+  const row = found.boardImage;
+  const imageKey = row.image_key != null ? String(row.image_key) : "";
+  const spotlightBoardId = gate.room.spotlight_board_image_id != null
+    ? String(gate.room.spotlight_board_image_id)
+    : "";
+  const spotlightKey = gate.room.spotlight_image_key != null
+    ? String(gate.room.spotlight_image_key)
+    : "";
+  const endsSpotlight = spotlightBoardId === String(row.id) || (imageKey && spotlightKey === imageKey);
+
+  if (endsSpotlight) {
+    const cleared = await applySpotlightChange(sbServiceFetch, env, tables, {
+      room: gate.room,
+      next: {
+        spotlight_id: null,
+        spotlight_image_key: null,
+        spotlight_title: null,
+        spotlight_board_image_id: null
+      },
+      r2Bucket,
+      deleteFn
+    });
+    if (cleared.error) return cleared;
+  }
+
+  const removed = await deleteBoardImageRow(sbServiceFetch, env, tables, gate.room.id, row.id);
+  if (removed.error) return removed;
+
+  await deleteOwnedImageObject(r2Bucket, imageKey, {
+    deleteFn,
+    roomId: gate.room.id,
+    kind: "board"
+  });
+  return { deleted: true, board_image_id: row.id, spotlight_cleared: endsSpotlight };
+}
+
+async function setSpotlight(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  boardImageId = null,
+  clear = false,
+  r2Bucket = null,
+  deleteFn = null,
+  spotlightId = null,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "spotlight"
+  });
+  if (gate.error) return gate;
+
+  const publicBase = r2PublicUrl != null
+    ? String(r2PublicUrl)
+    : (env?.R2_PUBLIC_URL != null ? String(env.R2_PUBLIC_URL) : "");
+
+  if (clear === true) {
+    const cleared = await applySpotlightChange(sbServiceFetch, env, tables, {
+      room: gate.room,
+      next: {
+        spotlight_id: null,
+        spotlight_image_key: null,
+        spotlight_title: null,
+        spotlight_board_image_id: null
+      },
+      r2Bucket,
+      deleteFn
+    });
+    if (cleared.error) return cleared;
+    return { spotlight: null, room: cleared.room };
+  }
+
+  if (!boardImageId) return { error: { status: 400, message: "board_image_id required" } };
+  const found = await fetchBoardImageInRoom(sbServiceFetch, env, tables, gate.room.id, boardImageId);
+  if (found.error) return found;
+  const key = found.boardImage.image_key != null ? String(found.boardImage.image_key) : "";
+  if (!SR.boardImageKeyBelongsToRoom(key, gate.room.id)) {
+    return { error: { status: 500, message: "Invalid board image key" } };
+  }
+  const id = newObjectId(spotlightId);
+  if (!id) return { error: { status: 500, message: "Failed to build spotlight id" } };
+
+  const updated = await applySpotlightChange(sbServiceFetch, env, tables, {
+    room: gate.room,
+    next: {
+      spotlight_id: id,
+      spotlight_image_key: key,
+      spotlight_title: found.boardImage.title != null ? String(found.boardImage.title) : "",
+      spotlight_board_image_id: found.boardImage.id
+    },
+    r2Bucket,
+    deleteFn
+  });
+  if (updated.error) return updated;
+  return {
+    spotlight: SR.presentSpotlight(updated.room, publicBase),
+    room: updated.room
+  };
+}
+
+/**
+ * その場アップロードでスポット開始。add_to_board が "1" のときは掲示キーを正にする。
+ */
+async function startSpotlightUpload(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  title = null,
+  file = null,
+  addToBoard = null,
+  r2Bucket = null,
+  putFn = null,
+  deleteFn = null,
+  objectId = null,
+  spotlightId = null,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "spotlight"
+  });
+  if (gate.error) return gate;
+
+  const titleCheck = SR.normalizeBoardTitle(title);
+  if (!titleCheck.ok) {
+    return { error: { status: titleCheck.status, message: titleCheck.error } };
+  }
+  if (!file) return { error: { status: 400, message: "No file uploaded" } };
+  const checked = SR.validateSceneImageFile({
+    name: file.name || "",
+    type: file.type || "",
+    size: file.size
+  });
+  if (!checked.ok) return { error: { status: checked.status, message: checked.error } };
+
+  const publicBase = r2PublicUrl != null
+    ? String(r2PublicUrl)
+    : (env?.R2_PUBLIC_URL != null ? String(env.R2_PUBLIC_URL) : "");
+  const spotId = newObjectId(spotlightId);
+  if (!spotId) return { error: { status: 500, message: "Failed to build spotlight id" } };
+
+  if (SR.isAddToBoardFlag(addToBoard)) {
+    const created = await createBoardImage(sbServiceFetch, env, tables, {
+      playerId,
+      roomId: gate.room.id,
+      title: titleCheck.title,
+      file,
+      r2Bucket,
+      putFn,
+      deleteFn,
+      objectId,
+      r2PublicUrl: publicBase
+    });
+    if (created.error) return created;
+    const updated = await applySpotlightChange(sbServiceFetch, env, tables, {
+      room: gate.room,
+      next: {
+        spotlight_id: spotId,
+        spotlight_image_key: created.image_key,
+        spotlight_title: titleCheck.title,
+        spotlight_board_image_id: created.board_image?.id || null
+      },
+      r2Bucket,
+      deleteFn
+    });
+    if (updated.error) {
+      if (created.board_image?.id) {
+        await deleteBoardImageRow(sbServiceFetch, env, tables, gate.room.id, created.board_image.id);
+      }
+      await deleteOwnedImageObject(r2Bucket, created.image_key, {
+        deleteFn,
+        roomId: gate.room.id,
+        kind: "board"
+      });
+      return updated;
+    }
+    return {
+      spotlight: SR.presentSpotlight(updated.room, publicBase),
+      board_image: created.board_image,
+      room: updated.room
+    };
+  }
+
+  const oid = newObjectId(objectId);
+  const newKey = SR.buildSpotlightImageKey(gate.room.id, checked.ext, oid);
+  if (!newKey) return { error: { status: 500, message: "Failed to build image key" } };
+  const put = await putRoomImage(r2Bucket, newKey, file.body, checked.contentType, putFn);
+  if (put.error) return put;
+
+  const updated = await applySpotlightChange(sbServiceFetch, env, tables, {
+    room: gate.room,
+    next: {
+      spotlight_id: spotId,
+      spotlight_image_key: newKey,
+      spotlight_title: titleCheck.title,
+      spotlight_board_image_id: null
+    },
+    r2Bucket,
+    deleteFn
+  });
+  if (updated.error) {
+    await deleteOwnedImageObject(r2Bucket, newKey, {
+      deleteFn,
+      roomId: gate.room.id,
+      kind: "spotlight"
+    });
+    return updated;
+  }
+  return {
+    spotlight: SR.presentSpotlight(updated.room, publicBase),
+    board_image: null,
+    room: updated.room
+  };
+}
+
 module.exports = {
   fetchRunForRoom,
   fetchScenarioSystem,
@@ -1547,5 +2159,11 @@ module.exports = {
   requireRoomAccess,
   requireRoomParticipant,
   openOrGetRoom,
-  updateRoomStatus
+  updateRoomStatus,
+  fetchBoardImages,
+  createBoardImage,
+  updateBoardImageTitle,
+  deleteBoardImage,
+  setSpotlight,
+  startSpotlightUpload
 };

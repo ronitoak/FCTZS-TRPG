@@ -38,7 +38,8 @@ const COPY_DIRS = [
   "schedule",
   "sessions",
   "impressions",
-  "tools"
+  "tools",
+  "vote"
 ];
 
 const COPY_FILES = [

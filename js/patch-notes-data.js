@@ -6,6 +6,12 @@
 //   improvement … インフラ・内部改善など。詳細ページのみ（トップ非表示）
 window.PATCH_NOTES = Object.freeze([
   {
+    date: "2026-12-08",
+    type: "improvement",
+    title: "main 向けのプルリクエストを自動マージする",
+    detail: "GitGuardian が成功し、他のチェックが成功・スキップ、または fctzs の Workers Builds がログなしで即失敗しているとき、ドラフト以外の PR をマージコミットで取り込む。レビューは待たない。"
+  },
+  {
     date: "2026-12-07",
     type: "improvement",
     title: "API Worker を GitHub Actions からデプロイする",

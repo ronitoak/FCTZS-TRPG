@@ -12,6 +12,7 @@ const SessionRoomApi = require("../worker/session-room-api.cjs");
 const CSP = require("../js/character_status_params.js");
 const CcfoliaPalette = require("../js/ccfolia-palette.js");
 const SessionRoomChat = require("../js/session-room-chat.js");
+const StageFloat = require("../js/stage-float.js");
 
 const root = join(__dirname, "..");
 const workerSource = readFileSync(join(root, "worker", "index.js"), "utf8");
@@ -813,6 +814,223 @@ test("Issue #42: ツールメニューは卓の全キャラのシートへ飛ぶ
   const asGm = SessionRoomChat.listRunCharacterSheetLinks(["c1", "c2"], names);
   const asPl = SessionRoomChat.listRunCharacterSheetLinks(["c1", "c2"], names);
   assert.deepEqual(asGm, asPl);
+});
+
+function memoryStorage(initial) {
+  const data = new Map(initial || []);
+  return {
+    getItem(key) {
+      return data.has(key) ? data.get(key) : null;
+    },
+    setItem(key, value) {
+      data.set(key, String(value));
+    }
+  };
+}
+
+test("Issue #55: チャット位置の保存・復元と旧 side の移行", () => {
+  const stage = { width: 1000, height: 800 };
+  const box = { width: 360, height: 200 };
+
+  const fresh = StageFloat.loadChatFloatLayout(memoryStorage());
+  assert.equal(fresh.anchor, "right");
+  assert.equal(fresh.x, null);
+  assert.equal(fresh.width, 360);
+  assert.equal(fresh.heightRatio, 0.78);
+  assert.equal(fresh.minimized, false);
+  const freshPos = StageFloat.resolveChatFloatPosition(fresh, stage, box);
+  assert.deepEqual(freshPos, { x: 1000 - 360 - 12, y: 12 });
+
+  const legacyLeft = memoryStorage();
+  legacyLeft.setItem(StageFloat.CHAT_LAYOUT_KEY, JSON.stringify({
+    side: "left",
+    width: 400,
+    heightRatio: 0.5,
+    minimized: true
+  }));
+  const left = StageFloat.loadChatFloatLayout(legacyLeft);
+  assert.equal(left.anchor, "left");
+  assert.equal(left.x, null);
+  assert.equal(left.width, 400);
+  assert.equal(left.heightRatio, 0.5);
+  assert.equal(left.minimized, true);
+  assert.deepEqual(
+    StageFloat.resolveChatFloatPosition(left, stage, { width: 400, height: 34 }),
+    { x: 12, y: 12 }
+  );
+  const leftPos = StageFloat.resolveChatFloatPosition(left, stage, { width: 400, height: 400 });
+  StageFloat.saveChatFloatLayout(legacyLeft, {
+    x: leftPos.x,
+    y: leftPos.y,
+    width: left.width,
+    heightRatio: left.heightRatio,
+    minimized: left.minimized
+  });
+  const savedLeft = JSON.parse(legacyLeft.getItem(StageFloat.CHAT_LAYOUT_KEY));
+  assert.equal(Object.prototype.hasOwnProperty.call(savedLeft, "side"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(savedLeft, "anchor"), false);
+  assert.equal(savedLeft.x, 12);
+  assert.equal(savedLeft.y, 12);
+  assert.equal(savedLeft.width, 400);
+  assert.equal(savedLeft.minimized, true);
+  const restoredLeft = StageFloat.loadChatFloatLayout(legacyLeft);
+  assert.equal(restoredLeft.anchor, null);
+  assert.deepEqual(
+    StageFloat.resolveChatFloatPosition(restoredLeft, stage, { width: 400, height: 400 }),
+    { x: 12, y: 12 }
+  );
+
+  const legacyRight = memoryStorage();
+  legacyRight.setItem(StageFloat.CHAT_LAYOUT_KEY, JSON.stringify({
+    side: "right",
+    width: 330,
+    heightRatio: 0.6
+  }));
+  const right = StageFloat.loadChatFloatLayout(legacyRight);
+  assert.equal(right.anchor, "right");
+  assert.deepEqual(
+    StageFloat.resolveChatFloatPosition(right, stage, { width: 330, height: 480 }),
+    { x: 1000 - 330 - 12, y: 12 }
+  );
+
+  const parked = memoryStorage();
+  parked.setItem(StageFloat.CHAT_LAYOUT_KEY, JSON.stringify({
+    x: 120,
+    y: 80,
+    width: 500,
+    heightRatio: 0.9,
+    minimized: false
+  }));
+  const again = StageFloat.loadChatFloatLayout(parked);
+  assert.equal(again.anchor, null);
+  assert.deepEqual(
+    StageFloat.resolveChatFloatPosition(again, stage, { width: 500, height: 300 }),
+    { x: 120, y: 80 }
+  );
+  StageFloat.saveChatFloatLayout(parked, again);
+  const roundTrip = StageFloat.loadChatFloatLayout(parked);
+  assert.equal(roundTrip.x, 120);
+  assert.equal(roundTrip.y, 80);
+  assert.equal(roundTrip.width, 500);
+  assert.equal(roundTrip.heightRatio, 0.9);
+
+  const preferXY = StageFloat.loadChatFloatLayout({
+    getItem: () => JSON.stringify({
+      side: "left",
+      x: 40,
+      y: 70,
+      width: 360,
+      heightRatio: 0.78
+    })
+  });
+  assert.equal(preferXY.anchor, null);
+  assert.deepEqual(
+    StageFloat.resolveChatFloatPosition(preferXY, stage, box),
+    { x: 40, y: 70 }
+  );
+
+  const outside = StageFloat.resolveChatFloatPosition(
+    { x: 5000, y: -30, width: 360, heightRatio: 0.78, anchor: null },
+    stage,
+    box
+  );
+  assert.deepEqual(outside, { x: 1000 - 360, y: 0 });
+
+  assert.deepEqual(
+    StageFloat.clampStageFloatPosition(
+      { x: 40, y: 50, width: 1200, height: 900 },
+      stage
+    ),
+    { x: 0, y: 0 }
+  );
+  assert.deepEqual(
+    StageFloat.clampStageFloatPosition(
+      { x: 10, y: 20, width: 1100, height: 100 },
+      stage
+    ),
+    { x: 0, y: 20 }
+  );
+
+  const broken = memoryStorage([[StageFloat.CHAT_LAYOUT_KEY, "{"]]);
+  const fallback = StageFloat.loadChatFloatLayout(broken);
+  assert.equal(fallback.anchor, "right");
+  assert.equal(fallback.width, 360);
+  assert.equal(fallback.x, null);
+  assert.equal(StageFloat.loadChatFloatLayout({ getItem: () => "null" }).anchor, "right");
+  assert.equal(StageFloat.loadChatFloatLayout({ getItem: () => { throw new Error("no"); } }).width, 360);
+
+  const odd = StageFloat.loadChatFloatLayout({
+    getItem: () => JSON.stringify({ side: "middle", width: 10, heightRatio: 5, minimized: 1, x: "no" })
+  });
+  assert.equal(odd.anchor, "right");
+  assert.equal(odd.width, 320);
+  assert.equal(odd.heightRatio, 1);
+  assert.equal(odd.minimized, true);
+  assert.equal(odd.x, null);
+
+  const moved = StageFloat.stageFloatPositionFromPointer({
+    clientX: 300,
+    clientY: 200,
+    offsetX: 10,
+    offsetY: 8,
+    stageLeft: 0,
+    stageTop: 0,
+    stageWidth: 1000,
+    stageHeight: 800,
+    panelWidth: 360,
+    panelHeight: 200
+  });
+  assert.deepEqual(moved, { x: 290, y: 192 });
+  const pinned = StageFloat.stageFloatPositionFromPointer({
+    clientX: -100,
+    clientY: 5000,
+    offsetX: 0,
+    offsetY: 0,
+    stageLeft: 0,
+    stageTop: 40,
+    stageWidth: 1000,
+    stageHeight: 800,
+    panelWidth: 360,
+    panelHeight: 200
+  });
+  assert.deepEqual(pinned, { x: 0, y: 600 });
+
+  function el(tag, parent) {
+    return {
+      tagName: tag,
+      parent,
+      closest(selector) {
+        const tags = selector.split(",").map((part) => part.trim().toLowerCase());
+        let node = this;
+        while (node) {
+          if (tags.includes(String(node.tagName).toLowerCase())) return node;
+          node = node.parent;
+        }
+        return null;
+      }
+    };
+  }
+  const header = el("div", null);
+  assert.equal(StageFloat.isStageFloatInteractiveTarget(el("span", header)), false);
+  assert.equal(StageFloat.isStageFloatInteractiveTarget(el("button", header)), true);
+  assert.equal(StageFloat.isStageFloatInteractiveTarget(el("input", el("label", header))), true);
+
+  const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
+  const css = readFileSync(join(root, "css", "style.css"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+  const floatSource = readFileSync(join(root, "js", "stage-float.js"), "utf8");
+  assert.match(html, /stage-float\.js/);
+  assert.doesNotMatch(html, /sr-chat-side/);
+  assert.match(html, /id="sr-chat-minimize"/);
+  assert.doesNotMatch(roomSource, /sr-chat-side/);
+  assert.match(roomSource, /bindStageFloatDrag/);
+  assert.match(roomSource, /isEnabled:\s*\(\)\s*=>\s*!isMobile\(\)/);
+  assert.match(css, /resize:\s*both/);
+  assert.match(css, /@media \(max-width: 767px\)[\s\S]*\.session-room-chat \{[\s\S]*bottom:\s*0 !important/);
+  assert.match(floatSource, /pointerdown/);
+  assert.match(floatSource, /pointermove/);
+  assert.match(floatSource, /pointerup/);
+  assert.match(floatSource, /button, a, input, select, textarea, label/);
 });
 
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {

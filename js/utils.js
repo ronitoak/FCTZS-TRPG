@@ -981,6 +981,15 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     });
   }
 
+  /** JSON 本文つき DELETE。掲示画像の削除で使う。 */
+  async function apiDeleteJson(resource, payload) {
+    return apiFetchJson(`/api/${resource}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
   async function apiUpload(formData, options = {}) {
     const replaceUrl = options.replaceUrl != null ? String(options.replaceUrl).trim() : "";
     if (replaceUrl) {
@@ -1608,6 +1617,55 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     }
   }
 
+  /**
+   * 掲示・スポット画像を専用エンドポイントへ送る。
+   * シーン画像と同じく形式を維持して長辺 2560px に揃える。
+   */
+  async function uploadSessionRoomImage(path, file, fields) {
+    if (!file) throw new Error("file required");
+    const prepared = await compressSceneImageKeepFormat(file, 2560, 0.8);
+    const mime = (prepared.type || file.type || "image/png").toLowerCase();
+    let ext = ".png";
+    if (mime === "image/jpeg") ext = ".jpg";
+    else if (mime === "image/webp") ext = ".webp";
+    else if (mime === "image/png") ext = ".png";
+    const formData = new FormData();
+    for (const [key, value] of Object.entries(fields || {})) {
+      if (value == null) continue;
+      formData.append(key, String(value));
+    }
+    formData.append("file", prepared, `image${ext}`);
+    const session = await requireAuthenticatedSession();
+    const res = await fetch(`${API_BASE}/api/${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      body: formData
+    });
+    const text = await res.text().catch(() => "");
+    if (!res.ok) {
+      const error = new Error(`${res.status} ${text}`);
+      error.status = res.status;
+      error.bodyText = text;
+      throw error;
+    }
+    return text ? JSON.parse(text) : null;
+  }
+
+  async function uploadSessionBoardImage(file, { roomId, title = "" } = {}) {
+    if (!roomId) throw new Error("roomId required");
+    return uploadSessionRoomImage("session-board-images", file, {
+      room_id: roomId,
+      title: title || ""
+    });
+  }
+
+  async function uploadSessionSpotlightImage(file, { roomId, title = "", addToBoard = false } = {}) {
+    if (!roomId) throw new Error("roomId required");
+    const fields = { room_id: roomId, title: title || "" };
+    if (addToBoard) fields.add_to_board = "1";
+    return uploadSessionRoomImage("session-rooms/spotlight-image", file, fields);
+  }
+
   /** シーン画像を取り外す（DELETE /api/session-scenes/image）。 */
   async function deleteSessionSceneImage({ roomId, sceneId } = {}) {
     if (!roomId || !sceneId) throw new Error("roomId and sceneId required");
@@ -1667,7 +1725,7 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     getMonthDateRange, fetchPlayerAvailabilities,
     loadAndRenderAvailabilityGrid, saveAvailabilityFromGrid,
     // Fetch
-    apiGet, apiGetWithFallback, apiPost, apiPatch, apiPublicPatch, apiDelete, apiUpload,
+    apiGet, apiGetWithFallback, apiPost, apiPatch, apiPublicPatch, apiDelete, apiDeleteJson, apiUpload,
     requireAuthenticatedSession, createLatestRequestToken,
     aggregateScheduleMatches,
     aggregateScheduleFree,
@@ -1689,6 +1747,6 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     showToast,
     // Image Upload helper
     compressAndResizeImage, compressSceneImageKeepFormat, setupImagePreview,
-    uploadImageAsWebp, uploadSessionSceneImage, deleteSessionSceneImage,
+    uploadImageAsWebp, uploadSessionSceneImage, uploadSessionBoardImage, uploadSessionSpotlightImage, deleteSessionSceneImage,
   });
 })();

@@ -5255,6 +5255,193 @@ html.is-stage-float-dragging * {
   margin-right: 4px;
 }
 
+.session-room-board {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 320px;
+  height: 62%;
+  background: rgba(34, 34, 39, 0.96);
+  border: 1px solid #55555e;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  z-index: 24;
+  resize: both;
+  overflow: hidden;
+  min-width: 260px;
+  max-width: 720px;
+}
+
+.session-room-board[hidden] {
+  display: none !important;
+}
+
+.session-room-board-head {
+  flex: 0 0 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: #2b2b31;
+  font-size: 12px;
+  user-select: none;
+}
+
+@media (min-width: 768px) {
+  .session-room-board-head {
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .session-room-board-head button {
+    cursor: pointer;
+    touch-action: auto;
+  }
+}
+
+.session-room-board-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.session-room-board-compose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.session-room-board-compose[hidden] {
+  display: none !important;
+}
+
+.session-room-board-title-input,
+.session-room-board-file {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: 12px;
+  color: #eee;
+}
+
+.session-room-board-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-room-board-empty {
+  margin: 16px 0;
+  text-align: center;
+  color: #a9a9b2;
+  font-size: 13px;
+}
+
+.session-room-board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid #55555e;
+  border-radius: 8px;
+  background: #2a2a30;
+}
+
+.session-room-board-open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-room-board-open img,
+.session-room-board-viewer-image,
+.session-room-spotlight-image {
+  width: 100%;
+  max-height: 160px;
+  object-fit: contain;
+  background: #1e1e22;
+  border-radius: 4px;
+}
+
+.session-room-board-viewer-image,
+.session-room-spotlight-image {
+  max-height: 70vh;
+}
+
+.session-room-board-card-title {
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.session-room-board-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.session-room-board-card-actions button {
+  background: #34343a;
+  border: 1px solid #55555e;
+  color: #eee;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.session-room-spotlight-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+  border-radius: 999px;
+  background: rgba(20, 20, 24, 0.92);
+  border: 1px solid #ffd76a;
+  color: #ffd76a;
+  font-size: 12px;
+}
+
+.session-room-spotlight-banner[hidden] {
+  display: none !important;
+}
+
+.session-room-spotlight-content {
+  cursor: pointer;
+  text-align: center;
+}
+
+.session-room-spotlight-hint,
+.session-room-spotlight-add-label {
+  font-size: 12px;
+  color: #c6c6cc;
+}
+
+.session-room-spotlight-add-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
 @media (max-width: 767px) {
   .session-room-chat {
     left: 0 !important;
@@ -5289,5 +5476,23 @@ html.is-stage-float-dragging * {
 
   .session-room-title {
     max-width: 36vw;
+  }
+}
+
+@media (max-width: 767px) {
+  .session-room-board {
+    left: 0 !important;
+    right: 0 !important;
+    top: 0 !important;
+    bottom: auto !important;
+    width: auto !important;
+    height: 42% !important;
+    max-width: none;
+    resize: none;
+    border-radius: 0 0 10px 10px;
+  }
+
+  .session-room-board .session-room-chat-ctrl {
+    display: inline-block;
   }
 }

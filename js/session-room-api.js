@@ -12,7 +12,8 @@
   const REALTIME_TABLES = Object.freeze([
     "session_rooms",
     "session_messages",
-    "session_room_statuses"
+    "session_room_statuses",
+    "session_room_board_images"
   ]);
 
   function parseApiError(err) {
@@ -165,6 +166,43 @@
     );
   }
 
+  async function uploadBoardImage(file, { roomId, title = "" } = {}) {
+    return Utils.uploadSessionBoardImage(file, { roomId, title });
+  }
+
+  async function updateBoardImageTitle(roomId, boardImageId, title) {
+    return Utils.apiPatch("session-board-images", {
+      room_id: roomId,
+      board_image_id: boardImageId,
+      title
+    });
+  }
+
+  async function deleteBoardImage(roomId, boardImageId) {
+    return Utils.apiDeleteJson("session-board-images", {
+      room_id: roomId,
+      board_image_id: boardImageId
+    });
+  }
+
+  async function startSpotlight(roomId, boardImageId) {
+    return Utils.apiPost("session-rooms/spotlight", {
+      room_id: roomId,
+      board_image_id: boardImageId
+    });
+  }
+
+  async function clearSpotlight(roomId) {
+    return Utils.apiPost("session-rooms/spotlight", {
+      room_id: roomId,
+      clear: true
+    });
+  }
+
+  async function uploadSpotlightImage(file, { roomId, title = "", addToBoard = false } = {}) {
+    return Utils.uploadSessionSpotlightImage(file, { roomId, title, addToBoard });
+  }
+
   async function patchStatus(roomId, characterId, label, value) {
     return Utils.apiPatch("session-room-statuses", {
       room_id: roomId,
@@ -205,12 +243,31 @@
       if (handlers.onSubscribeStatus) handlers.onSubscribeStatus(status);
     });
 
+    // 掲示テーブルは別チャンネル。未作成でも部屋チャンネルの購読を落とさない。
+    let boardChannel = null;
+    if (typeof handlers.onBoard === "function") {
+      boardChannel = window.supabase.channel(`session-room-board:${roomId}`);
+      boardChannel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "session_room_board_images", filter },
+        (payload) => handlers.onBoard?.(payload)
+      );
+      boardChannel.subscribe();
+    }
+
     return {
       unsubscribe() {
         try {
           window.supabase.removeChannel(channel);
         } catch (err) {
           console.warn("Realtime unsubscribe failed", err);
+        }
+        if (boardChannel) {
+          try {
+            window.supabase.removeChannel(boardChannel);
+          } catch (err) {
+            console.warn("Board realtime unsubscribe failed", err);
+          }
         }
       }
     };
@@ -238,6 +295,12 @@
     postDice,
     fetchDocument,
     listDocuments,
+    uploadBoardImage,
+    updateBoardImageTitle,
+    deleteBoardImage,
+    startSpotlight,
+    clearSpotlight,
+    uploadSpotlightImage,
     patchStatus,
     subscribeRoom
   });

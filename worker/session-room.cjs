@@ -55,6 +55,8 @@ const ROOM_CAPABILITIES = Object.freeze({
   read_room: Object.freeze(["gm", "pl"]),
   close_room: Object.freeze(["gm"]),
   edit_scenes: Object.freeze(["gm"]),
+  edit_board: Object.freeze(["gm"]),
+  spotlight: Object.freeze(["gm"]),
   switch_scene: Object.freeze(["gm"]),
   post_chat: Object.freeze(["gm", "pl"]),
   post_document: Object.freeze(["gm", "pl"]),
@@ -202,6 +204,123 @@ function presentScenesWithImageUrl(scenes, r2PublicUrl) {
   return (Array.isArray(scenes) ? scenes : [])
     .map((scene) => presentSceneWithImageUrl(scene, r2PublicUrl))
     .filter(Boolean);
+}
+
+/** Issue #54: 掲示は1部屋あたりこの件数まで。超過は 400。 */
+const BOARD_IMAGE_LIMIT = 30;
+const BOARD_TITLE_MAX = 100;
+
+function isSafePrefixedImageKey(key, prefix) {
+  const text = key != null ? String(key).trim() : "";
+  if (!prefix || !text.startsWith(prefix)) return false;
+  if (text.includes("..") || text.includes("\\")) return false;
+  return true;
+}
+
+function isSafeBoardImageKey(key) {
+  return isSafePrefixedImageKey(key, "board/");
+}
+
+function isSafeSpotlightImageKey(key) {
+  return isSafePrefixedImageKey(key, "spotlight/");
+}
+
+/**
+ * 削除してよいキーか。`prefix<room_id>/<uuid>.<ext>` だけを許す。
+ */
+function imageKeyBelongsToRoom(key, roomId, prefix) {
+  const text = key != null ? String(key).trim() : "";
+  const rid = roomId != null ? String(roomId).trim() : "";
+  if (!isSafePrefixedImageKey(text, prefix) || !rid) return false;
+  const expected = `${prefix}${rid}/`;
+  if (!text.startsWith(expected)) return false;
+  const rest = text.slice(expected.length);
+  if (!rest || rest.includes("/")) return false;
+  return /^[0-9a-f-]{36}\.(png|jpg|webp)$/i.test(rest);
+}
+
+function boardImageKeyBelongsToRoom(key, roomId) {
+  return imageKeyBelongsToRoom(key, roomId, "board/");
+}
+
+function spotlightImageKeyBelongsToRoom(key, roomId) {
+  return imageKeyBelongsToRoom(key, roomId, "spotlight/");
+}
+
+function buildPrefixedImageKey(prefix, roomId, ext, objectId) {
+  const rid = roomId != null ? String(roomId).trim() : "";
+  const oid = objectId != null ? String(objectId).trim() : "";
+  const normalizedExt = normalizeSceneImageExtension(ext);
+  if (!rid || !oid) return null;
+  if (oid.includes("/") || oid.includes("..")) return null;
+  if (![".png", ".jpg", ".webp"].includes(normalizedExt)) return null;
+  return `${prefix}/${rid}/${oid}${normalizedExt}`;
+}
+
+function buildBoardImageKey(roomId, ext, objectId) {
+  return buildPrefixedImageKey("board", roomId, ext, objectId);
+}
+
+function buildSpotlightImageKey(roomId, ext, objectId) {
+  return buildPrefixedImageKey("spotlight", roomId, ext, objectId);
+}
+
+/** 掲示・スポットの公開 URL。シーンキーや不正キーは null。 */
+function roomImageUrlFromKey(imageKey, r2PublicUrl) {
+  const key = imageKey != null ? String(imageKey).trim() : "";
+  if (!isSafeBoardImageKey(key) && !isSafeSpotlightImageKey(key)) return null;
+  const base = r2PublicUrl != null ? String(r2PublicUrl).replace(/\/+$/, "") : "";
+  if (!base) return null;
+  return `${base}/${key}`;
+}
+
+/** タイトルは任意。空は許す。100字を超えたら切り捨てず 400。 */
+function normalizeBoardTitle(raw) {
+  if (raw == null) return { ok: true, title: "" };
+  const title = String(raw).trim();
+  if (title.length > BOARD_TITLE_MAX) {
+    return { ok: false, status: 400, error: "Title too long" };
+  }
+  return { ok: true, title };
+}
+
+function presentBoardImage(row, r2PublicUrl) {
+  if (!row || row.id == null) return null;
+  const key = row.image_key != null ? String(row.image_key) : "";
+  return {
+    id: row.id,
+    title: row.title != null ? String(row.title) : "",
+    image_url: key ? roomImageUrlFromKey(key, r2PublicUrl) : null,
+    sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : 0
+  };
+}
+
+function presentBoardImages(rows, r2PublicUrl) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((row) => presentBoardImage(row, r2PublicUrl))
+    .filter(Boolean);
+}
+
+/**
+ * 表示中だけ { id, title, image_url }。非表示・不正キーは null。
+ * キー自体はクライアントへ出さない。
+ */
+function presentSpotlight(room, r2PublicUrl) {
+  if (!room || typeof room !== "object") return null;
+  const id = room.spotlight_id != null ? String(room.spotlight_id).trim() : "";
+  const key = room.spotlight_image_key != null ? String(room.spotlight_image_key).trim() : "";
+  if (!id || !key) return null;
+  if (!isSafeBoardImageKey(key) && !isSafeSpotlightImageKey(key)) return null;
+  return {
+    id,
+    title: room.spotlight_title != null ? String(room.spotlight_title) : "",
+    image_url: roomImageUrlFromKey(key, r2PublicUrl)
+  };
+}
+
+/** multipart の add_to_board は "1" のときだけ真。 */
+function isAddToBoardFlag(value) {
+  return String(value == null ? "" : value).trim() === "1";
 }
 
 /** ダイス公開範囲。'all' は secrets に置かず kind='dice' で返す。 */
@@ -644,6 +763,20 @@ module.exports = {
   sceneImageUrlFromKey,
   presentSceneWithImageUrl,
   presentScenesWithImageUrl,
+  BOARD_IMAGE_LIMIT,
+  BOARD_TITLE_MAX,
+  isSafeBoardImageKey,
+  isSafeSpotlightImageKey,
+  boardImageKeyBelongsToRoom,
+  spotlightImageKeyBelongsToRoom,
+  buildBoardImageKey,
+  buildSpotlightImageKey,
+  roomImageUrlFromKey,
+  normalizeBoardTitle,
+  presentBoardImage,
+  presentBoardImages,
+  presentSpotlight,
+  isAddToBoardFlag,
   DICE_VISIBILITIES,
   SECRET_RESPONSE_KEYS,
   participantIdsForRun,

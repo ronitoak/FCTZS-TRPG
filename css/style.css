@@ -4492,6 +4492,7 @@ body.session-board-page--focus .session-board-workspace {
 /* ========== セッションルーム（Issue #9） ========== */
 body.session-room-page {
   margin: 0;
+  padding: 0;
   min-height: 100vh;
   background: #1e1e22;
   color: #eee;
@@ -4745,11 +4746,6 @@ body.session-room-page {
   max-width: 560px;
 }
 
-.session-room-chat.is-left {
-  right: auto;
-  left: 12px;
-}
-
 .session-room-chat.is-minimized {
   height: auto !important;
   resize: none;
@@ -4767,6 +4763,30 @@ body.session-room-page {
   padding: 0 10px;
   background: #2b2b31;
   font-size: 12px;
+  user-select: none;
+}
+
+@media (min-width: 768px) {
+  .session-room-chat-head {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .session-room-chat-head button,
+  .session-room-chat-head a,
+  .session-room-chat-head label,
+  .session-room-chat-head input,
+  .session-room-chat-head select {
+    cursor: pointer;
+    touch-action: auto;
+  }
+}
+
+html.is-stage-float-dragging,
+html.is-stage-float-dragging * {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .session-room-chat-head-spacer { flex: 1; }

@@ -5,13 +5,14 @@
  * mode=log で終了後ログ閲覧（Issue #11）。
  */
 (() => {
-  const LAYOUT_KEY = "fctzs_session_room_chat_layout_v1";
   const MOBILE_MQ = "(max-width: 767px)";
   const DEFAULT_LAYOUT = Object.freeze({
-    side: "right",
+    x: null,
+    y: null,
     width: 360,
     heightRatio: 0.78,
-    minimized: false
+    minimized: false,
+    anchor: "right"
   });
 
   const state = {
@@ -34,6 +35,8 @@
     npcName: "",
     imageInputSceneId: null,
     layout: { ...DEFAULT_LAYOUT },
+    chatDragging: false,
+    layoutSyncing: false,
     logMode: false,
     diceOnly: false,
     hasMore: false
@@ -64,27 +67,22 @@
 
   function loadLayout() {
     try {
-      const raw = localStorage.getItem(LAYOUT_KEY);
-      if (!raw) return { ...DEFAULT_LAYOUT };
-      const parsed = JSON.parse(raw);
-      const side = parsed.side === "left" ? "left" : "right";
-      const width = Math.min(560, Math.max(320, Number(parsed.width) || DEFAULT_LAYOUT.width));
-      const heightRatio = Math.min(1, Math.max(0.4, Number(parsed.heightRatio) || DEFAULT_LAYOUT.heightRatio));
-      return {
-        side,
-        width,
-        heightRatio,
-        minimized: Boolean(parsed.minimized)
-      };
+      return StageFloat.loadChatFloatLayout(localStorage);
     } catch (_) {
       return { ...DEFAULT_LAYOUT };
     }
   }
 
   function saveLayout() {
-    try {
-      localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout));
-    } catch (_) { /* ignore quota */ }
+    if (!Number.isFinite(state.layout.x) || !Number.isFinite(state.layout.y)) return;
+    StageFloat.saveChatFloatLayout(localStorage, state.layout);
+  }
+
+  /** CSS resize が書いた幅・高さを読む。枠線込みの offset を保存すると毎回数px太る。 */
+  function readInlinePx(el, prop, fallback) {
+    const n = parseFloat(el?.style?.[prop]);
+    if (Number.isFinite(n) && n > 0) return n;
+    return fallback;
   }
 
   function showGate(message, actionsHtml = "") {
@@ -381,33 +379,59 @@
     const chat = $("sr-chat");
     if (!chat) return;
     chat.classList.toggle("is-minimized", Boolean(state.layout.minimized));
-    chat.classList.toggle("is-left", state.layout.side === "left");
-    chat.classList.toggle("is-right", state.layout.side !== "left");
-    const sideBtn = $("sr-chat-side");
-    if (sideBtn) sideBtn.textContent = state.layout.side === "left" ? "右へ" : "左へ";
     const minBtn = $("sr-chat-minimize");
     if (minBtn) minBtn.textContent = state.layout.minimized ? "展開" : "最小化";
 
     if (isMobile()) {
+      chat.style.left = "";
+      chat.style.top = "";
+      chat.style.right = "";
+      chat.style.bottom = "";
       chat.style.width = "";
       chat.style.height = "";
       return;
     }
 
-    chat.style.width = `${state.layout.width}px`;
     const main = document.querySelector(".session-room-main");
-    const mainH = main ? main.clientHeight : window.innerHeight - 48;
-    let height = Math.round(mainH * state.layout.heightRatio);
-    const minH = Math.round(mainH * 0.4);
-    const maxH = mainH - 8;
+    const stageW = main ? main.clientWidth : 0;
+    const stageH = main ? main.clientHeight : 0;
+    if (!main || stageW <= 0 || stageH <= 0) return;
+
+    chat.style.width = `${state.layout.width}px`;
+    chat.style.right = "auto";
+    chat.style.bottom = "auto";
+    let height = Math.round(stageH * state.layout.heightRatio);
+    const minH = Math.round(stageH * 0.4);
+    const maxH = stageH - 8;
     height = Math.min(maxH, Math.max(minH, height));
-    if (state.layout.side === "left") {
-      const cast = $("sr-cast");
-      const castH = cast ? cast.offsetHeight + 24 : 120;
-      height = Math.min(height, Math.max(minH, mainH - castH));
-    }
+    if (height < 0) height = 0;
     if (!state.layout.minimized) chat.style.height = `${height}px`;
     else chat.style.height = "";
+
+    const placed = StageFloat.resolveChatFloatPosition(
+      state.layout,
+      { width: stageW, height: stageH },
+      { width: chat.offsetWidth, height: chat.offsetHeight }
+    );
+    state.layout.x = placed.x;
+    state.layout.y = placed.y;
+    state.layout.anchor = null;
+    chat.style.left = `${placed.x}px`;
+    chat.style.top = `${placed.y}px`;
+    saveLayout();
+  }
+
+  function rememberChatPosition(pos) {
+    const same = state.layout.x === pos.x && state.layout.y === pos.y && state.layout.anchor == null;
+    state.layout.x = pos.x;
+    state.layout.y = pos.y;
+    state.layout.anchor = null;
+    const chat = $("sr-chat");
+    if (!chat || same) return;
+    chat.style.left = `${pos.x}px`;
+    chat.style.top = `${pos.y}px`;
+    chat.style.right = "auto";
+    chat.style.bottom = "auto";
   }
 
   function updateUnreadBadge() {
@@ -1097,12 +1121,6 @@
         return;
       }
 
-      if (t.id === "sr-chat-side") {
-        state.layout.side = state.layout.side === "left" ? "right" : "left";
-        saveLayout();
-        applyChatLayout();
-        return;
-      }
       if (t.id === "sr-chat-minimize") {
         state.layout.minimized = !state.layout.minimized;
         if (!state.layout.minimized) state.unread = 0;
@@ -1241,18 +1259,56 @@
       }
     });
 
-    // リサイズ監視（CSS resize）
+    // リサイズ監視（CSS resize）とヘッダードラッグ
     const chat = $("sr-chat");
+    const chatHead = chat?.querySelector(".session-room-chat-head");
+    if (chat && chatHead) {
+      StageFloat.bindStageFloatDrag({
+        panel: chat,
+        handle: chatHead,
+        getStage: () => document.querySelector(".session-room-main"),
+        isEnabled: () => !isMobile(),
+        onStart() {
+          state.chatDragging = true;
+        },
+        onPosition(pos) {
+          rememberChatPosition(pos);
+        },
+        onEnd() {
+          state.chatDragging = false;
+          saveLayout();
+        }
+      });
+    }
     if (chat && typeof ResizeObserver !== "undefined") {
       const ro = new ResizeObserver(() => {
+        if (state.chatDragging || state.layoutSyncing) return;
         if (isMobile() || state.layout.minimized) return;
-        const width = chat.offsetWidth;
         const main = document.querySelector(".session-room-main");
-        const mainH = main ? main.clientHeight : 1;
-        const heightRatio = chat.offsetHeight / Math.max(mainH, 1);
-        state.layout.width = Math.min(560, Math.max(320, width));
-        state.layout.heightRatio = Math.min(1, Math.max(0.4, heightRatio));
-        saveLayout();
+        if (!main || main.clientWidth <= 0 || main.clientHeight <= 0) return;
+        if (chat.offsetWidth <= 0 || chat.offsetHeight <= 0) return;
+        state.layoutSyncing = true;
+        try {
+          const width = readInlinePx(chat, "width", chat.offsetWidth);
+          const heightPx = readInlinePx(chat, "height", chat.offsetHeight);
+          state.layout.width = Math.min(560, Math.max(320, Math.round(width)));
+          state.layout.heightRatio = Math.min(1, Math.max(0.4, heightPx / main.clientHeight));
+          if (Number.isFinite(state.layout.x) && Number.isFinite(state.layout.y)) {
+            const pos = StageFloat.clampStageFloatPosition(
+              {
+                x: state.layout.x,
+                y: state.layout.y,
+                width: chat.offsetWidth,
+                height: chat.offsetHeight
+              },
+              { width: main.clientWidth, height: main.clientHeight }
+            );
+            rememberChatPosition(pos);
+          }
+          saveLayout();
+        } finally {
+          state.layoutSyncing = false;
+        }
       });
       ro.observe(chat);
     }

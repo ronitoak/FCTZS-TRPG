@@ -893,6 +893,35 @@ test("Issue #55: チャット位置の保存・復元と旧 side の移行", () 
     { x: 1000 - 330 - 12, y: 12 }
   );
 
+  const unresolvedRight = memoryStorage();
+  unresolvedRight.setItem(StageFloat.CHAT_LAYOUT_KEY, JSON.stringify({ side: "right" }));
+  const unresolved = StageFloat.loadChatFloatLayout(unresolvedRight);
+  assert.equal(unresolved.anchor, "right");
+  assert.equal(unresolved.x, null);
+  assert.equal(unresolved.y, null);
+  StageFloat.saveChatFloatLayout(unresolvedRight, unresolved);
+  const savedUnresolved = JSON.parse(unresolvedRight.getItem(StageFloat.CHAT_LAYOUT_KEY));
+  assert.equal(Object.prototype.hasOwnProperty.call(savedUnresolved, "x"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(savedUnresolved, "y"), false);
+  const keptRight = StageFloat.loadChatFloatLayout(unresolvedRight);
+  assert.equal(keptRight.anchor, "right");
+  assert.deepEqual(
+    StageFloat.resolveChatFloatPosition(keptRight, stage, box),
+    { x: 628, y: 12 }
+  );
+
+  const origin = memoryStorage();
+  StageFloat.saveChatFloatLayout(origin, {
+    x: 0,
+    y: 0,
+    width: 360,
+    heightRatio: 0.78,
+    minimized: false
+  });
+  const savedOrigin = JSON.parse(origin.getItem(StageFloat.CHAT_LAYOUT_KEY));
+  assert.equal(savedOrigin.x, 0);
+  assert.equal(savedOrigin.y, 0);
+
   const parked = memoryStorage();
   parked.setItem(StageFloat.CHAT_LAYOUT_KEY, JSON.stringify({
     x: 120,

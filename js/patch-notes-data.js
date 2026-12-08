@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-08",
+    type: "fix",
+    title: "シナリオ新規登録にマーダーミステリーを戻した",
+    detail: "シナリオ新規登録のシステムにマーダーミステリー（MMG）が出ます。中身の無い公開設定が本番ページを上書きして、選択肢が消えていたのをやめました。"
+  },
+  {
+    date: "2026-12-08",
     type: "improvement",
     title: "main 向けのプルリクエストを自動マージする",
     detail: "GitGuardian が成功し、他のチェックが成功・スキップ、または fctzs の Workers Builds がログなしで即失敗しているとき、ドラフト以外の PR をマージコミットで取り込む。レビューは待たない。マージ後は workflow_dispatch でフロントをデプロイし、差分に応じて API と Flutter もデプロイする。"

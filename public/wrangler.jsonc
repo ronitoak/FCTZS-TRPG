@@ -5,8 +5,12 @@
   "observability": {
     "enabled": true
   },
+  // public/ には HTML が無い。directory を "." にすると Worker fctzs が空になり、
+  // /scenarios/create から <option value="MMG"> が消える。
+  // フロントの正本は GitHub Actions が dist/ を公開する経路。
+  // 存在しないディレクトリを指し、この設定単体では公開しない。
   "assets": {
-    "directory": "."
+    "directory": "./do-not-publish-empty-public"
   },
   "compatibility_flags": [
     "nodejs_compat"

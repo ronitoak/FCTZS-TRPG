@@ -125,6 +125,16 @@
     }
   }
 
+  /**
+   * null / undefined は座標ではない。Number(null) は 0 になるため、
+   * 変換の前に弾き、その軸は保存しない。0 は有効な座標として残す。
+   */
+  function storedCoordinate(value) {
+    if (value == null) return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+
   function saveChatFloatLayout(storage, layout) {
     try {
       if (!storage || typeof storage.setItem !== "function") return;
@@ -134,12 +144,10 @@
         heightRatio: fields.heightRatio,
         minimized: fields.minimized
       };
-      const x = Number(layout?.x);
-      const y = Number(layout?.y);
-      if (Number.isFinite(x) && Number.isFinite(y)) {
-        payload.x = x;
-        payload.y = y;
-      }
+      const x = storedCoordinate(layout?.x);
+      const y = storedCoordinate(layout?.y);
+      if (x != null) payload.x = x;
+      if (y != null) payload.y = y;
       storage.setItem(CHAT_LAYOUT_KEY, JSON.stringify(payload));
     } catch (_) { /* 容量超過などは無視 */ }
   }

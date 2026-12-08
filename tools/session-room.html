@@ -46,7 +46,10 @@
 
       <section id="sr-chat" class="session-room-chat" aria-label="チャット">
         <div class="session-room-chat-head">
-          <span id="sr-chat-head-label">チャット</span>
+          <div class="session-room-chat-tabs" role="tablist" aria-label="チャットと資料">
+            <button type="button" id="sr-tab-chat" class="session-room-chat-tab is-active" role="tab" aria-selected="true" aria-controls="sr-chat-panel">チャット</button>
+            <button type="button" id="sr-tab-docs" class="session-room-chat-tab" role="tab" aria-selected="false" aria-controls="sr-docs-panel">資料 (0)</button>
+          </div>
           <span id="sr-unread-badge" class="session-room-unread" hidden>0</span>
           <div class="session-room-chat-head-spacer"></div>
           <label id="sr-log-filter-wrap" class="session-room-log-filter" hidden>
@@ -55,10 +58,15 @@
           <button type="button" id="sr-chat-minimize" class="session-room-chat-ctrl">最小化</button>
         </div>
         <div id="sr-chat-body" class="session-room-chat-body">
-          <button type="button" id="sr-load-older" class="session-room-load-older" hidden>もっと前を見る</button>
-          <div id="sr-chat-log" class="session-room-chat-log" aria-live="polite"></div>
-          <button type="button" id="sr-load-more" class="session-room-load-more" hidden>続きを読み込む</button>
-          <div id="sr-palette" class="session-room-palette" hidden></div>
+          <div id="sr-chat-panel" class="session-room-chat-panel" role="tabpanel" aria-labelledby="sr-tab-chat">
+            <button type="button" id="sr-load-older" class="session-room-load-older" hidden>もっと前を見る</button>
+            <div id="sr-chat-log" class="session-room-chat-log" aria-live="polite"></div>
+            <button type="button" id="sr-load-more" class="session-room-load-more" hidden>続きを読み込む</button>
+            <div id="sr-palette" class="session-room-palette" hidden></div>
+          </div>
+          <div id="sr-docs-panel" class="session-room-docs-panel" role="tabpanel" aria-labelledby="sr-tab-docs" hidden>
+            <div id="sr-docs-list" class="session-room-docs-list" aria-live="polite"></div>
+          </div>
           <div id="sr-chat-input-row" class="session-room-chat-input">
             <select id="sr-speaker" class="session-room-speaker" aria-label="発言者"></select>
             <input id="sr-npc-name" class="session-room-npc-name" type="text" maxlength="40" placeholder="NPC名" hidden>

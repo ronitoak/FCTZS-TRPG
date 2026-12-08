@@ -229,6 +229,22 @@
     }).join("");
   }
 
+  /**
+   * 資料タブの行。チャットの資料カードと同じ HTML（展開は既存の .session-room-doc-card）。
+   * 一覧では時刻を常に出す。本文は渡さない。
+   */
+  function renderDocumentIndexHtml(documents) {
+    const list = Array.isArray(documents) ? documents : [];
+    return list.map((row) => renderMessageHtml({
+      id: row?.message_id,
+      seq: row?.seq,
+      kind: "document",
+      title: row?.title,
+      speaker_label: row?.speaker_label,
+      created_at: row?.created_at
+    }, { showTime: true, showDate: true })).join("");
+  }
+
   function mergeMessages(existing, incoming) {
     const map = new Map();
     for (const row of existing || []) {
@@ -362,6 +378,7 @@
     messageDayKey,
     renderMessageHtml,
     renderMessagesHtml,
+    renderDocumentIndexHtml,
     mergeMessages,
     buildSpeakerOptions,
     listRunCharacterSheetLinks,

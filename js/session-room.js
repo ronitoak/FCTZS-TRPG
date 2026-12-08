@@ -26,6 +26,8 @@
     runCharacterIds: [],
     scenarioSystem: "",
     messages: [],
+    documents: [],
+    chatTab: "chat",
     unread: 0,
     writable: false,
     isGm: false,
@@ -123,9 +125,6 @@
       badge.hidden = !showDone;
       badge.textContent = "終了";
     }
-
-    const headLabel = $("sr-chat-head-label");
-    if (headLabel) headLabel.textContent = state.logMode ? "ログ" : "チャット";
 
     const scenesBtn = $("sr-scenes-btn");
     if (scenesBtn) scenesBtn.hidden = state.logMode || !state.isGm;
@@ -372,6 +371,54 @@
       log.scrollTop = 0;
     } else if (stickToBottom || nearBottom) {
       log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  function updateDocumentsTabCount() {
+    const btn = $("sr-tab-docs");
+    if (!btn) return;
+    btn.textContent = `資料 (${state.documents.length})`;
+  }
+
+  function renderDocumentsList() {
+    updateDocumentsTabCount();
+    const list = $("sr-docs-list");
+    if (!list) return;
+    if (!state.documents.length) {
+      list.innerHTML = `<p class="session-room-empty-log">資料はまだありません</p>`;
+      return;
+    }
+    list.innerHTML = SessionRoomChat.renderDocumentIndexHtml(state.documents);
+  }
+
+  function applyChatTab() {
+    const showDocs = state.chatTab === "docs";
+    const chatBtn = $("sr-tab-chat");
+    const docsBtn = $("sr-tab-docs");
+    const chatPanel = $("sr-chat-panel");
+    const docsPanel = $("sr-docs-panel");
+    if (chatPanel) chatPanel.hidden = showDocs;
+    if (docsPanel) docsPanel.hidden = !showDocs;
+    if (chatBtn) {
+      chatBtn.classList.toggle("is-active", !showDocs);
+      chatBtn.setAttribute("aria-selected", showDocs ? "false" : "true");
+    }
+    if (docsBtn) {
+      docsBtn.classList.toggle("is-active", showDocs);
+      docsBtn.setAttribute("aria-selected", showDocs ? "true" : "false");
+    }
+  }
+
+  async function loadDocuments() {
+    if (!state.roomId) return;
+    try {
+      const rows = await SessionRoomApi.listDocuments(state.roomId);
+      const list = Array.isArray(rows) ? rows.slice() : [];
+      list.sort((a, b) => Number(b.seq) - Number(a.seq));
+      state.documents = list;
+      renderDocumentsList();
+    } catch (err) {
+      console.warn("document list failed", err);
     }
   }
 
@@ -688,6 +735,7 @@
       $("sr-document-compose-modal")?.close();
       Utils.showToast("資料を投稿しました", "success");
       await pullNewMessages();
+      await loadDocuments();
     } catch (err) {
       console.error(err);
       const parsed = SessionRoomApi.parseApiError(err);
@@ -927,7 +975,12 @@
         renderChatLog();
       },
       async onMessage() {
+        const known = new Set(state.messages.map((row) => String(row.id)));
         await pullNewMessages();
+        const postedDocument = state.messages.some(
+          (row) => String(row.kind) === "document" && !known.has(String(row.id))
+        );
+        if (postedDocument) await loadDocuments();
       },
       async onStatus() {
         try {
@@ -1121,6 +1174,16 @@
         return;
       }
 
+      if (t.id === "sr-tab-chat" || t.closest?.("#sr-tab-chat")) {
+        state.chatTab = "chat";
+        applyChatTab();
+        return;
+      }
+      if (t.id === "sr-tab-docs" || t.closest?.("#sr-tab-docs")) {
+        state.chatTab = "docs";
+        applyChatTab();
+        return;
+      }
       if (t.id === "sr-chat-minimize") {
         state.layout.minimized = !state.layout.minimized;
         if (!state.layout.minimized) state.unread = 0;
@@ -1379,13 +1442,16 @@
         state.writable = false;
         await loadLogMessages({ replace: true });
       }
+      await loadDocuments();
       showApp();
       applyHeader();
       applySceneBackground();
       fillSpeakerSelect();
       applyWritableUi();
+      applyChatTab();
       renderCast();
       renderChatLog({ stickToBottom: !state.logMode, stickToTop: state.logMode });
+      renderDocumentsList();
       applyChatLayout();
       if (!state.logMode) {
         await refreshPalette();

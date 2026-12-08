@@ -1062,6 +1062,255 @@ test("Issue #55: チャット位置の保存・復元と旧 side の移行", () 
   assert.match(floatSource, /button, a, input, select, textarea, label/);
 });
 
+function documentListTables() {
+  return {
+    sessionRooms: "session_rooms",
+    runs: "runs",
+    runPlayers: "run_players",
+    sessionMessages: "session_messages",
+    sessionMessageDocuments: "session_message_documents"
+  };
+}
+
+function documentListFixture() {
+  const documents = [];
+  for (let seq = 1; seq <= 1001; seq += 1) {
+    documents.push({
+      id: `doc-${seq}`,
+      seq,
+      kind: "document",
+      speaker_label: seq % 2 === 0 ? "探索者" : "GM",
+      created_at: new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString(),
+      body: `BODY-${seq}`,
+      title: `資料${seq}`
+    });
+  }
+  const chats = [];
+  for (let seq = 1002; seq <= 1081; seq += 1) {
+    chats.push({
+      id: `chat-${seq}`,
+      seq,
+      kind: "chat",
+      speaker_label: "PL",
+      created_at: new Date(Date.UTC(2026, 0, 2) + seq * 1000).toISOString(),
+      body: `chat-${seq}`
+    });
+  }
+  return { documents, messages: documents.concat(chats) };
+}
+
+function documentListDb(store) {
+  const calls = [];
+  const room = {
+    id: "room-1",
+    run_id: "run-1",
+    status: "open",
+    current_scene_id: null
+  };
+  const run = { id: "run-1", title: "卓", gm_id: "p-gm", status: "active" };
+  const members = [{ player_id: "p-pl", sort_order: 1 }];
+  const sb = async (_env, path) => {
+    calls.push(path);
+    if (path.includes("/session_rooms?")) return okJson([room]);
+    if (path.includes("/runs?")) return okJson([run]);
+    if (path.includes("/run_players?")) return okJson(members);
+    if (path.includes("/session_message_documents?")) {
+      const inMatch = path.match(/message_id=in\.\(([^)]*)\)/);
+      const wanted = inMatch
+        ? inMatch[1].split(",").filter(Boolean).map(decodeURIComponent)
+        : null;
+      const rows = store.documents
+        .filter((doc) => !wanted || wanted.includes(doc.id))
+        .map((doc) => (
+          path.includes("select=message_id,title")
+            ? { message_id: doc.id, title: doc.title }
+            : { message_id: doc.id, title: doc.title, body: doc.body }
+        ));
+      return okJson(rows);
+    }
+    if (path.includes("/session_messages?")) {
+      let rows = store.messages.slice();
+      const kindEq = path.match(/kind=eq\.([^&]+)/);
+      if (kindEq) {
+        rows = rows.filter((row) => row.kind === decodeURIComponent(kindEq[1]));
+      } else {
+        const kindNeq = path.match(/kind=neq\.([^&]+)/);
+        if (kindNeq) {
+          rows = rows.filter((row) => row.kind !== decodeURIComponent(kindNeq[1]));
+        }
+      }
+      const lt = path.match(/seq=lt\.(\d+)/);
+      if (lt) rows = rows.filter((row) => Number(row.seq) < Number(lt[1]));
+      if (path.includes("order=seq.desc")) rows.sort((a, b) => Number(b.seq) - Number(a.seq));
+      else rows.sort((a, b) => Number(a.seq) - Number(b.seq));
+      const limit = Number((path.match(/[?&]limit=(\d+)/) || [])[1] || rows.length);
+      rows = rows.slice(0, limit);
+      if (path.includes("select=id,speaker_label,seq,created_at")) {
+        rows = rows.map((row) => ({
+          id: row.id,
+          speaker_label: row.speaker_label,
+          seq: row.seq,
+          created_at: row.created_at
+        }));
+      }
+      return okJson(rows);
+    }
+    return okJson([]);
+  };
+  return { sb, calls };
+}
+
+test("Issue #56: 資料一覧は新しい順・メタのみ・チャット初期ページより古い資料も含む", async () => {
+  const tables = documentListTables();
+  const store = documentListFixture();
+  const gmDb = documentListDb(store);
+  const listed = await SessionRoomApi.listRoomDocuments(gmDb.sb, {}, tables, {
+    playerId: "p-gm",
+    roomId: "room-1"
+  });
+  assert.equal(listed.error, undefined);
+  assert.equal(listed.documents.length, 1001);
+  assert.equal(listed.documents[0].message_id, "doc-1001");
+  assert.equal(listed.documents[0].title, "資料1001");
+  assert.equal(listed.documents[0].speaker_label, "GM");
+  assert.equal(listed.documents.at(-1).message_id, "doc-1");
+  assert.equal(listed.documents.at(-1).title, "資料1");
+  for (let index = 1; index < listed.documents.length; index += 1) {
+    assert.ok(Number(listed.documents[index - 1].seq) >= Number(listed.documents[index].seq));
+  }
+  assert.ok(listed.documents.some((row) => row.speaker_label === "探索者"));
+  for (const row of listed.documents) {
+    assert.deepEqual(
+      Object.keys(row).sort(),
+      ["created_at", "message_id", "seq", "speaker_label", "title"]
+    );
+  }
+  assert.equal(JSON.stringify(listed.documents).includes("BODY-"), false);
+
+  const docQueries = gmDb.calls.filter((path) => path.includes("kind=eq.document"));
+  assert.ok(docQueries.length >= 2, "チャット1ページ分を超える資料は続きも取る");
+  assert.match(docQueries[0], /select=id,speaker_label,seq,created_at/);
+  assert.match(docQueries[0], /order=seq\.desc/);
+  assert.doesNotMatch(docQueries[0], /limit=80/);
+  assert.doesNotMatch(docQueries[0], /select=[^&]*body/);
+  assert.ok(docQueries.some((path) => /seq=lt\./.test(path)));
+  const titleQueries = gmDb.calls.filter((path) => path.includes("/session_message_documents?"));
+  assert.ok(titleQueries.length >= 1);
+  assert.ok(titleQueries.every((path) => path.includes("select=message_id,title")));
+  assert.ok(titleQueries.every((path) => !/select=[^&]*body/.test(path)));
+
+  const pageDb = documentListDb(store);
+  const page = await SessionRoomApi.fetchMessages(pageDb.sb, {}, tables, "room-1", {
+    latest: true,
+    limit: 80
+  });
+  const pageIds = new Set(page.messages.map((row) => row.id));
+  assert.equal(page.messages.length, 80);
+  assert.equal(pageIds.has("doc-1"), false);
+  assert.equal(pageIds.has("doc-1001"), false);
+  assert.equal(listed.documents.some((row) => row.message_id === "doc-1"), true);
+
+  const plDb = documentListDb(store);
+  const asPl = await SessionRoomApi.listRoomDocuments(plDb.sb, {}, tables, {
+    playerId: "p-pl",
+    roomId: "room-1"
+  });
+  assert.deepEqual(
+    asPl.documents.map((row) => row.message_id),
+    listed.documents.map((row) => row.message_id)
+  );
+
+  const deniedDb = documentListDb(store);
+  const denied = await SessionRoomApi.listRoomDocuments(deniedDb.sb, {}, tables, {
+    playerId: "p-out",
+    roomId: "room-1"
+  });
+  assert.equal(denied.error.status, 403);
+  assert.equal(denied.documents, undefined);
+  assert.equal(deniedDb.calls.some((path) => path.includes("session_message")), false);
+
+  const missing = await SessionRoomApi.listRoomDocuments(deniedDb.sb, {}, tables, {
+    playerId: "p-gm",
+    roomId: ""
+  });
+  assert.equal(missing.error.status, 400);
+
+  const emptyDb = documentListDb({ documents: [], messages: [] });
+  const empty = await SessionRoomApi.listRoomDocuments(emptyDb.sb, {}, tables, {
+    playerId: "p-gm",
+    roomId: "room-1"
+  });
+  assert.deepEqual(empty.documents, []);
+  assert.equal(emptyDb.calls.some((path) => path.includes("/session_message_documents?")), false);
+});
+
+test("Issue #56: Worker の資料一覧ルートと画面タブ", () => {
+  assert.match(workerSource, /pathname === "\/api\/session-rooms\/documents"/);
+  assert.match(workerSource, /SessionRoomApi\.listRoomDocuments/);
+  assert.match(workerSource, /jsonOk\(Array\.isArray\(listed\.documents\)/);
+  const listSrc = apiSource.slice(
+    apiSource.indexOf("const DOCUMENT_LIST_PAGE_SIZE"),
+    apiSource.indexOf("async function insertMessage")
+  );
+  assert.ok(listSrc.includes("async function listRoomDocuments"));
+  assert.match(listSrc, /capability:\s*"read_room"/);
+  assert.match(listSrc, /select=id,speaker_label,seq,created_at/);
+  assert.match(listSrc, /select=message_id,title/);
+  assert.doesNotMatch(listSrc, /select=[^&"']*body/);
+
+  const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
+  const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
+  const apiClient = readFileSync(join(root, "js", "session-room-api.js"), "utf8");
+  const css = readFileSync(join(root, "css", "style.css"), "utf8");
+  assert.match(html, /id="sr-tab-chat"[^>]*>チャット</);
+  assert.match(html, /id="sr-tab-docs"[^>]*>資料 \(0\)</);
+  assert.match(html, /id="sr-chat-panel"/);
+  assert.match(html, /id="sr-docs-panel"[^>]*hidden/);
+  assert.match(html, /id="sr-dice-only"/);
+  assert.match(apiClient, /function listDocuments\(/);
+  assert.match(apiClient, /session-rooms\/documents\?room_id=/);
+  assert.match(roomSource, /SessionRoomApi\.listDocuments/);
+  assert.match(roomSource, /renderDocumentIndexHtml/);
+  assert.match(roomSource, /state\.chatTab = "docs"/);
+  assert.match(roomSource, /資料 \(\$\{state\.documents\.length\}\)/);
+  assert.match(roomSource, /await loadLogMessages\(\{ replace: true \}\);[\s\S]*await loadDocuments\(\)/);
+  assert.match(roomSource, /state\.unread \+= state\.messages\.length - beforeCount/);
+  assert.match(roomSource, /sr-chat-input-row.*\.hidden = closed/);
+  assert.match(roomSource, /sr-dice-only/);
+  assert.match(css, /@media \(max-width: 767px\)[\s\S]*\.session-room-chat-tabs \{ display: flex; \}/);
+  assert.doesNotMatch(
+    css,
+    /@media \(max-width: 767px\)[\s\S]*\.session-room-chat-tab[^{]*\{[^}]*display:\s*none/
+  );
+
+  global.Utils = {
+    escapeHtml(value) {
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    },
+    renderMultilineText(value) {
+      return String(value);
+    }
+  };
+  const card = SessionRoomChat.renderDocumentIndexHtml([{
+    message_id: "m-9",
+    title: "調査メモ",
+    speaker_label: "探索者",
+    seq: 9,
+    created_at: "2026-03-15T01:02:00.000Z",
+    body: "秘密の本文"
+  }]);
+  assert.match(card, /class="session-room-doc-card"/);
+  assert.match(card, /data-message-id="m-9"/);
+  assert.match(card, /session-room-doc-title">調査メモ/);
+  assert.match(card, /session-room-doc-by">探索者/);
+  assert.match(card, /<time /);
+  assert.doesNotMatch(card, /秘密の本文/);
+});
+
 test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針がある", () => {
   assert.match(sqlDoc, /session_rooms/);
   assert.match(sqlDoc, /session_scenes/);

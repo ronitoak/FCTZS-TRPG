@@ -3,7 +3,7 @@
 通常文で公開範囲が「全員」以外のとき、本文を `session_message_secrets.body` に置き、公開行 `session_messages` には本文を残さない。  
 Supabase Dashboard の SQL Editor で実行してください（エージェントは DB を直接操作しません）。
 
-**この SQL は本番に未適用です。Worker をデプロイする前に実行してください。**  
+**この SQL は 2026-12-09 に、ユーザーが Supabase Dashboard で適用しました。**  
 既に [`session-room-2026-12.sql.md`](./session-room-2026-12.sql.md) を適用済みのデータベースが対象です。部屋データは捨てません。  
 未適用のままでも、既存の chat / dice / secret_dice / document は動き続けます。失敗し得るのは `secret_chat` の投稿と、その行を含む取得だけです。
 

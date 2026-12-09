@@ -1335,7 +1335,7 @@ test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針が�
   const secretChatSql = readFileSync(join(root, "docs", "sql", "session-secret-chat-2026-12.sql.md"), "utf8");
   assert.match(secretChatSql, /ADD COLUMN IF NOT EXISTS body text NULL/);
   assert.match(secretChatSql, /secret_chat/);
-  assert.match(secretChatSql, /本番に未適用/);
+  assert.match(secretChatSql, /2026-12-09 に、ユーザーが Supabase Dashboard で適用/);
   assert.match(secretChatSql, /can_view_session_message_secret/);
   assert.doesNotMatch(secretChatSql, /CREATE OR REPLACE FUNCTION public\.can_view_session_message_secret/);
   assert.match(sqlDoc, /can_view_session_message_secret/);

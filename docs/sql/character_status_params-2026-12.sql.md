@@ -1,9 +1,10 @@
 # character_status_params（汎用ステータス／パラメータ）
 
-Issue #6 / セッションルーム Ticket 1。
+Issue #6 / セッションルーム Ticket 1。書き込みポリシーは Issue #79（案1）で差し替える。
 
 Supabase Dashboard の SQL Editor で実行してください（エージェントは DB を直接操作しません）。
-Worker デプロイ前に適用してください。
+初回のテーブル作成は Worker デプロイ前に適用してください。
+Issue #79 の本番適用は、下のポリシー差し替え（`public_select` の `DROP POLICY` から `owner_delete` の `DROP POLICY` まで）だけです。この文書を更新しただけではデータベースは変わりません。ポリシー差し替えは未適用です。
 
 ## 設計
 
@@ -16,11 +17,14 @@ Worker デプロイ前に適用してください。
 
 ## 権限
 
-`character_attributes` と同じ方針:
+兄弟テーブル（`character_attributes` / `character_skills` / `character_scenarios`）と同形にする。認可の実効層は Worker。RLS は二層目（Issue #77・案A）。
 
-- 閲覧: `anon` / `authenticated` 全員
-- 追加・更新・削除: 親 `characters.user_id = auth.uid()` の所有者のみ
-- Worker の Service Role 経由は RLS を bypass
+- 閲覧: `anon` / `authenticated`（`fctzs_character_status_params_public_select`。`FOR SELECT TO anon, authenticated`、`USING (true)`。現行のまま）
+- 追加・更新・削除: `authenticated`（`fctzs_character_status_params_all_authenticated`。`FOR ALL TO authenticated`、`USING (true)` `WITH CHECK (true)`）
+- `owner_insert` / `owner_update` / `owner_delete` は削除する。`characters.user_id = auth.uid()` による所有者判定は置かない
+- anon の書き込みポリシーは作らない
+- Worker の Service Role 経由は RLS をバイパスする
+- 所有者ベースの制限は本修正では扱わない。案B で兄弟テーブルと一緒に設計し直す
 
 ## SQL
 
@@ -45,50 +49,21 @@ CREATE INDEX IF NOT EXISTS character_status_params_character_idx
 
 ALTER TABLE public.character_status_params ENABLE ROW LEVEL SECURITY;
 
+-- Issue #79: ポリシー差し替え。本番ではこのコメントから owner_delete の DROP までを実行する。
 DROP POLICY IF EXISTS fctzs_character_status_params_public_select ON public.character_status_params;
 CREATE POLICY fctzs_character_status_params_public_select ON public.character_status_params
   FOR SELECT TO anon, authenticated
   USING (true);
 
+DROP POLICY IF EXISTS fctzs_character_status_params_all_authenticated ON public.character_status_params;
+CREATE POLICY fctzs_character_status_params_all_authenticated ON public.character_status_params
+  FOR ALL TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
 DROP POLICY IF EXISTS fctzs_character_status_params_owner_insert ON public.character_status_params;
-CREATE POLICY fctzs_character_status_params_owner_insert ON public.character_status_params
-  FOR INSERT TO authenticated
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.characters AS c
-      WHERE c.id = character_status_params.character_id
-        AND c.user_id = auth.uid()
-    )
-  );
-
 DROP POLICY IF EXISTS fctzs_character_status_params_owner_update ON public.character_status_params;
-CREATE POLICY fctzs_character_status_params_owner_update ON public.character_status_params
-  FOR UPDATE TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.characters AS c
-      WHERE c.id = character_status_params.character_id
-        AND c.user_id = auth.uid()
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.characters AS c
-      WHERE c.id = character_status_params.character_id
-        AND c.user_id = auth.uid()
-    )
-  );
-
 DROP POLICY IF EXISTS fctzs_character_status_params_owner_delete ON public.character_status_params;
-CREATE POLICY fctzs_character_status_params_owner_delete ON public.character_status_params
-  FOR DELETE TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.characters AS c
-      WHERE c.id = character_status_params.character_id
-        AND c.user_id = auth.uid()
-    )
-  );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.character_status_params TO authenticated;
 GRANT SELECT ON public.character_status_params TO anon;
@@ -108,3 +83,8 @@ SELECT polname, polcmd
 FROM pg_policy
 WHERE polrelid = 'public.character_status_params'::regclass;
 ```
+
+適用後の `polname` は次の 2 件だけになる。
+
+- `fctzs_character_status_params_public_select`
+- `fctzs_character_status_params_all_authenticated`

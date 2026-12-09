@@ -38,6 +38,20 @@ function isWorkersBuildsNoise(run) {
 
 const PASS_CONCLUSIONS = new Set(["success", "skipped"]);
 
+const HOLD_LABEL = "hold";
+
+function labelName(label) {
+  if (typeof label === "string") return label;
+  if (label && typeof label.name === "string") return label.name;
+  return "";
+}
+
+// ラベル名は GitHub 上で大文字小文字を区別しない。部分一致にはしない。
+function hasHoldLabel(labels) {
+  if (!Array.isArray(labels)) return false;
+  return labels.some((label) => labelName(label).trim().toLowerCase() === HOLD_LABEL);
+}
+
 function decide(checkRuns, statuses) {
   const runs = Array.isArray(checkRuns) ? checkRuns : [];
   const stats = Array.isArray(statuses) ? statuses : [];
@@ -187,7 +201,9 @@ function looksLikeProtectionBlock(statusCode, message) {
 
 module.exports = {
   NOISE_MAX_SECONDS,
+  HOLD_LABEL,
   decide,
+  hasHoldLabel,
   isFctzsWorkersBuildsName,
   isGitGuardianName,
   isWorkersBuildsNoise,

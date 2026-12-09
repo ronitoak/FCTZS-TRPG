@@ -1,17 +1,23 @@
 "use strict";
 
 // check_suite / status の完了を受けて、main 向けのオープンな PR をマージコミットで取り込む。
+// hold ラベルが付いている PR はマージしない。ラベルが無ければ作る。
 // マージ後は workflow_dispatch でデプロイし、本文の Fixes / Closes / Resolves が指す
 // このリポジトリの issue を同じトークンで閉じる。他リポジトリは閉じない。
 // トークンはログに出さない。ブランチ保護は変更しない。
 
 const fs = require("node:fs");
 const {
+  HOLD_LABEL,
   decide,
   deployWorkflowsForFiles,
+  hasHoldLabel,
   looksLikeProtectionBlock,
   closingIssueNumbers,
 } = require("./auto-merge-decision");
+
+const HOLD_LABEL_COLOR = "b60205";
+const HOLD_LABEL_DESCRIPTION = "自動マージしない。外すと通常の条件でマージする";
 
 const PROTECTION_MARKER = "<!-- fctzs-auto-merge:token-blocked -->";
 const PROTECTION_NOTE = [
@@ -119,6 +125,36 @@ function latestStatuses(statuses) {
     latest.push(status);
   }
   return latest;
+}
+
+async function ensureHoldLabel(owner, repo) {
+  const path = `/repos/${owner}/${repo}/labels/${encodeURIComponent(HOLD_LABEL)}`;
+  try {
+    await gh(path);
+    return;
+  } catch (error) {
+    if (error.status !== 404) {
+      info(`hold ラベルの確認に失敗した (${error.status || "error"})`);
+      return;
+    }
+  }
+  try {
+    await gh(`/repos/${owner}/${repo}/labels`, {
+      method: "POST",
+      body: {
+        name: HOLD_LABEL,
+        color: HOLD_LABEL_COLOR,
+        description: HOLD_LABEL_DESCRIPTION,
+      },
+    });
+    info("hold ラベルを作成した");
+  } catch (error) {
+    if (error.status === 422) {
+      info("hold ラベルは既にある");
+      return;
+    }
+    info(`hold ラベルを作成できなかった (${error.status || "error"})`);
+  }
 }
 
 async function noteProtection(owner, repo, pr) {
@@ -246,6 +282,7 @@ async function main() {
   }
 
   const { owner, repo } = repository();
+  await ensureHoldLabel(owner, repo);
   const associated = await ghPaged(`/repos/${owner}/${repo}/commits/${sha}/pulls`);
   const candidates = associated.filter((pr) => {
     if (!pr || pr.state !== "open" || pr.draft) return false;
@@ -282,6 +319,10 @@ async function main() {
     }
     if (pr.mergeable_state === "dirty") {
       info(`#${brief.number} は衝突しているのでマージしない`);
+      continue;
+    }
+    if (hasHoldLabel(pr.labels)) {
+      info(`#${brief.number} は hold ラベルがあるのでマージしない`);
       continue;
     }
     await mergePullRequest(owner, repo, pr);

@@ -1,6 +1,6 @@
 # Worker API 契約（Web / Flutter 共通正本）
 
-最終更新: 2026-12-07  
+最終更新: 2026-12-09  
 実装: [`worker/index.js`](../worker/index.js)  
 静的契約テスト: [`tests/contracts.test.cjs`](../tests/contracts.test.cjs)
 
@@ -16,7 +16,13 @@
 | Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要。スラッシュコマンド `/session` は名簿連携済みの卓GM・参加PLだけが開催回を追加し、卓詳細と同じくその日の昼と夜を × にする。終了済み卓は候補に出さない。結果はチャンネルに表示する |
 | 卓チャンネル | `POST /api/runs` の `create_discord_channel: true`、または `POST /api/runs/discord-channel`。完結時の閲覧専用・削除は `POST /api/runs/discord-channel/access`。サーバー ID は Secret `DISCORD_GUILD_ID`。チャンネル ID は `runs.discord_channel_id` |
 
-所有権の最終防衛線は Supabase RLS。Worker は募集・応募・予定などで `player_id` を JWT から上書きする。
+旧中核 14 テーブル（`character_attributes` / `character_scenarios` / `character_skills` / `characters` / `comments` / `player_availability` / `player_profiles` / `players` / `posts` / `recruitment_applicants` / `recruitments` / `runs` / `scenarios` / `sessions`）の認可の実効層は Worker のチェックで、RLS は二層目。ポリシーは `fctzs_<table>_select_anon`（`FOR SELECT TO anon`、`USING (true)`）と `fctzs_<table>_all_authenticated`（`FOR ALL TO authenticated`、`USING (true)` `WITH CHECK (true)`）。anon の書き込みポリシーはない。SQL は [`sql/rls-legacy-tables-2026-12.sql.md`](./sql/rls-legacy-tables-2026-12.sql.md)。未適用で、ユーザーが Supabase Dashboard の SQL Editor で実行する。Worker のデプロイと適用の順序は問わない。
+
+残存リスク: anon は 14 テーブルの SELECT が可能なまま（サイトで公開表示しているデータの範囲）。authenticated は全操作が可能なまま（悪用対策は Worker のチェックと案B が担う）。所有者ベースのポリシー、anon SELECT の範囲縮小、列レベルの GRANT は対象外。
+
+`getCharacterList`（Discord 通知用の `characters` の `id`・`name`・`image_url`）は Service Role で読む。失敗時は空配列。`GET /api/characters` は、`scenario_id` があるときだけ `character_scenarios` の `character_id` 先行取得を Service Role で行う。0件なら `[]`。先行取得が失敗したときは絞り込み条件を足さない。キャラクター本体の取得は `sbFetch` のまま。それ以外の通常読み書きも `sbFetch`（anon キー、または利用者 JWT）のまま。
+
+Worker は募集・応募・予定などで `player_id` を JWT から上書きする。
 
 例外として `PATCH /api/player_profiles/external_passed` は部活外通過履歴の共同編集専用で、Bearer JWT不要。`player_id` と最大100件の `external_passed_scenarios` だけを受け付け、ほかのプロフィール列は変更できない。
 
@@ -35,7 +41,7 @@
 | 3 | GET | `/api/recruitment_list` | 募集カード。失敗時は `/api/recruitments` |
 | 4 | GET | `/api/runs` | 卓一覧。membership は `run_players` / `run_characters` のみ。POST/PATCH も junction 洗替のみ（配列列非更新）。応答の `player_ids`/`characters` は junction 組み立て |
 | 5 | GET | `/api/sessions` | 開催予定（列限定） |
-| 6 | GET | `/api/characters` | キャラ一覧（列限定） |
+| 6 | GET | `/api/characters` | キャラ一覧（列限定）。`scenario_id` の `character_scenarios` 先行取得だけ Service Role。本体は `sbFetch` |
 | 6b | GET | `/api/character_status_params?character_id=` | 汎用ステータス／パラメータ行（Issue #6）。書込は POST upsert / DELETE 洗替。作成時は `POST /api/character_full` の `status_params` |
 | 6c | GET | `/api/session-rooms?run_id=` | セッションルーム復元（Issue #7/#19）。Bearer + 名簿連携必須。参加者のみ。秘匿（ダイス結果・発言本文）は GM・投稿者・開示先の応答にだけ付く |
 | 7 | GET | `/api/comments/recent/with_names` | 最近コメント。失敗時は `/api/comments/recent` |

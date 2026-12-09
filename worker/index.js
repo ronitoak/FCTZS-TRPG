@@ -946,17 +946,30 @@ async function sendDiscordNotification(content, embed, env, webhookUrl, customUs
   });
 }
 
-// Discord通知の表示名候補だけに用途を絞り、キャラクターのID・名前・画像URLを軽量取得する。
+/**
+ * GET /api/characters の scenario_id 絞り込み。
+ * character_scenarios の character_id だけを Service Role で先行取得する。
+ * 応答が成功でなければ null（絞り込み条件を足さない）。0件は空配列。
+ */
+async function prefetchCharacterIdsByScenario(env, scenarioId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.characterScenarios}?select=character_id&scenario_id=eq.${encodeURIComponent(scenarioId)}`
+  );
+  if (!res.ok) return null;
+  const csData = JSON.parse(text);
+  return csData.map(d => d.character_id);
+}
+
+// Discord通知の表示名候補だけに用途を絞り、キャラクターのID・名前・画像URLを Service Role で軽量取得する。
 async function getCharacterList(env) {
   try {
-    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/${SUPABASE_TABLES.characters}?select=id,name,image_url`, {
-      headers: {
-        apikey: env.SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`
-      }
-    });
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${SUPABASE_TABLES.characters}?select=id,name,image_url`
+    );
     if (res.ok) {
-      const characters = await res.json();
+      const characters = JSON.parse(text);
       return characters && characters.length > 0 ? characters : [];
     }
   } catch (err) {
@@ -2540,17 +2553,9 @@ async function handleGet(request, env, url) {
       }
 
       if (scenarioId) {
-        const csRes = await fetch(`${env.SUPABASE_URL}/rest/v1/${SUPABASE_TABLES.characterScenarios}?select=character_id&scenario_id=eq.${encodeURIComponent(scenarioId)}`, {
-          headers: {
-            apikey: env.SUPABASE_ANON_KEY,
-            Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
-          }
-        });
+        const charIds = await prefetchCharacterIdsByScenario(env, scenarioId);
 
-        if (csRes.ok) {
-          const csData = await csRes.json();
-          const charIds = csData.map(d => d.character_id);
-
+        if (Array.isArray(charIds)) {
           // 該当するキャラクターが一人もいない場合は、空っぽの配列を返して終了
           if (charIds.length === 0) {
              return new Response(JSON.stringify([]), { status: 200, headers: jsonHeaders });

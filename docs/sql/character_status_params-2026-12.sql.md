@@ -4,7 +4,9 @@ Issue #6 / セッションルーム Ticket 1。書き込みポリシーは Issue
 
 Supabase Dashboard の SQL Editor で実行してください（エージェントは DB を直接操作しません）。
 初回のテーブル作成は Worker デプロイ前に適用してください。
-Issue #79 の本番適用は、下のポリシー差し替え（`public_select` の `DROP POLICY` から `owner_delete` の `DROP POLICY` まで）だけです。この文書を更新しただけではデータベースは変わりません。ポリシー差し替えは未適用です。
+Issue #79 の本番適用は、下のポリシー差し替え（`public_select` の `DROP POLICY` から `owner_delete` の `DROP POLICY` まで）だけです。
+
+**ポリシー差し替えは 2026-12-09 に、ユーザーが Supabase Dashboard で適用しました。**
 
 ## 設計
 

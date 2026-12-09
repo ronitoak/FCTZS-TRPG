@@ -4944,6 +4944,11 @@ html.is-stage-float-dragging * {
 .session-room-line-body { color: #e8e8ea; white-space: pre-wrap; word-break: break-word; }
 .session-room-line-cmd,
 .session-room-line-dice { color: #ffe9a8; word-break: break-word; }
+/* v2 の success / failure / critical / fumble。部屋内で既に使っている色へ対応付ける。v1 は単色のまま。 */
+.session-room-line-dice.is-success { color: #a8e6a1; }
+.session-room-line-dice.is-failure { color: #c6c6cc; }
+.session-room-line-dice.is-critical { color: #ffd76a; }
+.session-room-line-dice.is-fumble { color: #ffb3c2; }
 .session-room-line-secret { color: #c6c6cc; font-style: italic; }
 .session-room-line.is-system {
   text-align: center;

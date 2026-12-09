@@ -5,6 +5,7 @@ const test = require("node:test");
 const {
   decide,
   deployWorkflowsForFiles,
+  hasHoldLabel,
   isWorkersBuildsNoise,
   looksLikeProtectionBlock,
   closingIssueNumbers,
@@ -139,6 +140,34 @@ test("fctzs-trpg の 0 秒失敗はノイズにしない", () => {
 
 test("名前が Workers Builds / fctzs でも同じノイズとして扱う", () => {
   assert.equal(decide([gg(), noise({ name: "Workers Builds / fctzs" })], []).merge, true);
+});
+
+test("hold ラベルがある PR は対象外で、ラベルが無ければ従来どおりマージする", () => {
+  assert.equal(hasHoldLabel([{ name: "hold" }]), true);
+  assert.equal(hasHoldLabel([{ name: "HOLD" }]), true);
+  assert.equal(hasHoldLabel([{ name: "  hold  " }]), true);
+  assert.equal(hasHoldLabel(["hold"]), true);
+  assert.equal(hasHoldLabel([{ name: "bug" }, { name: "hold" }]), true);
+  assert.equal(hasHoldLabel([{ name: "holding" }]), false);
+  assert.equal(hasHoldLabel([{ name: "threshold" }]), false);
+  assert.equal(hasHoldLabel([{ name: "enhancement" }]), false);
+  assert.equal(hasHoldLabel([]), false);
+  assert.equal(hasHoldLabel(undefined), false);
+  assert.equal(hasHoldLabel(null), false);
+
+  const unlabeled = decide([gg(), noise()], []);
+  assert.equal(unlabeled.merge, true);
+  assert.deepEqual(unlabeled.blockers, []);
+  const slash = decide([gg(), noise({ name: "Workers Builds / fctzs" })], []);
+  assert.equal(slash.merge, true);
+  assert.equal(
+    decide([gg(), noise({ name: "Workers Builds: fctzs-trpg" })], []).merge,
+    false
+  );
+  assert.equal(
+    decide([gg(), noise({ name: "Workers Builds: fctzs-flutter" })], []).merge,
+    false
+  );
 });
 
 test("マージ後の workflow_dispatch はフロントを常に、API と Flutter は差分だけ", () => {

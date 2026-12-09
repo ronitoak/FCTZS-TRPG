@@ -1,6 +1,6 @@
 # FCTZS-TRPG データベース概要
 
-最終更新: 2026-12-07  
+最終更新: 2026-12-09  
 関連ファイル: [`DB_info.txt`](./DB_info.txt)（列の機械可読一覧）、[`database-optimization.md`](./database-optimization.md)（移行・検証SQL）、[`security-checklist.md`](./security-checklist.md)（RLS/GRANT監査）、[`platform-roadmap.md`](./platform-roadmap.md) / [`api-contract.md`](./api-contract.md)（公開基盤・API正本）、[`junction-read-progress.md`](./junction-read-progress.md)  
 ファイル名: `DB-overview.md`（GitHub Pages / ツール互換のため ASCII 名）
 
@@ -13,7 +13,7 @@
 TRPGコミュニティ向けの会員・キャラクター・シナリオ・卓（ラン）・セッション・募集・コメント・感想を管理するDBです。
 
 - **読み取り**は公開寄り（一覧・詳細の参照）
-- **書き込み**は所有者（`user_id` / Auth）単位のRLS
+- **書き込み**の実効的な認可は Worker。旧中核 14 テーブルの RLS は §9（案A）
 - 卓の参加者の**正**は `run_players` / `run_characters`（Worker が洗替）。`runs` の配列列は非推奨（DROP 候補）
 - シナリオ「気になる」は `scenario_interests`、GM可能・部活外通過は `player_profiles` 上の列で持つ
 
@@ -198,14 +198,33 @@ session_rooms ──┬── session_scenes
 
 ## 9. 権限・RLSの考え方
 
+認可の実効層は Worker のチェック。RLS は二層目（セッションルームの Issue #7 と同じ考え方）。
+
+### 旧中核 14 テーブル（案A、Issue #77）
+
+対象は次の 14 テーブル。セッションルーム系、vote 系、`character_status_params` は RLS 有効済みのため含めない。
+
+`character_attributes` / `character_scenarios` / `character_skills` / `characters` / `comments` / `player_availability` / `player_profiles` / `players` / `posts` / `recruitment_applicants` / `recruitments` / `runs` / `scenarios` / `sessions`
+
+| ポリシー | 内容 |
+|----------|------|
+| `fctzs_<table>_select_anon` | `FOR SELECT TO anon`、`USING (true)` |
+| `fctzs_<table>_all_authenticated` | `FOR ALL TO authenticated`、`USING (true)` `WITH CHECK (true)` |
+
+anon の書き込みポリシーは作らない。Service Role は RLS をバイパスする。
+
+SQL: [`sql/rls-legacy-tables-2026-12.sql.md`](./sql/rls-legacy-tables-2026-12.sql.md)。Supabase Dashboard の SQL Editor でユーザーが実行する。この概要の時点では未適用。Worker のデプロイと SQL 適用の順序は問わない。
+
+残存リスク: anon は 14 テーブルの SELECT が可能なまま（サイトで公開表示しているデータの範囲）。authenticated は全操作が可能なまま（悪用対策は Worker のチェックと案B が担う）。所有者ベースのポリシー、anon SELECT の範囲縮小、列レベルの GRANT は対象外。
+
+Discord 通知の `getCharacterList` は `characters` の `id`・`name`・`image_url` を Service Role で読む。失敗時は空配列。`GET /api/characters` の `scenario_id` 絞り込みは `character_scenarios` の先行取得だけを Service Role で行う。0件なら `[]`。キャラクター本体の取得を含む、それ以外の通常読み書きは `sbFetch` のまま。
+
 | 操作 | 方針 |
 |------|------|
-| SELECT | 主要業務テーブルは公開SELECT（一覧閲覧） |
-| INSERT/UPDATE/DELETE | 所有者のみ。親テーブルは `user_id = auth.uid()`、子は親行の所有者を `EXISTS` で確認 |
 | Discord / 内部同期 | Worker の Service Role。利用者JWTとは分離 |
 | junction | SELECTは公開。DMLは authenticated（trigger経由含む） |
 
-ポリシー名は `fctzs_*` プレフィックス。詳細SQLは `database-optimization.md` Phase C。
+ポリシー名は `fctzs_*` プレフィックス。
 
 ---
 

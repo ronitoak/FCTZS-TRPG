@@ -104,15 +104,24 @@
   async function postChat(roomId, {
     body,
     senderCharacterId = null,
-    speakerLabel = null
+    speakerLabel = null,
+    visibility = "all",
+    visibleToPlayerIds = []
   }) {
-    return Utils.apiPost("session-messages", {
+    const payload = {
       room_id: roomId,
       kind: "chat",
       body,
       sender_character_id: senderCharacterId,
-      speaker_label: speakerLabel
-    });
+      speaker_label: speakerLabel,
+      visibility: visibility === "gm" || visibility === "selected" ? visibility : "all"
+    };
+    if (payload.visibility === "selected") {
+      payload.visible_to_player_ids = Array.isArray(visibleToPlayerIds)
+        ? visibleToPlayerIds.map((id) => String(id)).filter(Boolean)
+        : [];
+    }
+    return Utils.apiPost("session-messages", payload);
   }
 
   async function postDocument(roomId, {

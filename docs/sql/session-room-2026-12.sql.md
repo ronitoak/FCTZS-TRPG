@@ -5,6 +5,8 @@
 
 既にこのスキーマを適用済みのデータベースへ秘匿の公開範囲（Issue #44）を足すときは、このファイルを再実行せず [`session-dice-visibility-2026-12.sql.md`](./session-dice-visibility-2026-12.sql.md) を実行してください。そちらの SQL も、この文書を書いた時点では本番に未適用です。
 
+通常文の秘匿（Issue #73、`secret_chat`）を既適用のデータベースへ足すときは、このファイルを再実行せず [`session-secret-chat-2026-12.sql.md`](./session-secret-chat-2026-12.sql.md) を実行してください。そちらの SQL も、この文書を書いた時点では本番に未適用です。
+
 > Issue #7 初版 SQL を既に適用済みの場合は、下の「A. 破壊的マイグレーション」を実行してから「B. 決定版スキーマ」を実行してください。  
 > 部屋 UI（#9）未公開のため、既存ルームデータの破棄を許容します。Staging でデータが無い場合も同じ手順で問題ありません。
 
@@ -14,8 +16,8 @@
 |----------|------|
 | `session_rooms` | 卓（`runs`）と 1:1。`status` open/closed・`last_seq`・現在シーン |
 | `session_scenes` | 名前・`image_key`（R2）・並び |
-| `session_messages` | chat / dice / secret_dice / system / document。秘匿結果・資料本文は別表 |
-| `session_message_secrets` | 秘匿ダイス結果（jsonb）。SELECT は GM・振った本人・開示先（`can_view_session_message_secret`）。Realtime 非掲載。既存 DB への列追加は [`session-dice-visibility-2026-12.sql.md`](./session-dice-visibility-2026-12.sql.md) |
+| `session_messages` | chat / secret_chat / dice / secret_dice / system / document。秘匿の本文・結果と資料本文は別表。secret_chat の公開行に本文は置かない |
+| `session_message_secrets` | 秘匿ダイス結果（jsonb）と秘匿発言の本文（`body`）。SELECT は GM・振った本人・開示先（`can_view_session_message_secret`。種別で分けない）。Realtime 非掲載。既存 DB への公開範囲は [`session-dice-visibility-2026-12.sql.md`](./session-dice-visibility-2026-12.sql.md)、本文列と `secret_chat` は [`session-secret-chat-2026-12.sql.md`](./session-secret-chat-2026-12.sql.md) |
 | `session_message_documents` | 資料 title/body。参加者 SELECT。Realtime 非掲載 |
 | `session_room_statuses` | ステータス行スナップショット（label/value/max_value）。シートへ書き戻さない |
 
@@ -231,7 +233,7 @@ CREATE TABLE IF NOT EXISTS public.session_messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
   seq bigint NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('chat', 'dice', 'secret_dice', 'system', 'document')),
+  kind text NOT NULL CHECK (kind IN ('chat', 'secret_chat', 'dice', 'secret_dice', 'system', 'document')),
   body text NULL,
   sender_player_id text NULL,
   sender_character_id text NULL REFERENCES public.characters (id) ON DELETE SET NULL,
@@ -249,6 +251,9 @@ CREATE TABLE IF NOT EXISTS public.session_messages (
   ),
   CONSTRAINT session_messages_secret_result_null_check CHECK (
     kind <> 'secret_dice' OR dice_result IS NULL
+  ),
+  CONSTRAINT session_messages_secret_chat_body_null_check CHECK (
+    kind <> 'secret_chat' OR body IS NULL
   )
 );
 
@@ -261,10 +266,22 @@ CREATE INDEX IF NOT EXISTS session_messages_room_kind_seq_idx
 CREATE TABLE IF NOT EXISTS public.session_message_secrets (
   message_id uuid PRIMARY KEY REFERENCES public.session_messages (id) ON DELETE CASCADE,
   room_id uuid NOT NULL REFERENCES public.session_rooms (id) ON DELETE CASCADE,
-  dice_result jsonb NOT NULL,
+  dice_result jsonb NULL,
+  body text NULL,
   visibility text NOT NULL DEFAULT 'gm' CHECK (visibility IN ('gm', 'selected')),
   visible_to_player_ids text[] NOT NULL DEFAULT '{}',
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT session_message_secrets_payload_check CHECK (
+    (
+      dice_result IS NOT NULL
+      AND body IS NULL
+    )
+    OR (
+      dice_result IS NULL
+      AND body IS NOT NULL
+      AND char_length(trim(body)) BETWEEN 1 AND 2000
+    )
+  )
 );
 
 CREATE INDEX IF NOT EXISTS session_message_secrets_room_idx

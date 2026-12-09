@@ -7,7 +7,7 @@
 
 "use strict";
 
-const MESSAGE_KINDS = Object.freeze(["chat", "dice", "secret_dice", "system", "document"]);
+const MESSAGE_KINDS = Object.freeze(["chat", "secret_chat", "dice", "secret_dice", "system", "document"]);
 const ROOM_STATUSES = Object.freeze(["open", "closed"]);
 const DEFAULT_SCENE_NAME = "本編";
 const CHAT_BODY_MAX = 2000;
@@ -325,8 +325,10 @@ function isAddToBoardFlag(value) {
 
 /** ダイス公開範囲。'all' は secrets に置かず kind='dice' で返す。 */
 const DICE_VISIBILITIES = Object.freeze(["all", "gm", "selected"]);
-/** 範囲外の応答からキーごと落とす秘匿フィールド。 */
+/** 範囲外の secret_dice 応答からキーごと落とすフィールド。 */
 const SECRET_RESPONSE_KEYS = Object.freeze(["dice_result", "visibility", "visible_to_player_ids"]);
+/** 範囲外の secret_chat 応答からキーごと落とすフィールド。本文もここに含む。 */
+const SECRET_CHAT_RESPONSE_KEYS = Object.freeze(["body", "visibility", "visible_to_player_ids"]);
 
 /**
  * 卓の参加者 ID（GM + run_players）。開示先の検証に使う。
@@ -431,15 +433,17 @@ function normalizeSecretRecord(secret) {
     };
   }
   const visibility = secret.visibility === "selected" ? "selected" : "gm";
+  const body = typeof secret.body === "string" ? secret.body : null;
   return {
     dice_result: Object.prototype.hasOwnProperty.call(secret, "dice_result") ? secret.dice_result : null,
     visibility,
-    visible_to_player_ids: normalizeIdList(secret.visible_to_player_ids)
+    visible_to_player_ids: normalizeIdList(secret.visible_to_player_ids),
+    body
   };
 }
 
 /**
- * secret_dice の結果を見られるか。
+ * secret_dice / secret_chat を見られるか。RLS の can_view_session_message_secret と同じ条件。
  * GM は卓の全ロール、振った本人は常時、selected の開示先だけ。
  * 'gm' は振った人が GM なら GM のみ、PL なら GM＋本人。
  * 部屋が closed でも同じ（終了後に公開範囲を広げない）。
@@ -461,7 +465,11 @@ function canViewSecretDice(message, secret, viewer) {
  * 公開メッセージ行をビューア向けに正規化する。
  * - secret_dice: 見られる人にだけ dice_result / visibility / visible_to_player_ids を載せる。
  *   範囲外はそれらのキー自体を付けない。
+ * - secret_chat: 見られる人にだけ body / visibility / visible_to_player_ids を載せる。
+ *   範囲外は body キー自体を付けない。公開行の body は使わない。
+ *   部屋が closed でも同じ（この関数は部屋状態を見ない）。
  * - dice（全員）: メッセージ本体の dice_result。
+ * - chat（全員）: メッセージ本体の body。
  * - document: title のみ（body は専用取得）
  * - system: 呼び出し側で除外するのが正（進行中）。present 自体は整形のみ
  * viewer は boolean（旧 isGm）または { isGm, playerId }。
@@ -489,6 +497,21 @@ function presentMessageForViewer(message, secretResult, viewer, documentTitle = 
       base.dice_result = record.dice_result;
       base.visibility = record.visibility;
       base.visible_to_player_ids = record.visible_to_player_ids.slice();
+    }
+    return base;
+  }
+
+  if (kind === "secret_chat") {
+    // 公開行に本文が残っていても応答へ載せない。本文は secrets 側だけ。
+    delete base.body;
+    const record = normalizeSecretRecord(secretResult);
+    if (record && canViewSecretDice(message, record, viewer)) {
+      const text = record.body != null ? String(record.body) : "";
+      if (text) {
+        base.body = text;
+        base.visibility = record.visibility;
+        base.visible_to_player_ids = record.visible_to_player_ids.slice();
+      }
     }
     return base;
   }
@@ -543,8 +566,9 @@ function findSecretLeaksInPayload(value, path = "") {
   if (typeof value !== "object") return leaks;
 
   const kind = value.kind != null ? String(value.kind) : "";
-  if (kind === "secret_dice") {
-    for (const key of SECRET_RESPONSE_KEYS) {
+  const leakKeys = secretLeakKeysForKind(kind);
+  if (leakKeys) {
+    for (const key of leakKeys) {
       if (Object.prototype.hasOwnProperty.call(value, key)) {
         leaks.push(path ? `${path}.${key}` : key);
       }
@@ -552,7 +576,7 @@ function findSecretLeaksInPayload(value, path = "") {
   }
 
   for (const [key, child] of Object.entries(value)) {
-    if (kind === "secret_dice" && SECRET_RESPONSE_KEYS.includes(key)) continue;
+    if (leakKeys && leakKeys.includes(key)) continue;
     const childPath = path ? `${path}.${key}` : key;
     leaks.push(...findSecretLeaksInPayload(child, childPath));
   }
@@ -569,16 +593,24 @@ function findSecretLeaksForViewer(messages, secretsByMessageId, viewer) {
     : new Map(Object.entries(secretsByMessageId || {}));
   const leaks = [];
   for (const message of Array.isArray(messages) ? messages : []) {
-    if (!message || String(message.kind) !== "secret_dice") continue;
+    const leakKeys = secretLeakKeysForKind(message ? String(message.kind) : "");
+    if (!leakKeys) continue;
     const secret = secretMap.get(String(message.id));
     if (canViewSecretDice(message, secret, viewer)) continue;
-    for (const key of SECRET_RESPONSE_KEYS) {
+    for (const key of leakKeys) {
       if (Object.prototype.hasOwnProperty.call(message, key)) {
         leaks.push(`${message.id}.${key}`);
       }
     }
   }
   return leaks;
+}
+
+/** secret_dice / secret_chat の範囲外応答で残してはいけないキー。それ以外は null。 */
+function secretLeakKeysForKind(kind) {
+  if (kind === "secret_dice") return SECRET_RESPONSE_KEYS;
+  if (kind === "secret_chat") return SECRET_CHAT_RESPONSE_KEYS;
+  return null;
 }
 
 function normalizeStatusRows(rows) {
@@ -779,6 +811,7 @@ module.exports = {
   isAddToBoardFlag,
   DICE_VISIBILITIES,
   SECRET_RESPONSE_KEYS,
+  SECRET_CHAT_RESPONSE_KEYS,
   participantIdsForRun,
   normalizeDiceVisibility,
   normalizeViewer,

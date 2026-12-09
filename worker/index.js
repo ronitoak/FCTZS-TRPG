@@ -3278,15 +3278,15 @@ async function handleGet(request, env, url) {
       });
       if (messagesResult.error) return sessionRoomError(messagesResult.error);
       // 秘匿は GM 限定ではなく、GM・振った本人・開示先にマージする。Realtime は secrets を配信しない。
-      const secretIds = messagesResult.messages
-        .filter((row) => String(row.kind) === "secret_dice")
-        .map((row) => row.id);
-      const secrets = await SessionRoomApi.fetchSecretsForMessages(
+      // secret_chat の本文列は、その行があるときだけ読む。無い部屋は secret_dice と同じ select。
+      const loadedSecrets = await SessionRoomApi.loadSecretsForMessages(
         sbServiceFetch,
         env,
         tables,
-        secretIds
+        messagesResult.messages
       );
+      if (loadedSecrets.error) return sessionRoomError(loadedSecrets.error);
+      const secrets = loadedSecrets.secrets;
       const documentIds = messagesResult.messages
         .filter((row) => String(row.kind) === "document")
         .map((row) => row.id);
@@ -4137,23 +4137,21 @@ async function handlePost(request, env, ctx, url) {
         }, 201);
       }
 
-      const chatCheck = SessionRoom.assertChatPayload(body?.body);
-      if (!chatCheck.ok) return jsonErr(chatCheck.error, 400);
-      const messageInsert = await SessionRoomApi.insertMessage(sbServiceFetch, env, tables, {
-        room_id: gate.room.id,
-        kind: "chat",
-        sender_player_id: linked.playerId,
-        sender_character_id: senderCharacterId,
-        speaker_label: speakerLabel,
-        body: chatCheck.body,
-        dice_command: null,
-        dice_result: null,
-        system_scene_id: null
+      // 資料は公開範囲の対象外。通常文だけ visibility を見る（全員以外は secret_chat）。
+      const posted = await SessionRoomApi.postChatMessage(sbServiceFetch, env, tables, {
+        room: gate.room,
+        run: gate.run,
+        role: gate.role,
+        playerId: linked.playerId,
+        body: body?.body,
+        visibility: body?.visibility,
+        visibleToPlayerIds: body?.visible_to_player_ids,
+        participantIds: SessionRoom.participantIdsForRun(gate.run, gate.memberIds),
+        senderCharacterId,
+        speakerLabel
       });
-      if (messageInsert.error) return sessionRoomError(messageInsert.error);
-      return jsonOk({
-        message: SessionRoom.presentMessageForViewer(messageInsert.message, null, gate.isGm)
-      }, 201);
+      if (posted.error) return sessionRoomError(posted.error);
+      return jsonOk({ message: posted.message }, 201);
     }
 
     // Cloudflare R2 画像アップロード

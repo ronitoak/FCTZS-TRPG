@@ -871,7 +871,7 @@
     const speaker = resolveSpeakerPayload();
     const isDice = SessionRoomChat.looksLikeDiceCommand(text);
     const visibilityChoice = readDiceVisibility();
-    if (isDice && visibilityChoice.visibility === "selected" && visibilityChoice.visibleToPlayerIds.length < 1) {
+    if (visibilityChoice.visibility === "selected" && visibilityChoice.visibleToPlayerIds.length < 1) {
       Utils.showToast("公開する参加者を1人以上選んでください", "error");
       return;
     }
@@ -889,6 +889,8 @@
       } else {
         await SessionRoomApi.postChat(state.roomId, {
           body: text,
+          visibility: visibilityChoice.visibility,
+          visibleToPlayerIds: visibilityChoice.visibleToPlayerIds,
           senderCharacterId: speaker.senderCharacterId,
           speakerLabel: speaker.speakerLabel
         });

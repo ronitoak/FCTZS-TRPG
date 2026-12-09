@@ -941,7 +941,7 @@ test("Issue #67: 投稿は v2 を保存し、null はチャット、未解決と
   const chatRoom = bcdiceRoomSb();
   const chat = await SessionRoomApi.postDiceRoll(chatRoom.sb, {}, BCDICE_TABLES, bcdicePostBase({
     command: "CCB<=50",
-    visibility: "gm"
+    visibility: "all"
   }));
   assert.equal(chat.kind, "chat");
   assert.equal(chat.message.kind, "chat");
@@ -987,6 +987,94 @@ test("Issue #67: 投稿は v2 を保存し、null はチャット、未解決と
   assert.equal(thrown.error.status, 400);
   assert.equal(thrown.error.reason, BCDICE.BCDICE_ERROR);
   assert.equal(throwRoom.calls.some((call) => call.method === "POST"), false);
+});
+
+test("Issue #73: BCDice が受理しない文は、gm / selected なら secret_chat。全員は公開 chat", async () => {
+  const gmRoom = bcdiceRoomSb();
+  const gmOnly = await SessionRoomApi.postDiceRoll(gmRoom.sb, {}, BCDICE_TABLES, bcdicePostBase({
+    command: "CCB<=50",
+    visibility: "gm",
+    speakerLabel: "探索者",
+    senderCharacterId: "c1"
+  }));
+  assert.equal(gmOnly.error, undefined);
+  assert.equal(gmOnly.kind, "secret_chat");
+  assert.equal(gmOnly.dice_result, null);
+  assert.equal(gmOnly.message.kind, "secret_chat");
+  assert.equal(gmOnly.message.body, "CCB<=50");
+  assert.equal(gmOnly.message.speaker_label, "探索者");
+  const gmRow = gmRoom.calls.find((call) => call.method === "POST" && call.path.includes("session_messages")).body[0];
+  assert.equal(gmRow.kind, "secret_chat");
+  assert.equal(gmRow.body, null);
+  assert.equal(gmRow.dice_command, null);
+  assert.equal(gmRow.dice_result, null);
+  const gmSecret = gmRoom.calls.find((call) => call.path.includes("session_message_secrets")).body[0];
+  assert.equal(gmSecret.body, "CCB<=50");
+  assert.equal(gmSecret.visibility, "gm");
+  assert.deepEqual(gmSecret.visible_to_player_ids, []);
+  assert.equal(Object.prototype.hasOwnProperty.call(gmSecret, "dice_result"), false);
+
+  const selectedRoom = bcdiceRoomSb();
+  const selected = await SessionRoomApi.postDiceRoll(selectedRoom.sb, {}, BCDICE_TABLES, bcdicePostBase({
+    command: "CCP<=40",
+    visibility: "selected",
+    visibleToPlayerIds: ["p-a"]
+  }));
+  assert.equal(selected.kind, "secret_chat");
+  assert.equal(selected.message.body, "CCP<=40");
+  assert.deepEqual(selected.message.visible_to_player_ids, ["p-a"]);
+  const selectedRow = selectedRoom.calls.find((call) => call.method === "POST" && call.path.includes("session_messages")).body[0];
+  assert.equal(selectedRow.kind, "secret_chat");
+  assert.equal(selectedRow.body, null);
+  const selectedSecret = selectedRoom.calls.find((call) => call.path.includes("session_message_secrets")).body[0];
+  assert.equal(selectedSecret.body, "CCP<=40");
+  assert.equal(selectedSecret.visibility, "selected");
+  assert.deepEqual(selectedSecret.visible_to_player_ids, ["p-a"]);
+  const outsider = SR.presentMessageForViewer(
+    {
+      id: "m-bcdice",
+      kind: "secret_chat",
+      body: null,
+      sender_player_id: "p-pl",
+      speaker_label: "PL"
+    },
+    selectedSecret,
+    { isGm: false, playerId: "p-b" }
+  );
+  assert.equal(outsider.kind, "secret_chat");
+  assert.equal(Object.prototype.hasOwnProperty.call(outsider, "body"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(outsider, "visibility"), false);
+
+  const publicRoom = bcdiceRoomSb();
+  const everyone = await SessionRoomApi.postDiceRoll(publicRoom.sb, {}, BCDICE_TABLES, bcdicePostBase({
+    command: "CCB<=50",
+    visibility: "all"
+  }));
+  assert.equal(everyone.kind, "chat");
+  assert.equal(everyone.message.body, "CCB<=50");
+  const publicRow = publicRoom.calls.find((call) => call.method === "POST" && call.path.includes("session_messages")).body[0];
+  assert.equal(publicRow.kind, "chat");
+  assert.equal(publicRow.body, "CCB<=50");
+  assert.equal(publicRoom.calls.some((call) => call.path.includes("session_message_secrets")), false);
+
+  const legacyRoom = bcdiceRoomSb();
+  const legacyMiss = await SessionRoomApi.postDiceRoll(legacyRoom.sb, { DICE_ENGINE: "legacy" }, BCDICE_TABLES, bcdicePostBase({
+    command: "1D100<=60",
+    visibility: "gm"
+  }));
+  assert.equal(legacyMiss.error.status, 400);
+  assert.equal(legacyMiss.error.reason, SD.DICE_ERROR.PARSE_ERROR);
+  assert.equal(legacyRoom.calls.some((call) => call.method === "POST"), false);
+
+  const legacyRollRoom = bcdiceRoomSb();
+  const legacyRoll = await SessionRoomApi.postDiceRoll(legacyRollRoom.sb, { DICE_ENGINE: "legacy" }, BCDICE_TABLES, bcdicePostBase({
+    command: "CCB<=50",
+    visibility: "gm"
+  }));
+  assert.equal(legacyRoll.kind, "secret_dice");
+  const legacySecret = legacyRollRoom.calls.find((call) => call.path.includes("session_message_secrets")).body[0];
+  assert.equal(Object.prototype.hasOwnProperty.call(legacySecret, "body"), false);
+  assert.equal(legacySecret.dice_result.command_kind, "CCB");
 });
 
 test("Issue #67: 秘匿3態は公開範囲だけで決まり、見えない相手に dice_result が無い", async () => {

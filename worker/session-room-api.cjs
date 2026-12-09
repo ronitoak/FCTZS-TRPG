@@ -158,7 +158,8 @@ function diceCommandError(result) {
 }
 
 /**
- * BCDice 経路。null は通常チャットとして保存する（秘匿にはしない）。
+ * BCDice 経路。コマンドとして成立しない文は、公開範囲が全員なら通常チャット。
+ * gm / selected のときは postChatMessage と同じ secret_chat として保存する。
  * 例外・未解決プレースホルダ・版不明は行を作らず 400。
  */
 async function postDiceRollBcdice(sbServiceFetch, env, tables, {
@@ -169,6 +170,7 @@ async function postDiceRollBcdice(sbServiceFetch, env, tables, {
   rawCommand,
   isSecret,
   normalized,
+  participantIds,
   senderCharacterId,
   speakerLabel
 }) {
@@ -198,6 +200,26 @@ async function postDiceRollBcdice(sbServiceFetch, env, tables, {
         reason: SD.DICE_ERROR.PARSE_ERROR,
         message: chatCheck.error
       });
+    }
+    if (isSecret) {
+      const posted = await postChatMessage(sbServiceFetch, env, tables, {
+        room,
+        run,
+        role,
+        playerId,
+        body: chatCheck.body,
+        visibility: normalized.visibility,
+        visibleToPlayerIds: normalized.visibleToPlayerIds,
+        participantIds,
+        senderCharacterId,
+        speakerLabel
+      });
+      if (posted.error) return posted;
+      return {
+        message: posted.message,
+        dice_result: null,
+        kind: posted.kind
+      };
     }
     const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
       room_id: room.id,
@@ -329,6 +351,7 @@ async function postDiceRoll(sbServiceFetch, env, tables, {
       rawCommand,
       isSecret,
       normalized,
+      participantIds: participants,
       senderCharacterId,
       speakerLabel
     });

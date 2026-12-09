@@ -174,7 +174,7 @@ Web 実装: [`js/home.js`](../js/home.js) の `resolvePlayerLinkBanner`。
 
 ## セッションルーム（Issue #7 / #19）
 
-SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。既適用の DB へ公開範囲を足す差分は [`sql/session-dice-visibility-2026-12.sql.md`](./sql/session-dice-visibility-2026-12.sql.md)、通常文の秘匿（`secret_chat`）は [`sql/session-secret-chat-2026-12.sql.md`](./sql/session-secret-chat-2026-12.sql.md)（いずれも本番未適用。デプロイ前に Dashboard で実行）。未適用でも既存の部屋機能は動き、`secret_chat` の投稿と、その行を含む取得だけが失敗し得る。  
+SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。既適用の DB へ公開範囲を足す差分は [`sql/session-dice-visibility-2026-12.sql.md`](./sql/session-dice-visibility-2026-12.sql.md)（本番未適用。デプロイ前に Dashboard で実行）。通常文の秘匿（`secret_chat`）は [`sql/session-secret-chat-2026-12.sql.md`](./sql/session-secret-chat-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。未適用でも既存の部屋機能は動き、`secret_chat` の投稿と、その行を含む取得だけが失敗し得る。  
 同期の配信は Supabase Realtime（自作 WS / Durable Objects なし）。書込は Worker（Service Role）経由。クライアント直 INSERT は RLS で不可。  
 命名・権限は決定版定義（`issue-7-spec.md`）に統一。
 

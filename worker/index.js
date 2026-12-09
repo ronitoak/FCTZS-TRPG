@@ -17,6 +17,7 @@ import {
 } from "./discord-run-channel.cjs";
 import SessionRoom from "./session-room.cjs";
 import SessionRoomApi from "./session-room-api.cjs";
+import { filterRequiredRejection } from "./postgrest-filter-guard.cjs";
 
 // worker/worker.js は実エントリではなく、このファイルをデプロイ対象として扱う。
 // URLやテーブル名の散在は変更漏れを生むため、外部契約に関わる固定値をここへ集約する。
@@ -5513,6 +5514,9 @@ async function handlePatch(request, env, ctx, url) {
     const resource = url.pathname.replace("/api/", "");
     // ① ホワイトリストに合致する汎用PATCH処理
     if (PATCH_ALLOWED_RESOURCES.includes(resource)) {
+      // フィルタ無しの汎用更新は全行へ届く。PostgREST へ送る前に拒否する（Issue #81）。
+      const rejection = filterRequiredRejection(url.search);
+      if (rejection) return jsonErr(rejection.error, rejection.status);
       try {
         const body = await request.json();
         const { res, text } = await sbFetch(env, request, `/rest/v1/${resource}${url.search}`, {
@@ -5859,6 +5863,9 @@ async function handleDelete(request, env, url) {
 
     const resource = url.pathname.replace("/api/", "");
     if (DELETE_ALLOWED_RESOURCES.includes(resource)) {
+      // フィルタ無しの汎用削除は全行へ届く。PostgREST へ送る前に拒否する（Issue #81）。
+      const rejection = filterRequiredRejection(url.search);
+      if (rejection) return jsonErr(rejection.error, rejection.status);
       try {
         const { res, text } = await sbFetch(env, request, `/rest/v1/${resource}${url.search}`, { method: "DELETE" });
         if (!res.ok) return jsonErr(`${resource} delete failed`, res.status, { detail: text });

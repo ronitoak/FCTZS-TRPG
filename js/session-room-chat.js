@@ -49,10 +49,16 @@
     const raw = String(text || "").trim();
     if (!raw) return false;
     const body = raw.split(/\s*【/)[0].trim();
-    if (/^CC[BP]?\s*<=/i.test(body)) return true;
-    if (/^\d*d\d/i.test(body)) return true;
+    if (!body) return false;
+    // ダイス記法。S 接頭辞付きもサーバーへ渡し、秘匿かどうかは公開範囲だけで決める。
+    if (/^s?\d*d\d/i.test(body)) return true;
     if (/^\{[^}]+\}/.test(body) && /d/i.test(body)) return true;
     if (/^\(/.test(body) && /d/i.test(body)) return true;
+    // BCDice の CoC コマンドと choice。受理しない CCB / CCP はサーバーが通常発言にする。
+    if (/^s?choice\s*\[/i.test(body)) return true;
+    if (/^s?cc(?:b|p)?\b/i.test(body)) return true;
+    if (/^s?(?:cbrb?|resb?|far|bmr|bms|fcl|fcm|ph|ma)\b/i.test(body)) return true;
+    if (/^s?c\(/i.test(body)) return true;
     return false;
   }
 
@@ -89,8 +95,25 @@
     return ` 【${text}】`;
   }
 
+  /**
+   * v2 は四フラグだけを色クラスにする。critical / fumble を success / failure より優先する。
+   * v1（coc_check / generic）は色を付けない。
+   */
+  function diceResultToneClass(diceResult) {
+    if (!diceResult || Number(diceResult.version) !== 2) return "";
+    if (diceResult.critical === true) return " is-critical";
+    if (diceResult.fumble === true) return " is-fumble";
+    if (diceResult.success === true) return " is-success";
+    if (diceResult.failure === true) return " is-failure";
+    return "";
+  }
+
   function formatDiceResult(diceResult) {
     if (!diceResult || typeof diceResult !== "object") return "";
+    // v2 は BCDice の text をそのまま出す。thresholds のチップは出さない。
+    if (Number(diceResult.version) === 2) {
+      return diceResult.text != null ? String(diceResult.text) : "";
+    }
     if (diceResult.type === "coc_check") {
       const outcome = OUTCOME_JA[diceResult.outcome] || String(diceResult.outcome || "");
       const label = formatDiceLabel(diceResult.label);
@@ -175,12 +198,14 @@
       if (kind === "secret_dice") {
         // 結果の有無は API が可視ルールで決める。GM 以外（本人・開示先）にも出る。
         if (message.dice_result) {
-          resultHtml = `<div class="session-room-line-dice">${Utils.escapeHtml(formatDiceResult(message.dice_result))}</div>`;
+          const tone = diceResultToneClass(message.dice_result);
+          resultHtml = `<div class="session-room-line-dice${tone}">${Utils.escapeHtml(formatDiceResult(message.dice_result))}</div>`;
         } else {
           resultHtml = `<div class="session-room-line-secret">秘匿</div>`;
         }
       } else if (message.dice_result) {
-        resultHtml = `<div class="session-room-line-dice">${Utils.escapeHtml(formatDiceResult(message.dice_result))}</div>`;
+        const tone = diceResultToneClass(message.dice_result);
+        resultHtml = `<div class="session-room-line-dice${tone}">${Utils.escapeHtml(formatDiceResult(message.dice_result))}</div>`;
       }
       return `<div class="session-room-line${mine ? " is-mine" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
         <div class="session-room-line-meta">
@@ -373,6 +398,7 @@
     OUTCOME_JA,
     assertDocumentCompose,
     looksLikeDiceCommand,
+    diceResultToneClass,
     formatDiceResult,
     formatMessageTime,
     messageDayKey,

@@ -8,6 +8,7 @@
 
 const SR = require("./session-room.cjs");
 const SD = require("./session-dice.cjs");
+const BCDICE = require("./session-dice-bcdice.cjs");
 const CharacterStatusParams = require("../js/character_status_params.js");
 
 function parseRows(text) {
@@ -145,11 +146,136 @@ async function resolveEditionForRun(sbServiceFetch, env, tables, {
   };
 }
 
+function diceCommandError(result) {
+  return {
+    error: {
+      status: 400,
+      message: result?.message || "Dice command error",
+      detail: result?.reason,
+      reason: result?.reason
+    }
+  };
+}
+
+/**
+ * BCDice 経路。null は通常チャットとして保存する（秘匿にはしない）。
+ * 例外・未解決プレースホルダ・版不明は行を作らず 400。
+ */
+async function postDiceRollBcdice(sbServiceFetch, env, tables, {
+  room,
+  run,
+  role,
+  playerId,
+  rawCommand,
+  isSecret,
+  normalized,
+  senderCharacterId,
+  speakerLabel
+}) {
+  const ctx = await loadPlaceholderContext(sbServiceFetch, env, tables, {
+    roomId: room.id,
+    characterId: senderCharacterId
+  });
+  const prepared = BCDICE.prepareBcdiceCommand(rawCommand, {
+    placeholderMap: ctx.placeholderMap,
+    hasCharacter: ctx.hasCharacter
+  });
+  if (!prepared.ok) return diceCommandError(prepared);
+
+  const editionResult = await resolveEditionForRun(sbServiceFetch, env, tables, {
+    run,
+    characterSystem: ctx.characterSystem
+  });
+  if (!editionResult.ok) return diceCommandError(editionResult);
+
+  const evaluated = BCDICE.evaluateBcdiceCommand(editionResult.edition, prepared.expression);
+  if (!evaluated.ok) return diceCommandError(evaluated);
+
+  if (evaluated.kind === "chat") {
+    const chatCheck = SR.assertChatPayload(rawCommand);
+    if (!chatCheck.ok) {
+      return diceCommandError({
+        reason: SD.DICE_ERROR.PARSE_ERROR,
+        message: chatCheck.error
+      });
+    }
+    const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+      room_id: room.id,
+      kind: "chat",
+      body: chatCheck.body,
+      sender_player_id: playerId,
+      sender_character_id: senderCharacterId,
+      speaker_label: speakerLabel,
+      dice_command: null,
+      dice_result: null,
+      system_scene_id: null
+    });
+    if (messageInsert.error) return messageInsert;
+    return {
+      message: SR.presentMessageForViewer(
+        messageInsert.message,
+        null,
+        { isGm: role === "gm", playerId }
+      ),
+      dice_result: null,
+      kind: "chat"
+    };
+  }
+
+  const kind = isSecret ? "secret_dice" : "dice";
+  const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+    room_id: room.id,
+    kind,
+    body: null,
+    sender_player_id: playerId,
+    sender_character_id: senderCharacterId,
+    speaker_label: speakerLabel,
+    dice_command: rawCommand,
+    dice_result: isSecret ? null : evaluated.dice_result,
+    system_scene_id: null
+  });
+  if (messageInsert.error) return messageInsert;
+
+  const secretRecord = isSecret
+    ? {
+      dice_result: evaluated.dice_result,
+      visibility: normalized.visibility,
+      visible_to_player_ids: normalized.visibleToPlayerIds
+    }
+    : null;
+
+  if (isSecret) {
+    const secretInsert = await insertSecret(
+      sbServiceFetch,
+      env,
+      tables,
+      messageInsert.message.id,
+      room.id,
+      secretRecord
+    );
+    if (secretInsert.error) {
+      await deleteMessage(sbServiceFetch, env, tables, messageInsert.message.id);
+      return { error: secretInsert.error };
+    }
+  }
+
+  return {
+    message: SR.presentMessageForViewer(
+      messageInsert.message,
+      secretRecord,
+      { isGm: role === "gm", playerId }
+    ),
+    dice_result: evaluated.dice_result,
+    kind
+  };
+}
+
 /**
  * ダイスロール投稿。エラー時はメッセージ行を作らない。
  * visibility が gm / selected のときは messages(dice_result=NULL) + secrets を対で作り、
  * secrets 失敗時は messages を削除する。all は kind=dice で結果をメッセージに載せる。
  * PL が gm / selected を指定しても 403 にはしない。
+ * DICE_ENGINE=legacy のときだけ従来の独自実装。それ以外は BCDice。
  */
 async function postDiceRoll(sbServiceFetch, env, tables, {
   room,
@@ -194,6 +320,19 @@ async function postDiceRoll(sbServiceFetch, env, tables, {
   const isSecret = normalized.visibility !== "all";
 
   const rawCommand = command != null ? String(command) : "";
+  if (BCDICE.diceEngineFromEnv(env) !== BCDICE.LEGACY_ENGINE) {
+    return postDiceRollBcdice(sbServiceFetch, env, tables, {
+      room,
+      run,
+      role,
+      playerId,
+      rawCommand,
+      isSecret,
+      normalized,
+      senderCharacterId,
+      speakerLabel
+    });
+  }
   const parsed = SD.parseDiceCommand(rawCommand);
   if (!parsed.ok) {
     return {

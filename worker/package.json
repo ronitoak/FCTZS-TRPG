@@ -11,6 +11,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "bcdice": "^4.10.0",
     "tweetnacl": "^1.0.3"
   }
 }

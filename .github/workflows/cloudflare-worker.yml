@@ -42,6 +42,11 @@ jobs:
           fi
           echo "Cloudflare Secrets は設定済みです（値は表示しません）"
 
+      # bcdice は node_modules をコミットしていない。checkout 直後は解決できない。
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm ci
+
       # リポジトリルートから。main は worker/wrangler.toml 基準で worker/index.js。
       - name: Publish API Worker
         uses: cloudflare/wrangler-action@v3

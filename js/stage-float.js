@@ -374,6 +374,197 @@
     };
   }
 
+  /**
+   * パネル矩形をステージ内に収める。幅と高さの比は維持し、はみ出す軸は縮める。
+   */
+  function fitPanelBox(box, stage) {
+    const stageW = Math.max(0, Number(stage?.width) || 0);
+    const stageH = Math.max(0, Number(stage?.height) || 0);
+    let width = Number(box?.width);
+    let height = Number(box?.height);
+    let x = Number(box?.x);
+    let y = Number(box?.y);
+    if (!Number.isFinite(width) || width < 0) width = 0;
+    if (!Number.isFinite(height) || height < 0) height = 0;
+    if (!Number.isFinite(x)) x = 0;
+    if (!Number.isFinite(y)) y = 0;
+    if (stageW <= 0 || stageH <= 0) return { x: 0, y: 0, width: 0, height: 0 };
+    const aspect = width > 0 && height > 0 ? height / width : 0;
+    if (width > stageW) width = stageW;
+    if (aspect > 0) {
+      height = width * aspect;
+      if (height > stageH) {
+        height = stageH;
+        width = height / aspect;
+      }
+    } else if (height > stageH) {
+      height = stageH;
+    }
+    const pos = clampStageFloatPosition(
+      { x, y, width, height },
+      { width: stageW, height: stageH }
+    );
+    return { x: pos.x, y: pos.y, width, height };
+  }
+
+  function panelPercentsFromBox(box, stage) {
+    const stageW = Number(stage?.width) || 0;
+    const stageH = Number(stage?.height) || 0;
+    if (stageW <= 0 || stageH <= 0) return { x_pct: 0, y_pct: 0, width_pct: 0 };
+    const fitted = fitPanelBox(box, stage);
+    return {
+      x_pct: (fitted.x / stageW) * 100,
+      y_pct: (fitted.y / stageH) * 100,
+      width_pct: (fitted.width / stageW) * 100
+    };
+  }
+
+  /** aspectRatio は高さ / 幅。未指定は正方形として収める。 */
+  function panelBoxFromPercents(percents, stage, aspectRatio) {
+    const stageW = Math.max(0, Number(stage?.width) || 0);
+    const stageH = Math.max(0, Number(stage?.height) || 0);
+    const widthPct = Number(percents?.width_pct);
+    const xPct = Number(percents?.x_pct);
+    const yPct = Number(percents?.y_pct);
+    const width = stageW * (Number.isFinite(widthPct) ? widthPct : 0) / 100;
+    const aspect = Number(aspectRatio);
+    const ratio = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+    return fitPanelBox({
+      x: stageW * (Number.isFinite(xPct) ? xPct : 0) / 100,
+      y: stageH * (Number.isFinite(yPct) ? yPct : 0) / 100,
+      width,
+      height: width * ratio
+    }, { width: stageW, height: stageH });
+  }
+
+  /** 自分を除いた最大 + 1。空なら 1。サーバーの初期 z と同じ。 */
+  function nextPanelZOrder(rows, exceptId) {
+    let max = 0;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (exceptId != null && String(row?.id) === String(exceptId)) continue;
+      const z = Number(row?.z_order);
+      if (Number.isFinite(z) && z > max) max = z;
+    }
+    return max + 1;
+  }
+
+  function panelZOrderToBack(rows) {
+    let min = 0;
+    let seen = false;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const z = Number(row?.z_order);
+      if (!Number.isFinite(z)) continue;
+      if (!seen || z < min) {
+        min = z;
+        seen = true;
+      }
+    }
+    return (seen ? min : 0) - 1;
+  }
+
+  /**
+   * 説明文が空ならツールチップを出さない。編集できる人だけ移動・リサイズ・ツールバー。
+   */
+  function panelChromeFlags(panel, { canEdit = false, selected = false } = {}) {
+    const description = panel?.description != null ? String(panel.description).trim() : "";
+    const hidden = panel?.visible === false;
+    const editable = Boolean(canEdit);
+    return {
+      showHiddenMark: Boolean(editable && hidden),
+      dimmed: Boolean(editable && hidden),
+      showTip: description.length > 0,
+      tipText: description,
+      showToolbar: Boolean(editable && selected),
+      showResize: Boolean(editable),
+      canDrag: Boolean(editable)
+    };
+  }
+
+  /**
+   * 右下ハンドルのリサイズ。離したときだけ onEnd。チャットのドラッグは変えない。
+   * onBox({ x, y, width, height }) は移動中。
+   */
+  function bindStageFloatResize(options) {
+    const panel = options?.panel;
+    const handle = options?.handle;
+    const getStage = options?.getStage;
+    const getAspect = typeof options?.getAspect === "function" ? options.getAspect : () => 1;
+    const isEnabled = typeof options?.isEnabled === "function" ? options.isEnabled : () => true;
+    const onBox = options?.onBox;
+    const onEnd = options?.onEnd;
+    const minSize = Math.max(1, Number(options?.minSize) || 48);
+    if (!panel || !handle || typeof getStage !== "function" || typeof onBox !== "function") {
+      return function noop() {};
+    }
+
+    let drag = null;
+
+    function pointerDown(event) {
+      if (!event || event.isPrimary === false) return;
+      if (event.button != null && event.button !== 0) return;
+      if (!isEnabled()) return;
+      const stage = getStage();
+      if (!stage || typeof stage.getBoundingClientRect !== "function") return;
+      if (stage.clientWidth <= 0 || stage.clientHeight <= 0) return;
+      const stageRect = stage.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      drag = {
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        originWidth: panelRect.width,
+        x: panelRect.left - stageRect.left,
+        y: panelRect.top - stageRect.top
+      };
+      if (typeof handle.setPointerCapture === "function") {
+        try { handle.setPointerCapture(event.pointerId); } catch (_) { /* 取得できない環境は window 側で追う */ }
+      }
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+    }
+
+    function pointerMove(event) {
+      if (!drag || !event || event.pointerId !== drag.pointerId) return;
+      if (!isEnabled()) {
+        pointerEnd(event);
+        return;
+      }
+      const stage = getStage();
+      if (!stage || typeof stage.getBoundingClientRect !== "function") {
+        pointerEnd(event);
+        return;
+      }
+      const aspect = Number(getAspect());
+      const ratio = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+      let width = drag.originWidth + (event.clientX - drag.startClientX);
+      if (width < minSize) width = minSize;
+      const fitted = fitPanelBox(
+        { x: drag.x, y: drag.y, width, height: width * ratio },
+        { width: stage.clientWidth, height: stage.clientHeight }
+      );
+      onBox(fitted, event);
+    }
+
+    function pointerEnd(event) {
+      if (!drag) return;
+      if (event && event.pointerId != null && event.pointerId !== drag.pointerId) return;
+      drag = null;
+      if (typeof onEnd === "function") onEnd();
+    }
+
+    handle.addEventListener("pointerdown", pointerDown);
+    window.addEventListener("pointermove", pointerMove);
+    window.addEventListener("pointerup", pointerEnd);
+    window.addEventListener("pointercancel", pointerEnd);
+
+    return function unbindStageFloatResize() {
+      handle.removeEventListener("pointerdown", pointerDown);
+      window.removeEventListener("pointermove", pointerMove);
+      window.removeEventListener("pointerup", pointerEnd);
+      window.removeEventListener("pointercancel", pointerEnd);
+      drag = null;
+    };
+  }
+
   const api = Object.freeze({
     STAGE_FLOAT_MARGIN,
     CHAT_LAYOUT_KEY,
@@ -390,7 +581,14 @@
     resolveChatFloatPosition,
     loadBoardFloatLayout,
     saveBoardFloatLayout,
-    bindStageFloatDrag
+    bindStageFloatDrag,
+    fitPanelBox,
+    panelPercentsFromBox,
+    panelBoxFromPercents,
+    nextPanelZOrder,
+    panelZOrderToBack,
+    panelChromeFlags,
+    bindStageFloatResize
   });
 
   if (typeof module !== "undefined" && module.exports) {

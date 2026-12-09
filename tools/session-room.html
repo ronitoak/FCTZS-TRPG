@@ -22,6 +22,7 @@
       <span id="sr-status-badge" class="session-room-status-badge" hidden>終了</span>
       <div class="session-room-header-spacer"></div>
       <button type="button" id="sr-board-btn" class="session-room-header-btn" aria-expanded="false" aria-controls="sr-board">掲示</button>
+      <button type="button" id="sr-panel-add" class="session-room-header-btn" hidden>パネル</button>
       <button type="button" id="sr-scenes-btn" class="session-room-header-btn" hidden>シーン一覧</button>
       <div class="session-room-menu-wrap">
         <button type="button" id="sr-tools-btn" class="session-room-header-btn" aria-expanded="false" aria-haspopup="true">ツール ▾</button>
@@ -42,6 +43,8 @@
       <div id="sr-scene" class="session-room-scene" aria-hidden="true"></div>
       <div id="sr-scene-name" class="session-room-scene-name" hidden></div>
       <p id="sr-scene-error" class="session-room-scene-error" hidden>背景画像を読み込めませんでした</p>
+
+      <div id="sr-panels" class="session-room-panels" aria-label="パネル"></div>
 
       <div id="sr-cast" class="session-room-cast" aria-label="参加者ステータス"></div>
 
@@ -221,6 +224,33 @@
       <p class="session-room-spotlight-hint">クリックで閉じます（自分の画面だけ）</p>
       <div class="modal-actions">
         <button type="button" id="sr-spotlight-dismiss" class="btn-secondary">閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="sr-panel-add-modal" class="modal">
+    <div class="modal-content">
+      <h3>パネルを追加</h3>
+      <label class="session-room-panel-compose-label" for="sr-panel-title">タイトル（任意・100字）</label>
+      <input id="sr-panel-title" class="form-control" type="text" maxlength="100" autocomplete="off">
+      <label class="session-room-panel-compose-label" for="sr-panel-description">説明文（任意・500字）</label>
+      <textarea id="sr-panel-description" class="form-control session-room-panel-description-input" maxlength="500"></textarea>
+      <label class="session-room-panel-compose-label" for="sr-panel-file">画像</label>
+      <input id="sr-panel-file" class="session-room-board-file" type="file" accept="image/png,image/jpeg,image/webp">
+      <div class="modal-actions">
+        <button type="button" id="sr-panel-add-submit" class="btn-primary">追加</button>
+        <button type="button" class="btn-secondary" data-close-modal>キャンセル</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="sr-panel-viewer" class="modal">
+    <div class="modal-content">
+      <h3 id="sr-panel-viewer-title" hidden></h3>
+      <img id="sr-panel-viewer-image" class="session-room-panel-viewer-image" alt="">
+      <p id="sr-panel-viewer-description" class="session-room-panel-viewer-description" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" data-close-modal>閉じる</button>
       </div>
     </div>
   </dialog>

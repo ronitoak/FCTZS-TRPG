@@ -195,8 +195,8 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 | Method | Path | 内容 |
 |--------|------|------|
 | POST | `/api/session-rooms/ensure` | `{ run_id }`。無ければ Room + 初期シーン「本編」＋ statuses スナップショット。done は新規作成せず 409 |
-| GET | `/api/session-rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404。`board_images`（参加者全員・URL 付き）と `spotlight`（表示中のみ `{ id, title, image_url }`、なければ null）を同梱。掲示テーブル未作成の環境では `board_images` は空で、部屋の既存項目は返す |
-| POST | `/api/session-rooms/close` | GM のみ。`{ room_id }`。`status=closed`。表示中の直接アップロード分は R2 を削除しスポット列をクリア（失敗しても close は成功） |
+| GET | `/api/session-rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404。`board_images`（参加者全員・URL 付き）と `spotlight`（表示中のみ `{ id, title, image_url }`、なければ null）と `panels` を同梱。`panels` は open の部屋だけ。PL には `visible` のパネルだけ（非表示は行ごと省き、URL・タイトル・説明文・キーを含めない）。GM は非表示も含む。画像キーは返さない。掲示テーブルやパネルテーブル未作成の環境ではその配列は空で、部屋の既存項目は返す |
+| POST | `/api/session-rooms/close` | GM のみ。`{ room_id }`。`status=closed`。表示中の直接アップロード分は R2 を削除しスポット列をクリア（失敗しても close は成功）。パネルの DB 行と R2 も削除する。R2 削除の失敗で close は失敗しない。closed のスナップショットにパネルは含まれない |
 | POST | `/api/session-rooms/switch-scene` | GM のみ。`{ room_id, scene_id }`。RPC `switch_session_scene`（原子） |
 | GET | `/api/session-scenes?room_id=` | シーン一覧（PL は現在シーンのみ）。各行に `image_key` と組み立てた `image_url` |
 | POST | `/api/session-scenes` | GM のみ。`{ room_id, name, sort_order? }`（image_key はここでは受け付けない） |
@@ -209,6 +209,9 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 | POST | `/api/session-dice-rolls` | 参加者（GM / PL）。`{ room_id, command, visibility?, visible_to_player_ids?, sender_character_id?, speaker_label? }`。`visibility` は `all`（省略時）/ `gm` / `selected`。`selected` は開示先 1 件以上かつ全員が参加者。不正は 400 `invalid_visibility` で行を作らない。`all` は `kind=dice`、`gm` / `selected` は `kind=secret_dice`（結果は secrets のみ）。版は卓シナリオから自動決定。エラー時は理由コード（`parse_error` / `unknown_placeholder` / `edition_unresolved` / `limit_exceeded` / `invalid_visibility`）付き 400 で行を作らない |
 | GET | `/api/session-message-documents?message_id=` | 資料本文。参加者のみ（closed 後も可） |
 | PATCH | `/api/session-room-statuses` | `{ room_id, character_id, label, value }`。membership 必須。GM=全キャラ、PL=自キャラ。値はクランプしない |
+| POST | `/api/session-panels` | GM・open のみ（`edit_panels`）。multipart `room_id` / `title?` / `description?` / `file`。形式はシーン画像と同じ（PNG/JPEG/WebP、圧縮後 10MB、長辺 2560）。キー `panels/<room>/<uuid>.<ext>`。初期位置は x=35, y=35, 幅 30%。z_order は現在の最大+1。30枚超過は 400 `Panel limit reached`。201 `{ panel }`。掲示画像をパネルとしては置かない |
+| PATCH | `/api/session-panels` | GM・open のみ。JSON `{ room_id, panel_id, x_pct?, y_pct?, width_pct?, z_order?, visible?, title?, description? }`。位置と幅はステージ内にクランプ。タイトル 100 字、説明文 500 字。超過は切り捨てず 400。closed は 409 |
+| DELETE | `/api/session-panels` | GM・open のみ。JSON `{ room_id, panel_id }`。行と R2 を削除。R2 失敗は成功扱い |
 | POST | `/api/session-board-images` | GM・open のみ（`edit_board`）。multipart `room_id` / `title?` / `file`。PNG/JPEG/WebP・10MB。キー `board/<room>/<uuid>.<ext>`。30件超過は 400 `Board image limit reached`。201 `{ board_image: { id, title, image_url, sort_order } }` |
 | PATCH | `/api/session-board-images` | GM・open のみ。JSON `{ room_id, board_image_id, title }`。タイトルは 100 字まで |
 | DELETE | `/api/session-board-images` | GM・open のみ。JSON `{ room_id, board_image_id }`。行と R2 を削除。表示中の掲示画像ならスポットも終了。R2 削除失敗は成功扱い |
@@ -217,9 +220,9 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 
 卓を `PATCH /api/runs` で `status=done` にしたとき、対応 Room を `closed` にする（再オープンはしない）。直接アップロードのスポットが残っていれば、その R2 削除と列クリアも試みる。
 
-掲示とスポットの SQL は [`sql/session-board-spotlight-2026-12.sql.md`](./sql/session-board-spotlight-2026-12.sql.md)。本番適用は手動。未適用でも既存の部屋 API は動き、新しいエンドポイントだけが失敗する。
+掲示とスポットの SQL は [`sql/session-board-spotlight-2026-12.sql.md`](./sql/session-board-spotlight-2026-12.sql.md)。パネルの SQL は [`sql/session-room-panels-2026-12.sql.md`](./sql/session-room-panels-2026-12.sql.md)。どちらも本番適用は手動。未適用でも既存の部屋 API は動き、その機能の新しいエンドポイントだけが失敗する。
 
-Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` / `session_room_board_images` を JWT + `room_id` フィルタで購読。スポットは `session_rooms` の列変更として届く（メッセージ行は作らない）。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
+Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` / `session_room_board_images` / `session_room_panels` を JWT + `room_id` フィルタで購読。スポットは `session_rooms` の列変更として届く（メッセージ行は作らない）。パネルの変更も `session_rooms.updated_at` を更新し、合図のあとスナップショットを再取得する（ドラッグ中の連続同期はしない）。非表示パネルは PL の SELECT に含まれない。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
 
 
 ## 互換のために残すレガシー入口

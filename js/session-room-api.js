@@ -13,7 +13,8 @@
     "session_rooms",
     "session_messages",
     "session_room_statuses",
-    "session_room_board_images"
+    "session_room_board_images",
+    "session_room_panels"
   ]);
 
   function parseApiError(err) {
@@ -208,6 +209,25 @@
     });
   }
 
+  async function uploadPanel(file, { roomId, title = "", description = "" } = {}) {
+    return Utils.uploadSessionPanelImage(file, { roomId, title, description });
+  }
+
+  async function patchPanel(roomId, panelId, patch) {
+    return Utils.apiPatch("session-panels", {
+      room_id: roomId,
+      panel_id: panelId,
+      ...(patch && typeof patch === "object" ? patch : {})
+    });
+  }
+
+  async function deletePanel(roomId, panelId) {
+    return Utils.apiDeleteJson("session-panels", {
+      room_id: roomId,
+      panel_id: panelId
+    });
+  }
+
   async function uploadSpotlightImage(file, { roomId, title = "", addToBoard = false } = {}) {
     return Utils.uploadSessionSpotlightImage(file, { roomId, title, addToBoard });
   }
@@ -264,6 +284,19 @@
       boardChannel.subscribe();
     }
 
+    // パネル表は別チャンネル。未作成でも部屋チャンネルの購読を落とさない。
+    // 非表示行は PL の RLS に乗らないので、サーバーは session_rooms の更新も合図にする。
+    let panelChannel = null;
+    if (typeof handlers.onPanel === "function") {
+      panelChannel = window.supabase.channel(`session-room-panels:${roomId}`);
+      panelChannel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "session_room_panels", filter },
+        (payload) => handlers.onPanel?.(payload)
+      );
+      panelChannel.subscribe();
+    }
+
     return {
       unsubscribe() {
         try {
@@ -276,6 +309,13 @@
             window.supabase.removeChannel(boardChannel);
           } catch (err) {
             console.warn("Board realtime unsubscribe failed", err);
+          }
+        }
+        if (panelChannel) {
+          try {
+            window.supabase.removeChannel(panelChannel);
+          } catch (err) {
+            console.warn("Panel realtime unsubscribe failed", err);
           }
         }
       }
@@ -305,6 +345,9 @@
     fetchDocument,
     listDocuments,
     uploadBoardImage,
+    uploadPanel,
+    patchPanel,
+    deletePanel,
     updateBoardImageTitle,
     deleteBoardImage,
     startSpotlight,

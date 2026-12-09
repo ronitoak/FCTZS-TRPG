@@ -89,7 +89,8 @@ const SUPABASE_TABLES = Object.freeze({
   sessionMessageSecrets: "session_message_secrets",
   sessionMessageDocuments: "session_message_documents",
   sessionRoomStatuses: "session_room_statuses",
-  sessionRoomBoardImages: "session_room_board_images"
+  sessionRoomBoardImages: "session_room_board_images",
+  sessionRoomPanels: "session_room_panels"
 });
 
 const R2_ALLOWED_TYPES = Object.freeze(["character", "scenario", "run", "general"]);
@@ -3881,6 +3882,41 @@ async function handlePost(request, env, ctx, url) {
       }, 201);
     }
 
+    // Issue #69: パネル追加（GM・open のみ。掲示画像は流用しない。汎用 /api/upload は使わない）
+    if (url.pathname === "/api/session-panels") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let formData;
+      try {
+        formData = await request.formData();
+      } catch {
+        return jsonErr("Invalid multipart form", 400);
+      }
+      const roomId = String(formData.get("room_id") || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const file = formData.get("file");
+      const tables = sessionRoomTables();
+      const created = await SessionRoomApi.createPanel(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        title: formData.get("title"),
+        description: formData.get("description"),
+        file: file && typeof file === "object"
+          ? {
+            name: file.name || "",
+            type: file.type || "",
+            size: file.size,
+            body: typeof file.stream === "function" ? file.stream() : file
+          }
+          : null,
+        r2Bucket: env.R2_BUCKET,
+        objectId: crypto.randomUUID(),
+        r2PublicUrl: resolveR2PublicUrl(env)
+      });
+      if (created.error) return sessionRoomError(created.error);
+      return jsonOk({ panel: created.panel }, 201);
+    }
+
     // Issue #54: 掲示画像の追加（GM・open のみ。汎用 /api/upload は使わない）
     if (url.pathname === "/api/session-board-images") {
       const linked = await requireLinkedPlayer(request, env);
@@ -5117,6 +5153,36 @@ async function handlePost(request, env, ctx, url) {
 
 async function handlePatch(request, env, ctx, url) {
   if (request.method === "PATCH") {
+    // Issue #69: パネルの位置・幅・重なり・表示・タイトル・説明文（GM・open のみ）
+    if (url.pathname === "/api/session-panels") {
+      try {
+        const linked = await requireLinkedPlayer(request, env);
+        if (linked.response) return linked.response;
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonErr("Invalid JSON", 400);
+        }
+        const roomId = String(body?.room_id || "").trim();
+        const panelId = String(body?.panel_id || "").trim();
+        if (!roomId) return jsonErr("room_id required", 400);
+        if (!panelId) return jsonErr("panel_id required", 400);
+        const tables = sessionRoomTables();
+        const updated = await SessionRoomApi.updatePanel(sbServiceFetch, env, tables, {
+          playerId: linked.playerId,
+          roomId,
+          panelId,
+          patch: body,
+          r2PublicUrl: resolveR2PublicUrl(env)
+        });
+        if (updated.error) return sessionRoomError(updated.error);
+        return jsonOk({ panel: updated.panel });
+      } catch (e) {
+        return jsonErr(e.message, 500);
+      }
+    }
+
     // Issue #54: 掲示画像のタイトル変更（GM・open のみ）
     if (url.pathname === "/api/session-board-images") {
       try {
@@ -5423,6 +5489,35 @@ async function handlePatch(request, env, ctx, url) {
 
 async function handleDelete(request, env, url) {
   if (request.method === "DELETE") {
+    // Issue #69: パネル削除。R2 失敗は成功扱い。
+    if (url.pathname === "/api/session-panels") {
+      try {
+        const linked = await requireLinkedPlayer(request, env);
+        if (linked.response) return linked.response;
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonErr("Invalid JSON", 400);
+        }
+        const roomId = String(body?.room_id || "").trim();
+        const panelId = String(body?.panel_id || "").trim();
+        if (!roomId) return jsonErr("room_id required", 400);
+        if (!panelId) return jsonErr("panel_id required", 400);
+        const tables = sessionRoomTables();
+        const removed = await SessionRoomApi.deletePanel(sbServiceFetch, env, tables, {
+          playerId: linked.playerId,
+          roomId,
+          panelId,
+          r2Bucket: env.R2_BUCKET
+        });
+        if (removed.error) return sessionRoomError(removed.error);
+        return jsonOk({ deleted: true, panel_id: removed.panel_id });
+      } catch (e) {
+        return jsonErr(e.message, 500);
+      }
+    }
+
     // Issue #54: 掲示画像の削除。表示中ならスポットも終える。R2 失敗は成功扱い。
     if (url.pathname === "/api/session-board-images") {
       try {

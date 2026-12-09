@@ -121,6 +121,7 @@ function createHarness(options = {}) {
     if (url.includes("/session_scenes")) return ok(state.scenes);
     if (url.includes("/session_room_statuses")) return ok([]);
     if (url.includes("/session_room_panels")) return ok([]);
+    if (url.includes("/session_room_audio_tracks")) return ok([]);
     if (url.includes("/session_room_board_images")) {
       if (state.boardMissing) {
         return {

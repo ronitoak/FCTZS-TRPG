@@ -1675,6 +1675,34 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     return uploadSessionRoomImage("session-rooms/spotlight-image", file, fields);
   }
 
+  /**
+   * 音源をそのまま送る。画像のような圧縮・変換はしない（Issue #70）。
+   */
+  async function uploadSessionAudioTrack(file, { roomId, kind, title = "" } = {}) {
+    if (!roomId) throw new Error("roomId required");
+    if (!kind) throw new Error("kind required");
+    if (!file) throw new Error("file required");
+    const formData = new FormData();
+    formData.append("room_id", String(roomId));
+    formData.append("kind", String(kind));
+    formData.append("title", title || "");
+    formData.append("file", file, file.name || "audio");
+    const session = await requireAuthenticatedSession();
+    const res = await fetch(`${API_BASE}/api/session-audio-tracks`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      body: formData
+    });
+    const text = await res.text().catch(() => "");
+    if (!res.ok) {
+      const error = new Error(`${res.status} ${text}`);
+      error.status = res.status;
+      error.bodyText = text;
+      throw error;
+    }
+    return text ? JSON.parse(text) : null;
+  }
+
   /** シーン画像を取り外す（DELETE /api/session-scenes/image）。 */
   async function deleteSessionSceneImage({ roomId, sceneId } = {}) {
     if (!roomId || !sceneId) throw new Error("roomId and sceneId required");
@@ -1756,6 +1784,6 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     showToast,
     // Image Upload helper
     compressAndResizeImage, compressSceneImageKeepFormat, setupImagePreview,
-    uploadImageAsWebp, uploadSessionSceneImage, uploadSessionBoardImage, uploadSessionPanelImage, uploadSessionSpotlightImage, deleteSessionSceneImage,
+    uploadImageAsWebp, uploadSessionSceneImage, uploadSessionBoardImage, uploadSessionPanelImage, uploadSessionSpotlightImage, uploadSessionAudioTrack, deleteSessionSceneImage,
   });
 })();

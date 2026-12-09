@@ -57,8 +57,29 @@
     panelUnbinds: [],
     logMode: false,
     diceOnly: false,
-    hasMore: false
+    hasMore: false,
+    audioLayout: {
+      x: null,
+      y: null,
+      width: 320,
+      heightRatio: 0.62,
+      open: false,
+      anchor: "right"
+    },
+    audioDragging: false,
+    audioLayoutSyncing: false,
+    audioEnabled: false,
+    audioPrefs: { volume: 50, muted: false },
+    seSyncReady: false,
+    bgmSyncToken: "",
+    bgmEl: null,
+    seEl: null
   };
+
+  const AUDIO_ENABLED_KEY = "fctzs_session_room_audio_enabled_v1";
+  const AUDIO_PREFS_KEY = "fctzs_session_room_audio_prefs_v1";
+  const AUDIO_LAYOUT_KEY = "fctzs_session_room_audio_layout_v1";
+  const AUDIO_VOLUME_DEFAULT = 50;
 
   function liveRoomHref() {
     return `./session-room.html?run_id=${encodeURIComponent(state.runId || "")}`;
@@ -389,6 +410,7 @@
     const addPanel = $("sr-panel-add");
     if (addPanel) addPanel.hidden = !canEditPanels();
     renderPanels();
+    syncRoomAudio();
   }
 
   function renderChatLog({ stickToBottom = true, stickToTop = false } = {}) {
@@ -692,6 +714,419 @@
     if (text.includes("Room is read-only") || parsed.status === 409) return "終了した部屋では変更できません";
     if (parsed.status === 403) return "GM だけが変更できます";
     return fallback;
+  }
+
+  function canEditAudio() {
+    return Boolean(state.isGm && state.writable && !state.logMode);
+  }
+
+  function clampAudioVolume(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return AUDIO_VOLUME_DEFAULT;
+    return Math.min(100, Math.max(0, Math.round(n)));
+  }
+
+  function readAudioEnabled() {
+    try {
+      return localStorage.getItem(AUDIO_ENABLED_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function writeAudioEnabled(enabled) {
+    state.audioEnabled = Boolean(enabled);
+    try {
+      localStorage.setItem(AUDIO_ENABLED_KEY, state.audioEnabled ? "1" : "0");
+    } catch (_) { /* 保持できない環境ではこの表示だけ */ }
+  }
+
+  function readAudioPrefs() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(AUDIO_PREFS_KEY) || "");
+      return {
+        volume: clampAudioVolume(parsed?.volume),
+        muted: Boolean(parsed?.muted)
+      };
+    } catch (_) {
+      return { volume: AUDIO_VOLUME_DEFAULT, muted: false };
+    }
+  }
+
+  function writeAudioPrefs(prefs) {
+    state.audioPrefs = {
+      volume: clampAudioVolume(prefs?.volume),
+      muted: Boolean(prefs?.muted)
+    };
+    try {
+      localStorage.setItem(AUDIO_PREFS_KEY, JSON.stringify(state.audioPrefs));
+    } catch (_) { /* 音量は画面内だけ */ }
+  }
+
+  function seHeardKey() {
+    return `fctzs_session_room_se_heard_v1:${state.roomId || ""}`;
+  }
+
+  function readHeardSeId() {
+    try {
+      return localStorage.getItem(seHeardKey()) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function writeHeardSeId(id) {
+    if (!id) return;
+    try {
+      localStorage.setItem(seHeardKey(), String(id));
+    } catch (_) { /* このタブの中だけ鳴り止め */ }
+  }
+
+  function loadAudioLayout() {
+    const fallback = {
+      x: null,
+      y: null,
+      width: 320,
+      heightRatio: 0.62,
+      open: false,
+      anchor: "right"
+    };
+    try {
+      const parsed = JSON.parse(localStorage.getItem(AUDIO_LAYOUT_KEY) || "");
+      if (!parsed || typeof parsed !== "object") return fallback;
+      return {
+        x: Number.isFinite(Number(parsed.x)) ? Number(parsed.x) : null,
+        y: Number.isFinite(Number(parsed.y)) ? Number(parsed.y) : null,
+        width: Math.min(720, Math.max(260, Number(parsed.width) || 320)),
+        heightRatio: Math.min(0.95, Math.max(0.35, Number(parsed.heightRatio) || 0.62)),
+        open: Boolean(parsed.open),
+        anchor: parsed.anchor === "left" ? "left" : "right"
+      };
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveAudioLayout() {
+    try {
+      const layout = state.audioLayout || {};
+      const stored = {
+        width: layout.width,
+        heightRatio: layout.heightRatio,
+        open: Boolean(layout.open),
+        anchor: layout.anchor || "right"
+      };
+      if (Number.isFinite(layout.x)) stored.x = layout.x;
+      if (Number.isFinite(layout.y)) stored.y = layout.y;
+      localStorage.setItem(AUDIO_LAYOUT_KEY, JSON.stringify(stored));
+    } catch (_) { /* 位置は捨ててよい */ }
+  }
+
+  function roomAudio() {
+    return state.logMode ? null : (state.snapshot?.audio || null);
+  }
+
+  function audioTrackTitle(title) {
+    const text = title != null ? String(title).trim() : "";
+    return text || "（無題）";
+  }
+
+  function ensureAudioElements() {
+    if (!state.bgmEl && typeof Audio === "function") {
+      state.bgmEl = new Audio();
+      state.bgmEl.loop = true;
+      state.bgmEl.preload = "auto";
+    }
+    if (!state.seEl && typeof Audio === "function") {
+      state.seEl = new Audio();
+      state.seEl.loop = false;
+      state.seEl.preload = "auto";
+    }
+    return { bgm: state.bgmEl, se: state.seEl };
+  }
+
+  function effectiveAudioVolume() {
+    if (state.audioPrefs.muted) return 0;
+    return clampAudioVolume(state.audioPrefs.volume) / 100;
+  }
+
+  function applyAudioElementVolume() {
+    const volume = effectiveAudioVolume();
+    if (state.bgmEl) state.bgmEl.volume = volume;
+    if (state.seEl) state.seEl.volume = volume;
+  }
+
+  function stopAudioOutput() {
+    if (state.bgmEl) {
+      state.bgmEl.pause();
+    }
+    if (state.seEl) {
+      state.seEl.pause();
+    }
+    state.bgmSyncToken = "";
+  }
+
+  /** started_at と base から現在位置。ファイル長があるときだけループで折る。 */
+  function clientPlaybackPosition(bgm, nowMs, durationSec) {
+    const baseRaw = Number(bgm?.base_position_sec);
+    const base = Number.isFinite(baseRaw) && baseRaw > 0 ? baseRaw : 0;
+    let pos = base;
+    if (bgm?.playing && bgm.started_at) {
+      const started = Date.parse(bgm.started_at);
+      if (Number.isFinite(started)) pos += Math.max(0, (Number(nowMs) - started) / 1000);
+    }
+    const duration = Number(durationSec);
+    if (Number.isFinite(duration) && duration > 0) return pos % duration;
+    return pos;
+  }
+
+  function renderAudioChrome() {
+    const bar = $("sr-audio-bar");
+    if (bar) bar.hidden = Boolean(state.logMode);
+    const audio = roomAudio();
+    const bgm = audio?.bgm;
+    const now = $("sr-audio-now");
+    const showTitle = Boolean(bgm?.playing);
+    if (now) {
+      now.hidden = !showTitle;
+      now.textContent = showTitle ? audioTrackTitle(bgm.title) : "";
+    }
+    const enable = $("sr-audio-enable");
+    if (enable) enable.hidden = state.logMode || state.audioEnabled;
+    const volume = $("sr-audio-volume");
+    if (volume && document.activeElement !== volume) {
+      volume.value = String(clampAudioVolume(state.audioPrefs.volume));
+    }
+    const mute = $("sr-audio-mute");
+    if (mute) {
+      const muted = Boolean(state.audioPrefs.muted);
+      mute.setAttribute("aria-pressed", muted ? "true" : "false");
+      mute.textContent = muted ? "ミュート解除" : "ミュート";
+    }
+  }
+
+  function renderAudioTrackList(listEl, tracks, kind) {
+    if (!listEl) return;
+    const rows = Array.isArray(tracks) ? tracks : [];
+    if (!rows.length) {
+      listEl.innerHTML = `<p class="session-room-board-empty">まだありません</p>`;
+      return;
+    }
+    const audio = roomAudio();
+    const playingId = audio?.bgm?.playing ? String(audio.bgm.track_id || "") : "";
+    const editable = canEditAudio();
+    listEl.innerHTML = rows.map((track) => {
+      const id = Utils.escapeHtml(track.id);
+      const title = Utils.escapeHtml(audioTrackTitle(track.title));
+      const playing = kind === "bgm" && String(track.id) === playingId;
+      const actions = editable
+        ? (kind === "bgm"
+          ? `<button type="button" data-audio-play="${id}">${playing ? "停止" : "再生"}</button>
+             <button type="button" data-audio-rename="${id}">タイトル変更</button>
+             <button type="button" data-audio-delete="${id}">削除</button>`
+          : `<button type="button" data-audio-se="${id}">鳴らす</button>
+             <button type="button" data-audio-rename="${id}">タイトル変更</button>
+             <button type="button" data-audio-delete="${id}">削除</button>`)
+        : "";
+      return `<div class="session-room-audio-row${playing ? " is-playing" : ""}">
+        <span class="session-room-audio-title">${title}</span>
+        ${actions}
+      </div>`;
+    }).join("");
+  }
+
+  function renderAudioList() {
+    const bgmCompose = $("sr-audio-bgm-compose");
+    const seCompose = $("sr-audio-se-compose");
+    if (bgmCompose) bgmCompose.hidden = !canEditAudio();
+    if (seCompose) seCompose.hidden = !canEditAudio();
+    const audio = roomAudio();
+    renderAudioTrackList($("sr-audio-bgm-list"), audio?.bgm_tracks, "bgm");
+    renderAudioTrackList($("sr-audio-se-list"), audio?.se_tracks, "se");
+  }
+
+  function seekBgm(el, bgm) {
+    const apply = () => {
+      const pos = clientPlaybackPosition(bgm, Date.now(), el.duration);
+      try {
+        if (Number.isFinite(pos)) el.currentTime = pos;
+      } catch (_) { /* まだシークできない */ }
+      el.play().catch(() => {});
+    };
+    if (el.readyState >= 1) apply();
+    else el.addEventListener("loadedmetadata", apply, { once: true });
+  }
+
+  function syncAudioPlayback() {
+    const { bgm: bgmEl, se: seEl } = ensureAudioElements();
+    if (state.logMode || !roomAudio()) {
+      stopAudioOutput();
+      return;
+    }
+    const audio = roomAudio();
+    const bgm = audio.bgm || {};
+    const canHear = state.audioEnabled && bgmEl;
+    if (!canHear || !bgm.playing || !bgm.audio_url) {
+      if (bgmEl) bgmEl.pause();
+      state.bgmSyncToken = "";
+    } else {
+      const token = `${bgm.audio_url}|${bgm.track_id}|${bgm.started_at}|${bgm.base_position_sec}`;
+      bgmEl.loop = true;
+      bgmEl.volume = effectiveAudioVolume();
+      const src = bgm.audio_url;
+      if (!String(bgmEl.src || "").endsWith(src) && bgmEl.src !== src) {
+        bgmEl.src = src;
+      }
+      if (state.bgmSyncToken !== token) {
+        state.bgmSyncToken = token;
+        seekBgm(bgmEl, bgm);
+      } else if (bgmEl.paused) {
+        bgmEl.play().catch(() => {});
+      }
+    }
+
+    const event = audio.se_event;
+    const eventId = event?.id ? String(event.id) : "";
+    if (!state.seSyncReady) {
+      state.seSyncReady = true;
+      if (eventId) writeHeardSeId(eventId);
+      return;
+    }
+    if (!eventId || readHeardSeId() === eventId) return;
+    writeHeardSeId(eventId);
+    if (!state.audioEnabled || !seEl || !event.audio_url) return;
+    seEl.loop = false;
+    seEl.volume = effectiveAudioVolume();
+    seEl.src = event.audio_url;
+    seEl.play().catch(() => {});
+  }
+
+  function syncRoomAudio() {
+    renderAudioChrome();
+    renderAudioList();
+    syncAudioPlayback();
+  }
+
+  function applyAudioLayout() {
+    const panel = $("sr-audio");
+    if (!panel) return;
+    const open = Boolean(state.audioLayout.open) && !state.logMode;
+    panel.hidden = !open;
+    const toggle = $("sr-audio-btn");
+    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open) return;
+    if (isMobile()) {
+      panel.style.left = "";
+      panel.style.top = "";
+      panel.style.right = "";
+      panel.style.bottom = "";
+      panel.style.width = "";
+      panel.style.height = "";
+      return;
+    }
+    const main = document.querySelector(".session-room-main");
+    const stageW = main ? main.clientWidth : 0;
+    const stageH = main ? main.clientHeight : 0;
+    if (!main || stageW <= 0 || stageH <= 0) return;
+    panel.style.width = `${state.audioLayout.width}px`;
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+    let height = Math.round(stageH * state.audioLayout.heightRatio);
+    const minH = Math.round(stageH * 0.35);
+    const maxH = stageH - 8;
+    height = Math.min(maxH, Math.max(minH, height));
+    if (height < 0) height = 0;
+    panel.style.height = `${height}px`;
+    const placed = StageFloat.resolveChatFloatPosition(
+      state.audioLayout,
+      { width: stageW, height: stageH },
+      { width: panel.offsetWidth, height: panel.offsetHeight }
+    );
+    state.audioLayout.x = placed.x;
+    state.audioLayout.y = placed.y;
+    state.audioLayout.anchor = null;
+    panel.style.left = `${placed.x}px`;
+    panel.style.top = `${placed.y}px`;
+    saveAudioLayout();
+  }
+
+  function setAudioOpen(open) {
+    state.audioLayout.open = Boolean(open) && !state.logMode;
+    saveAudioLayout();
+    applyAudioLayout();
+    if (state.audioLayout.open) renderAudioList();
+  }
+
+  function audioErrorMessage(err, fallback) {
+    const parsed = SessionRoomApi.parseApiError(err);
+    const text = `${parsed.error || ""} ${parsed.detail || ""} ${err?.bodyText || ""}`;
+    if (text.includes("Audio track limit reached")) return "BGM と SE はそれぞれ20件までです";
+    if (text.includes("File too large")) return "1ファイル20MBまでです";
+    if (text.includes("Unsupported")) return "mp3 / ogg / m4a / wav のみ追加できます";
+    if (text.includes("Title too long")) return "タイトルは100字までです";
+    if (text.includes("Room is read-only") || parsed.status === 409) return "終了した部屋では変更できません";
+    if (parsed.status === 403) return "GM だけが変更できます";
+    return fallback;
+  }
+
+  async function refreshAudio() {
+    const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
+    if (!state.snapshot || !snap) return;
+    state.snapshot.audio = snap.audio || null;
+    state.snapshot.writable = snap.writable;
+    state.writable = state.logMode ? false : Boolean(snap.writable);
+    syncRoomAudio();
+  }
+
+  async function submitAudioAdd(kind) {
+    if (!canEditAudio()) return;
+    const file = $(kind === "bgm" ? "sr-audio-bgm-file" : "sr-audio-se-file")?.files?.[0];
+    if (!file) {
+      Utils.showToast("ファイルを選んでください", "error");
+      return;
+    }
+    const title = $(kind === "bgm" ? "sr-audio-bgm-title" : "sr-audio-se-title")?.value || "";
+    try {
+      await SessionRoomApi.uploadAudioTrack(file, { roomId: state.roomId, kind, title });
+      const input = $(kind === "bgm" ? "sr-audio-bgm-file" : "sr-audio-se-file");
+      const titleInput = $(kind === "bgm" ? "sr-audio-bgm-title" : "sr-audio-se-title");
+      if (input) input.value = "";
+      if (titleInput) titleInput.value = "";
+      Utils.showToast(kind === "bgm" ? "BGM を追加しました" : "SE を追加しました", "success");
+      await refreshAudio();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(audioErrorMessage(err, "音源の追加に失敗しました"), "error");
+    }
+  }
+
+  function sceneBgmOptions(scene, tracks) {
+    const current = scene?.bgm_action === "play" && scene.bgm_track_id
+      ? `play:${scene.bgm_track_id}`
+      : (scene?.bgm_action === "stop" ? "stop" : "keep");
+    const options = [
+      `<option value="keep"${current === "keep" ? " selected" : ""}>変えない</option>`,
+      `<option value="stop"${current === "stop" ? " selected" : ""}>無音</option>`
+    ];
+    for (const track of tracks) {
+      const value = `play:${track.id}`;
+      options.push(
+        `<option value="${Utils.escapeHtml(value)}"${current === value ? " selected" : ""}>${Utils.escapeHtml(audioTrackTitle(track.title))}</option>`
+      );
+    }
+    return options.join("");
+  }
+
+  function sceneSeOptions(scene, tracks) {
+    const current = scene?.se_track_id ? String(scene.se_track_id) : "";
+    const options = [`<option value=""${current === "" ? " selected" : ""}>なし</option>`];
+    for (const track of tracks) {
+      const id = String(track.id);
+      options.push(
+        `<option value="${Utils.escapeHtml(id)}"${current === id ? " selected" : ""}>${Utils.escapeHtml(audioTrackTitle(track.title))}</option>`
+      );
+    }
+    return options.join("");
   }
 
   function rememberChatPosition(pos) {
@@ -1204,6 +1639,14 @@
         renderBoard();
         syncSpotlight();
         renderPanels();
+        syncRoomAudio();
+      },
+      async onAudio() {
+        try {
+          await refreshAudio();
+        } catch (err) {
+          console.warn("audio refresh failed", err);
+        }
       },
       async onPanel() {
         try {
@@ -1263,11 +1706,20 @@
         .map((scene) => {
           const isCurrent = String(scene.id) === currentId;
           const disabled = !state.writable ? "disabled" : "";
+          const tracks = roomAudio() || {};
           return `<div class="session-room-scene-row${isCurrent ? " is-current" : ""}" data-scene-id="${Utils.escapeHtml(scene.id)}">
             <div class="session-room-scene-row-main">
               <strong>${Utils.escapeHtml(scene.name || "（無題）")}</strong>
               ${isCurrent ? '<span class="session-room-scene-current">現在</span>' : ""}
               ${scene.image_url ? '<span class="u-muted">画像あり</span>' : '<span class="u-muted">画像なし</span>'}
+            </div>
+            <div class="session-room-scene-audio">
+              <label>BGM
+                <select data-scene-bgm ${disabled}>${sceneBgmOptions(scene, tracks.bgm_tracks || [])}</select>
+              </label>
+              <label>SE
+                <select data-scene-se ${disabled}>${sceneSeOptions(scene, tracks.se_tracks || [])}</select>
+              </label>
             </div>
             <div class="session-room-scene-row-actions">
               <button type="button" data-action="switch" ${disabled || isCurrent ? "disabled" : ""}>切替</button>
@@ -1820,6 +2272,93 @@
         return;
       }
 
+      if (t.id === "sr-audio-btn") {
+        setAudioOpen(!state.audioLayout.open);
+        return;
+      }
+      if (t.id === "sr-audio-close") {
+        setAudioOpen(false);
+        return;
+      }
+      if (t.id === "sr-audio-enable") {
+        writeAudioEnabled(true);
+        syncRoomAudio();
+        return;
+      }
+      if (t.id === "sr-audio-mute") {
+        writeAudioPrefs({
+          volume: state.audioPrefs.volume,
+          muted: !state.audioPrefs.muted
+        });
+        applyAudioElementVolume();
+        renderAudioChrome();
+        return;
+      }
+      if (t.id === "sr-audio-bgm-add") {
+        await submitAudioAdd("bgm");
+        return;
+      }
+      if (t.id === "sr-audio-se-add") {
+        await submitAudioAdd("se");
+        return;
+      }
+      const audioPlay = t.closest?.("[data-audio-play]");
+      if (audioPlay) {
+        const id = audioPlay.getAttribute("data-audio-play");
+        const playing = roomAudio()?.bgm?.playing && String(roomAudio().bgm.track_id) === String(id);
+        try {
+          await SessionRoomApi.setBgm(state.roomId, {
+            action: playing ? "stop" : "play",
+            trackId: playing ? null : id
+          });
+          await refreshAudio();
+        } catch (err) {
+          console.error(err);
+          Utils.showToast(audioErrorMessage(err, "BGM を操作できませんでした"), "error");
+        }
+        return;
+      }
+      const audioSe = t.closest?.("[data-audio-se]");
+      if (audioSe) {
+        try {
+          await SessionRoomApi.fireSe(state.roomId, audioSe.getAttribute("data-audio-se"));
+          await refreshAudio();
+        } catch (err) {
+          console.error(err);
+          Utils.showToast(audioErrorMessage(err, "SE を鳴らせませんでした"), "error");
+        }
+        return;
+      }
+      const audioRename = t.closest?.("[data-audio-rename]");
+      if (audioRename) {
+        const id = audioRename.getAttribute("data-audio-rename");
+        const audio = roomAudio() || {};
+        const track = [...(audio.bgm_tracks || []), ...(audio.se_tracks || [])]
+          .find((row) => String(row.id) === String(id));
+        const next = prompt("タイトル", track?.title || "");
+        if (next == null) return;
+        try {
+          await SessionRoomApi.updateAudioTrackTitle(state.roomId, id, next);
+          await refreshAudio();
+        } catch (err) {
+          console.error(err);
+          Utils.showToast(audioErrorMessage(err, "タイトルを変更できませんでした"), "error");
+        }
+        return;
+      }
+      const audioDelete = t.closest?.("[data-audio-delete]");
+      if (audioDelete) {
+        if (!confirm("この音源を削除しますか？")) return;
+        try {
+          await SessionRoomApi.deleteAudioTrack(state.roomId, audioDelete.getAttribute("data-audio-delete"));
+          await refreshAudio();
+        } catch (err) {
+          console.error(err);
+          Utils.showToast(audioErrorMessage(err, "音源を削除できませんでした"), "error");
+        }
+        return;
+      }
+
       if (t.id === "sr-board-btn") {
         setBoardOpen(!state.boardLayout.open);
         return;
@@ -1914,6 +2453,7 @@
           renderBoard();
           syncSpotlight();
           renderPanels();
+          syncRoomAudio();
         } catch (err) {
           console.error(err);
           Utils.showToast("部屋を閉じられませんでした", "error");
@@ -1954,6 +2494,7 @@
             await reloadSnapshot();
             applySceneBackground();
             applyHeader();
+            syncRoomAudio();
             await renderScenesModal();
           } else if (action === "rename") {
             const next = prompt("新しいシーン名", sceneRow.querySelector("strong")?.textContent || "");
@@ -1981,6 +2522,7 @@
             await SessionRoomApi.deleteScene(sceneId);
             await reloadSnapshot();
             applySceneBackground();
+            syncRoomAudio();
             await renderScenesModal();
           } else if (action === "up" || action === "down") {
             const res = await SessionRoomApi.listScenes(state.roomId);
@@ -2212,6 +2754,7 @@
     window.addEventListener("resize", () => {
       applyChatLayout();
       applyBoardLayout();
+      applyAudioLayout();
       layoutPanels();
     });
 
@@ -2267,6 +2810,65 @@
       });
       boardObserver.observe(board);
     }
+
+    const audioPanel = $("sr-audio");
+    const audioHead = audioPanel?.querySelector(".session-room-board-head");
+    if (audioPanel && audioHead) {
+      StageFloat.bindStageFloatDrag({
+        panel: audioPanel,
+        handle: audioHead,
+        getStage: () => document.querySelector(".session-room-main"),
+        isEnabled: () => !isMobile() && !audioPanel.hidden,
+        onStart() {
+          state.audioDragging = true;
+        },
+        onPosition(pos) {
+          state.audioLayout.x = pos.x;
+          state.audioLayout.y = pos.y;
+          state.audioLayout.anchor = null;
+          audioPanel.style.left = `${pos.x}px`;
+          audioPanel.style.top = `${pos.y}px`;
+        },
+        onEnd() {
+          state.audioDragging = false;
+          saveAudioLayout();
+        }
+      });
+    }
+    $("sr-audio-volume")?.addEventListener("input", (event) => {
+      writeAudioPrefs({
+        volume: event.target.value,
+        muted: state.audioPrefs.muted
+      });
+      applyAudioElementVolume();
+    });
+    document.addEventListener("change", async (event) => {
+      const target = event.target;
+      if (!target?.matches?.("[data-scene-bgm], [data-scene-se]")) return;
+      const row = target.closest(".session-room-scene-row");
+      const sceneId = row?.dataset?.sceneId;
+      if (!sceneId || !canEditAudio()) return;
+      const bgmValue = row.querySelector("[data-scene-bgm]")?.value || "keep";
+      const seValue = row.querySelector("[data-scene-se]")?.value || "";
+      const patch = { se_track_id: seValue || null };
+      if (bgmValue === "stop") {
+        patch.bgm_action = "stop";
+        patch.bgm_track_id = null;
+      } else if (bgmValue.startsWith("play:")) {
+        patch.bgm_action = "play";
+        patch.bgm_track_id = bgmValue.slice(5);
+      } else {
+        patch.bgm_action = "keep";
+        patch.bgm_track_id = null;
+      }
+      try {
+        await SessionRoomApi.patchScene(sceneId, patch);
+      } catch (err) {
+        console.error(err);
+        Utils.showToast(audioErrorMessage(err, "シーンの音源設定を保存できませんでした"), "error");
+        await renderScenesModal();
+      }
+    });
   }
 
   function closeMenus() {
@@ -2280,8 +2882,16 @@
     state.logMode = String(Utils.getQueryParam("mode") || "").toLowerCase() === "log";
     state.layout = loadLayout();
     state.boardLayout = loadBoardLayout();
+    state.audioLayout = loadAudioLayout();
+    state.audioEnabled = readAudioEnabled();
+    state.audioPrefs = readAudioPrefs();
     if (state.logMode) {
       document.title = "セッションルームのログ | FCTZS TRPG部";
+      state.audioLayout.open = false;
+      const audioBar = $("sr-audio-bar");
+      if (audioBar) audioBar.hidden = true;
+      const audioPanel = $("sr-audio");
+      if (audioPanel) audioPanel.hidden = true;
     }
     bindUi();
 
@@ -2347,6 +2957,7 @@
       renderBoard();
       syncSpotlight();
       applyBoardLayout();
+      applyAudioLayout();
       renderPanels();
       requestAnimationFrame(() => layoutPanels());
       if (!state.logMode) {

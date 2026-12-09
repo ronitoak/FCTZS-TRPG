@@ -57,6 +57,7 @@ const ROOM_CAPABILITIES = Object.freeze({
   edit_scenes: Object.freeze(["gm"]),
   edit_board: Object.freeze(["gm"]),
   edit_panels: Object.freeze(["gm"]),
+  edit_audio: Object.freeze(["gm"]),
   spotlight: Object.freeze(["gm"]),
   switch_scene: Object.freeze(["gm"]),
   post_chat: Object.freeze(["gm", "pl"]),
@@ -322,6 +323,384 @@ function presentSpotlight(room, r2PublicUrl) {
 /** multipart の add_to_board は "1" のときだけ真。 */
 function isAddToBoardFlag(value) {
   return String(value == null ? "" : value).trim() === "1";
+}
+
+/** Issue #70: BGM と SE は kind ごとにこの件数まで。超過は 400。 */
+const AUDIO_KINDS = Object.freeze(["bgm", "se"]);
+const AUDIO_TRACK_LIMIT = 20;
+const AUDIO_TITLE_MAX = 100;
+const AUDIO_MAX_BYTES = 20 * 1024 * 1024;
+const AUDIO_VOLUME_DEFAULT = 50;
+const AUDIO_VOLUME_MIN = 0;
+const AUDIO_VOLUME_MAX = 100;
+const BGM_ACTIONS = Object.freeze(["keep", "play", "stop"]);
+const BGM_PLAYBACK_ACTIONS = Object.freeze(["play", "stop", "pause"]);
+const AUDIO_ALLOWED_EXTENSIONS = Object.freeze([".mp3", ".ogg", ".m4a", ".wav"]);
+const AUDIO_EXT_TO_MIME = Object.freeze({
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".wav": "audio/wav"
+});
+const AUDIO_MIME_ALIASES = Object.freeze({
+  ".mp3": Object.freeze(["audio/mpeg", "audio/mp3"]),
+  ".ogg": Object.freeze(["audio/ogg", "application/ogg"]),
+  ".m4a": Object.freeze(["audio/mp4", "audio/x-m4a", "audio/m4a"]),
+  ".wav": Object.freeze(["audio/wav", "audio/wave", "audio/x-wav"])
+});
+
+function isSafeAudioKey(key) {
+  return isSafePrefixedImageKey(key, "audio/");
+}
+
+/** `audio/<room_id>/<uuid>.<ext>` だけを削除対象にする。 */
+function audioKeyBelongsToRoom(key, roomId) {
+  const text = key != null ? String(key).trim() : "";
+  const rid = roomId != null ? String(roomId).trim() : "";
+  if (!isSafeAudioKey(text) || !rid) return false;
+  const expected = `audio/${rid}/`;
+  if (!text.startsWith(expected)) return false;
+  const rest = text.slice(expected.length);
+  if (!rest || rest.includes("/")) return false;
+  return /^[0-9a-f-]{36}\.(mp3|ogg|m4a|wav)$/i.test(rest);
+}
+
+function buildAudioKey(roomId, ext, objectId) {
+  const rid = roomId != null ? String(roomId).trim() : "";
+  const oid = objectId != null ? String(objectId).trim() : "";
+  const normalizedExt = ext != null ? String(ext).toLowerCase() : "";
+  if (!rid || !oid) return null;
+  if (oid.includes("/") || oid.includes("..")) return null;
+  if (!AUDIO_ALLOWED_EXTENSIONS.includes(normalizedExt)) return null;
+  return `audio/${rid}/${oid}${normalizedExt}`;
+}
+
+function audioUrlFromKey(audioKey, r2PublicUrl) {
+  const key = audioKey != null ? String(audioKey).trim() : "";
+  if (!isSafeAudioKey(key)) return null;
+  const base = r2PublicUrl != null ? String(r2PublicUrl).replace(/\/+$/, "") : "";
+  if (!base) return null;
+  return `${base}/${key}`;
+}
+
+/**
+ * 拡張子が mp3 / ogg / m4a / wav であること。
+ * Content-Type が付いているときは拡張子と一致する音声型だけを受ける。
+ * 20MB を超えたら 413（画像アップロードと同じ）。
+ */
+function validateAudioFile({ name, type, size } = {}) {
+  const originalName = name != null ? String(name) : "";
+  const extMatch = originalName.match(/\.[^.]+$/);
+  const ext = extMatch ? extMatch[0].toLowerCase() : "";
+  if (!AUDIO_ALLOWED_EXTENSIONS.includes(ext)) {
+    return { ok: false, status: 400, error: "Unsupported file extension" };
+  }
+  const mimeType = type != null ? String(type).toLowerCase().trim() : "";
+  const allowed = AUDIO_MIME_ALIASES[ext] || [];
+  if (mimeType && !allowed.includes(mimeType)) {
+    return { ok: false, status: 400, error: "Unsupported content type" };
+  }
+  const fileSize = Number(size);
+  if (Number.isFinite(fileSize) && fileSize > AUDIO_MAX_BYTES) {
+    return { ok: false, status: 413, error: "File too large" };
+  }
+  return {
+    ok: true,
+    ext,
+    contentType: mimeType || AUDIO_EXT_TO_MIME[ext]
+  };
+}
+
+/** 表示名。空は許す。100字を超えたら切り捨てず 400。 */
+function normalizeAudioTitle(raw) {
+  if (raw == null) return { ok: true, title: "" };
+  const title = String(raw).trim();
+  if (title.length > AUDIO_TITLE_MAX) {
+    return { ok: false, status: 400, error: "Title too long" };
+  }
+  return { ok: true, title };
+}
+
+function normalizeAudioKind(raw) {
+  const kind = raw != null ? String(raw).trim() : "";
+  if (!AUDIO_KINDS.includes(kind)) {
+    return { ok: false, status: 400, error: "kind invalid" };
+  }
+  return { ok: true, kind };
+}
+
+/** 個人音量。0〜100 の整数。不正値は既定 50。 */
+function normalizeLocalVolume(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return AUDIO_VOLUME_DEFAULT;
+  return Math.min(AUDIO_VOLUME_MAX, Math.max(AUDIO_VOLUME_MIN, Math.round(n)));
+}
+
+function presentAudioTrack(row, r2PublicUrl) {
+  if (!row || row.id == null) return null;
+  const key = row.audio_key != null ? String(row.audio_key) : "";
+  return {
+    id: row.id,
+    kind: row.kind != null ? String(row.kind) : "",
+    title: row.title != null ? String(row.title) : "",
+    audio_url: key ? audioUrlFromKey(key, r2PublicUrl) : null,
+    created_at: row.created_at || null
+  };
+}
+
+function emptyRoomAudio() {
+  return {
+    bgm_tracks: [],
+    se_tracks: [],
+    bgm: {
+      track_id: null,
+      playing: false,
+      started_at: null,
+      base_position_sec: 0,
+      title: "",
+      audio_url: null
+    },
+    se_event: null
+  };
+}
+
+/**
+ * スナップショットの audio。キー自体は出さない。
+ * 停止（track_id なし）でも bgm オブジェクトは返す。
+ */
+function presentRoomAudio(room, tracks, r2PublicUrl) {
+  const presented = (Array.isArray(tracks) ? tracks : [])
+    .map((row) => presentAudioTrack(row, r2PublicUrl))
+    .filter(Boolean);
+  const byId = new Map(presented.map((row) => [String(row.id), row]));
+  const trackId = room?.bgm_track_id != null && String(room.bgm_track_id).trim() !== ""
+    ? String(room.bgm_track_id)
+    : null;
+  const bgmTrack = trackId ? byId.get(trackId) : null;
+  const baseRaw = Number(room?.bgm_base_position_sec);
+  const bgm = {
+    track_id: trackId,
+    playing: Boolean(trackId) && Boolean(room?.bgm_playing),
+    started_at: trackId ? (room?.bgm_started_at || null) : null,
+    base_position_sec: Number.isFinite(baseRaw) && baseRaw > 0 ? baseRaw : 0,
+    title: bgmTrack ? bgmTrack.title : "",
+    audio_url: bgmTrack ? bgmTrack.audio_url : null
+  };
+  const seId = room?.se_event_id != null ? String(room.se_event_id).trim() : "";
+  const seTrackId = room?.se_track_id != null && String(room.se_track_id).trim() !== ""
+    ? String(room.se_track_id)
+    : null;
+  const seTrack = seTrackId ? byId.get(seTrackId) : null;
+  const seEvent = seId
+    ? {
+      id: seId,
+      track_id: seTrackId,
+      at: room?.se_event_at || null,
+      title: seTrack ? seTrack.title : "",
+      audio_url: seTrack ? seTrack.audio_url : null
+    }
+    : null;
+  return {
+    bgm_tracks: presented.filter((row) => row.kind === "bgm"),
+    se_tracks: presented.filter((row) => row.kind === "se"),
+    bgm,
+    se_event: seEvent
+  };
+}
+
+/**
+ * 再生位置（秒）。playing のとき base + (now - started_at)。
+ * ループの剰余はクライアントがファイル長で取る。ここでは補正しない。
+ */
+function bgmPositionSec(bgm, nowMs) {
+  const source = bgm && typeof bgm === "object" ? bgm : {};
+  const baseRaw = Number(source.base_position_sec ?? source.bgm_base_position_sec);
+  const base = Number.isFinite(baseRaw) && baseRaw > 0 ? baseRaw : 0;
+  const playing = source.playing != null ? Boolean(source.playing) : Boolean(source.bgm_playing);
+  const startedRaw = source.started_at != null ? source.started_at : source.bgm_started_at;
+  if (!playing || startedRaw == null || startedRaw === "") return base;
+  const started = Date.parse(startedRaw);
+  const now = Number(nowMs);
+  if (!Number.isFinite(started) || !Number.isFinite(now)) return base;
+  return base + Math.max(0, (now - started) / 1000);
+}
+
+/** duration があるときだけループ位置へ折る。細かいドリフト補正はしない。 */
+function playbackPositionSec(bgm, nowMs, durationSec) {
+  const raw = bgmPositionSec(bgm, nowMs);
+  const duration = Number(durationSec);
+  if (Number.isFinite(duration) && duration > 0) return raw % duration;
+  return raw;
+}
+
+function stoppedBgmPatch() {
+  return {
+    bgm_track_id: null,
+    bgm_playing: false,
+    bgm_started_at: null,
+    bgm_base_position_sec: 0
+  };
+}
+
+/**
+ * 手動の play / stop / pause。
+ * 再生中の同じ曲への play は状態を変えない。
+ * 一時停止中の同じ曲への play は base から再開する。別曲は 0 から。
+ */
+function manualBgmPatch({ room, action, track, nowIso, nowMs }) {
+  const name = action != null ? String(action).trim() : "";
+  if (!BGM_PLAYBACK_ACTIONS.includes(name)) {
+    return { ok: false, status: 400, error: "action invalid" };
+  }
+  if (name === "stop") return { ok: true, noop: false, patch: stoppedBgmPatch() };
+  if (name === "pause") {
+    const currentId = room?.bgm_track_id != null ? String(room.bgm_track_id) : "";
+    if (!currentId || !room?.bgm_playing) {
+      return { ok: false, status: 400, error: "Not playing" };
+    }
+    return {
+      ok: true,
+      noop: false,
+      patch: {
+        bgm_playing: false,
+        bgm_started_at: null,
+        bgm_base_position_sec: bgmPositionSec({
+          base_position_sec: room.bgm_base_position_sec,
+          playing: true,
+          started_at: room.bgm_started_at
+        }, nowMs)
+      }
+    };
+  }
+  if (!track || String(track.kind) !== "bgm") {
+    return { ok: false, status: 400, error: "track_id required" };
+  }
+  const same = String(room?.bgm_track_id || "") === String(track.id);
+  if (same && room?.bgm_playing) return { ok: true, noop: true, patch: null };
+  const resume = same && !room?.bgm_playing;
+  const base = resume
+    ? bgmPositionSec({
+      base_position_sec: room.bgm_base_position_sec,
+      playing: false
+    }, nowMs)
+    : 0;
+  return {
+    ok: true,
+    noop: false,
+    patch: {
+      bgm_track_id: track.id,
+      bgm_playing: true,
+      bgm_started_at: nowIso,
+      bgm_base_position_sec: base
+    }
+  };
+}
+
+function sceneAudioFieldsPresent(body) {
+  if (!body || typeof body !== "object") return false;
+  return ["bgm_action", "bgm_track_id", "se_track_id"].some((key) =>
+    Object.prototype.hasOwnProperty.call(body, key)
+  );
+}
+
+/**
+ * シーンの BGM／SE 設定。play は部屋の BGM 曲が必要。
+ * keep / stop の bgm_track_id は null にする。
+ */
+function normalizeSceneAudioInput(body, tracks) {
+  const source = body && typeof body === "object" ? body : {};
+  const list = Array.isArray(tracks) ? tracks : [];
+  const patch = {};
+  const hasAction = Object.prototype.hasOwnProperty.call(source, "bgm_action");
+  const hasBgmTrack = Object.prototype.hasOwnProperty.call(source, "bgm_track_id");
+  if (hasAction || hasBgmTrack) {
+    const action = hasAction ? String(source.bgm_action || "").trim() : "";
+    if (!BGM_ACTIONS.includes(action)) {
+      return { ok: false, status: 400, error: "bgm_action invalid" };
+    }
+    patch.bgm_action = action;
+    if (action === "play") {
+      const id = source.bgm_track_id != null ? String(source.bgm_track_id).trim() : "";
+      if (!id) return { ok: false, status: 400, error: "bgm_track_id required" };
+      const found = list.find((row) => String(row.id) === id && String(row.kind) === "bgm");
+      if (!found) return { ok: false, status: 400, error: "BGM track not found" };
+      patch.bgm_track_id = found.id;
+    } else {
+      patch.bgm_track_id = null;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(source, "se_track_id")) {
+    const raw = source.se_track_id;
+    if (raw == null || String(raw).trim() === "") {
+      patch.se_track_id = null;
+    } else {
+      const id = String(raw).trim();
+      const found = list.find((row) => String(row.id) === id && String(row.kind) === "se");
+      if (!found) return { ok: false, status: 400, error: "SE track not found" };
+      patch.se_track_id = found.id;
+    }
+  }
+  return { ok: true, patch };
+}
+
+/**
+ * シーン切替で部屋の再生列へ書く差分。
+ * keep は BGM を触らない。曲が無い play や kind 違いの SE はその項目だけ適用しない。
+ * 何も無ければ null。
+ */
+function sceneSwitchAudioPatch({ scene, tracks, nowIso, eventId }) {
+  if (!scene) return null;
+  const list = Array.isArray(tracks) ? tracks : [];
+  const action = BGM_ACTIONS.includes(scene.bgm_action) ? scene.bgm_action : "keep";
+  const patch = {};
+  let touched = false;
+  if (action === "stop") {
+    Object.assign(patch, stoppedBgmPatch());
+    touched = true;
+  } else if (action === "play") {
+    const id = scene.bgm_track_id != null ? String(scene.bgm_track_id) : "";
+    const found = list.find((row) => String(row.id) === id && String(row.kind) === "bgm");
+    if (found) {
+      patch.bgm_track_id = found.id;
+      patch.bgm_playing = true;
+      patch.bgm_started_at = nowIso;
+      patch.bgm_base_position_sec = 0;
+      touched = true;
+    }
+  }
+  const seId = scene.se_track_id != null ? String(scene.se_track_id).trim() : "";
+  if (seId) {
+    const found = list.find((row) => String(row.id) === seId && String(row.kind) === "se");
+    const event = eventId != null ? String(eventId).trim() : "";
+    if (found && event) {
+      patch.se_event_id = event;
+      patch.se_track_id = found.id;
+      patch.se_event_at = nowIso;
+      touched = true;
+    }
+  }
+  return touched ? patch : null;
+}
+
+function roomHasAudioPlayback(room) {
+  if (!room || typeof room !== "object") return false;
+  if (room.bgm_track_id != null && String(room.bgm_track_id).trim() !== "") return true;
+  if (room.bgm_playing) return true;
+  if (room.se_event_id != null && String(room.se_event_id).trim() !== "") return true;
+  if (room.se_track_id != null && String(room.se_track_id).trim() !== "") return true;
+  return false;
+}
+
+function clearedRoomAudioPatch() {
+  return {
+    bgm_track_id: null,
+    bgm_playing: false,
+    bgm_started_at: null,
+    bgm_base_position_sec: 0,
+    se_event_id: null,
+    se_track_id: null,
+    se_event_at: null
+  };
 }
 
 /** Issue #69: パネルは1部屋あたりこの枚数まで。超過は 400。 */
@@ -970,6 +1349,34 @@ module.exports = {
   presentBoardImages,
   presentSpotlight,
   isAddToBoardFlag,
+  AUDIO_KINDS,
+  AUDIO_TRACK_LIMIT,
+  AUDIO_TITLE_MAX,
+  AUDIO_MAX_BYTES,
+  AUDIO_VOLUME_DEFAULT,
+  BGM_ACTIONS,
+  BGM_PLAYBACK_ACTIONS,
+  AUDIO_ALLOWED_EXTENSIONS,
+  isSafeAudioKey,
+  audioKeyBelongsToRoom,
+  buildAudioKey,
+  audioUrlFromKey,
+  validateAudioFile,
+  normalizeAudioTitle,
+  normalizeAudioKind,
+  normalizeLocalVolume,
+  presentAudioTrack,
+  emptyRoomAudio,
+  presentRoomAudio,
+  bgmPositionSec,
+  playbackPositionSec,
+  stoppedBgmPatch,
+  manualBgmPatch,
+  sceneAudioFieldsPresent,
+  normalizeSceneAudioInput,
+  sceneSwitchAudioPatch,
+  roomHasAudioPlayback,
+  clearedRoomAudioPatch,
   PANEL_LIMIT,
   PANEL_TITLE_MAX,
   PANEL_DESCRIPTION_MAX,

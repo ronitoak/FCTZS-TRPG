@@ -21,6 +21,15 @@
       <div id="sr-run-title" class="session-room-title" title="">卓名</div>
       <span id="sr-status-badge" class="session-room-status-badge" hidden>終了</span>
       <div class="session-room-header-spacer"></div>
+      <div id="sr-audio-bar" class="session-room-audio-bar">
+        <button type="button" id="sr-audio-btn" class="session-room-header-btn" aria-expanded="false" aria-controls="sr-audio">音源</button>
+        <span id="sr-audio-now" class="session-room-audio-now" hidden></span>
+        <button type="button" id="sr-audio-enable" class="session-room-audio-enable">音声を有効化</button>
+        <label class="session-room-audio-volume-label">音量
+          <input id="sr-audio-volume" type="range" min="0" max="100" value="50" aria-label="音量">
+        </label>
+        <button type="button" id="sr-audio-mute" class="session-room-header-btn" aria-pressed="false">ミュート</button>
+      </div>
       <button type="button" id="sr-board-btn" class="session-room-header-btn" aria-expanded="false" aria-controls="sr-board">掲示</button>
       <button type="button" id="sr-panel-add" class="session-room-header-btn" hidden>パネル</button>
       <button type="button" id="sr-scenes-btn" class="session-room-header-btn" hidden>シーン一覧</button>
@@ -67,6 +76,30 @@
             <button type="button" id="sr-spotlight-upload-open" class="session-room-header-btn">画像をスポット表示</button>
           </div>
           <div id="sr-board-list" class="session-room-board-list"></div>
+        </div>
+      </section>
+
+      <section id="sr-audio" class="session-room-board session-room-audio" hidden aria-label="音源">
+        <div class="session-room-board-head">
+          <span>音源</span>
+          <span class="session-room-chat-head-spacer"></span>
+          <button type="button" id="sr-audio-close" class="session-room-chat-ctrl">閉じる</button>
+        </div>
+        <div class="session-room-board-body">
+          <h4 class="session-room-audio-heading">BGM</h4>
+          <div id="sr-audio-bgm-compose" class="session-room-board-compose" hidden>
+            <input id="sr-audio-bgm-title" class="session-room-board-title-input" type="text" maxlength="100" placeholder="タイトル（100字まで）" autocomplete="off">
+            <input id="sr-audio-bgm-file" class="session-room-board-file" type="file" accept="audio/mpeg,audio/ogg,audio/mp4,audio/wav,.mp3,.ogg,.m4a,.wav">
+            <button type="button" id="sr-audio-bgm-add" class="session-room-header-btn">追加</button>
+          </div>
+          <div id="sr-audio-bgm-list" class="session-room-audio-list"></div>
+          <h4 class="session-room-audio-heading">SE</h4>
+          <div id="sr-audio-se-compose" class="session-room-board-compose" hidden>
+            <input id="sr-audio-se-title" class="session-room-board-title-input" type="text" maxlength="100" placeholder="タイトル（100字まで）" autocomplete="off">
+            <input id="sr-audio-se-file" class="session-room-board-file" type="file" accept="audio/mpeg,audio/ogg,audio/mp4,audio/wav,.mp3,.ogg,.m4a,.wav">
+            <button type="button" id="sr-audio-se-add" class="session-room-header-btn">追加</button>
+          </div>
+          <div id="sr-audio-se-list" class="session-room-audio-list"></div>
         </div>
       </section>
 

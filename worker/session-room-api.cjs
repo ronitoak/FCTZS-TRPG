@@ -1348,14 +1348,16 @@ async function closeRoom(sbServiceFetch, env, tables, roomId) {
       const cleared = await clearSpotlightIfPresent(sbServiceFetch, env, tables, current.room);
       const roomAfter = cleared.room || current.room;
       await purgeRoomPanels(sbServiceFetch, env, tables, roomAfter);
-      return { room: roomAfter, alreadyClosed: true };
+      const audioPurged = await purgeRoomAudio(sbServiceFetch, env, tables, roomAfter);
+      return { room: audioPurged.room || roomAfter, alreadyClosed: true };
     }
     return { error: { status: 409, message: "Room close failed" } };
   }
   const cleared = await clearSpotlightIfPresent(sbServiceFetch, env, tables, room);
   const roomAfter = cleared.room || room;
   await purgeRoomPanels(sbServiceFetch, env, tables, roomAfter);
-  return { room: roomAfter };
+  const audioPurged = await purgeRoomAudio(sbServiceFetch, env, tables, roomAfter);
+  return { room: audioPurged.room || roomAfter };
 }
 
 async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
@@ -1391,6 +1393,11 @@ async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
       await purgeRoomPanels(sbServiceFetch, env, tables, { ...room, status: "closed" });
     } catch (err) {
       console.error("panel purge on run close failed:", err);
+    }
+    try {
+      await purgeRoomAudio(sbServiceFetch, env, tables, { ...room, status: "closed" });
+    } catch (err) {
+      console.error("audio purge on run close failed:", err);
     }
   }
 }
@@ -1609,6 +1616,13 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   if (panelResult.error) return { error: panelResult.error };
   const panels = SR.presentPanelsForViewer(panelResult.panels, publicBase, isGm, room);
 
+  // 音源表が無い環境では空。部屋の既存取得は落とさない。
+  const audioResult = await fetchAudioTracks(sbServiceFetch, env, tables, room.id);
+  if (audioResult.error) return { error: audioResult.error };
+  const audio = audioResult.unavailable
+    ? SR.emptyRoomAudio()
+    : SR.presentRoomAudio(room, audioResult.tracks, publicBase);
+
   return {
     snapshot: {
       room: {
@@ -1635,7 +1649,8 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
       member_player_ids: memberIds,
       board_images: boardImages,
       spotlight: SR.presentSpotlight(room, publicBase),
-      panels
+      panels,
+      audio
     }
   };
 }
@@ -1871,7 +1886,7 @@ function isSchemaMissingError(status, text) {
   const body = text != null ? String(text) : "";
   if (/PGRST204|PGRST205|42P01|42703/.test(body)) return true;
   if (/schema cache|does not exist|Could not find the /i.test(body)) return true;
-  if (Number(status) === 404 && /session_room_board_images|session_room_panels|spotlight_/.test(body)) return true;
+  if (Number(status) === 404 && /session_room_board_images|session_room_panels|session_room_audio_tracks|spotlight_|bgm_track_id|se_event_id/.test(body)) return true;
   return false;
 }
 
@@ -1881,6 +1896,10 @@ function boardTableName(tables) {
 
 function panelTableName(tables) {
   return tables?.sessionRoomPanels || "session_room_panels";
+}
+
+function audioTableName(tables) {
+  return tables?.sessionRoomAudioTracks || "session_room_audio_tracks";
 }
 
 function newObjectId(explicit) {
@@ -1931,7 +1950,9 @@ async function deleteOwnedImageObject(r2Bucket, imageKey, { deleteFn = null, roo
     ? SR.spotlightImageKeyBelongsToRoom(key, roomId)
     : kind === "panel"
       ? SR.panelImageKeyBelongsToRoom(key, roomId)
-      : SR.boardImageKeyBelongsToRoom(key, roomId);
+      : kind === "audio"
+        ? SR.audioKeyBelongsToRoom(key, roomId)
+        : SR.boardImageKeyBelongsToRoom(key, roomId);
   if (!owns) return { deleted: false, key: key || null };
   if (typeof deleteFn !== "function" && !r2Bucket) return { deleted: false, key };
   const del = typeof deleteFn === "function"
@@ -2789,6 +2810,487 @@ async function deletePanel(sbServiceFetch, env, tables, {
   return { deleted: true, panel_id: found.panel.id };
 }
 
+function audioPublicBase(env, r2PublicUrl) {
+  if (r2PublicUrl != null) return String(r2PublicUrl);
+  return env?.R2_PUBLIC_URL != null ? String(env.R2_PUBLIC_URL) : "";
+}
+
+/**
+ * 音源一覧。テーブル未作成は unavailable で空配列（スナップショットを落とさない）。
+ * 並びは作成順。
+ */
+async function fetchAudioTracks(sbServiceFetch, env, tables, roomId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${audioTableName(tables)}?select=*&room_id=eq.${encodeURIComponent(roomId)}&order=created_at.asc`
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      console.warn("session_room_audio_tracks is unavailable:", text);
+      return { tracks: [], unavailable: true, detail: text };
+    }
+    return { error: { status: res.status, detail: text }, tracks: [] };
+  }
+  return { tracks: parseRows(text) };
+}
+
+async function fetchAudioTrackInRoom(sbServiceFetch, env, tables, roomId, trackId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${audioTableName(tables)}?select=*&id=eq.${encodeURIComponent(trackId)}&room_id=eq.${encodeURIComponent(roomId)}&limit=1`
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Audio is not available", detail: text } };
+    }
+    return { error: { status: res.status, detail: text } };
+  }
+  const row = parseOne(text);
+  if (!row?.id) return { error: { status: 404, message: "Audio track not found" } };
+  return { track: row };
+}
+
+async function insertAudioTrackRow(sbServiceFetch, env, tables, row) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${audioTableName(tables)}`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: [row]
+    }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Audio is not available", detail: text } };
+    }
+    return { error: { status: res.status, message: "Audio track create failed", detail: text } };
+  }
+  const inserted = parseOne(text);
+  if (!inserted?.id) return { error: { status: 500, message: "Audio track create failed" } };
+  return { track: inserted };
+}
+
+async function patchRoomAudio(sbServiceFetch, env, tables, roomId, patch) {
+  const body = { ...patch, updated_at: new Date().toISOString() };
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(roomId)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body
+    }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return {
+        error: { status: 500, message: "Audio columns are not available", detail: text },
+        schemaMissing: true
+      };
+    }
+    return { error: { status: res.status, message: "Audio update failed", detail: text } };
+  }
+  return { room: parseOne(text) };
+}
+
+/**
+ * クローズ時に音源行と R2 を消し、再生列も戻す。
+ * R2 や列更新の失敗でクローズ自体は失敗させない。
+ */
+async function purgeRoomAudio(sbServiceFetch, env, tables, room, { r2Bucket = null, deleteFn = null } = {}) {
+  if (!room?.id) return { purged: false, room };
+  try {
+    const fetched = await fetchAudioTracks(sbServiceFetch, env, tables, room.id);
+    if (fetched.unavailable) return { purged: false, unavailable: true, room };
+    if (fetched.error) {
+      console.error("audio purge list failed:", fetched.error);
+      return { purged: false, room };
+    }
+    const tracks = fetched.tracks || [];
+    const keys = tracks
+      .map((row) => (row?.audio_key != null ? String(row.audio_key) : ""))
+      .filter(Boolean);
+    if (tracks.length) {
+      const { res, text } = await sbServiceFetch(
+        env,
+        `/rest/v1/${audioTableName(tables)}?room_id=eq.${encodeURIComponent(room.id)}`,
+        { method: "DELETE", headers: { Prefer: "return=minimal" } }
+      );
+      if (!res.ok) {
+        if (isSchemaMissingError(res.status, text)) return { purged: false, unavailable: true, room };
+        console.error("audio purge delete failed:", text);
+        return { purged: false, room };
+      }
+      const bucket = r2Bucket || env?.R2_BUCKET || null;
+      for (const key of keys) {
+        await deleteOwnedImageObject(bucket, key, {
+          deleteFn,
+          roomId: room.id,
+          kind: "audio"
+        });
+      }
+    }
+    let nextRoom = room;
+    if (tracks.length || SR.roomHasAudioPlayback(room)) {
+      const cleared = await patchRoomAudio(
+        sbServiceFetch,
+        env,
+        tables,
+        room.id,
+        SR.clearedRoomAudioPatch()
+      );
+      if (cleared.error) {
+        console.error("audio column clear on close failed:", cleared.error);
+      } else if (cleared.room) {
+        nextRoom = cleared.room;
+      }
+    }
+    return { purged: true, deleted: keys.length, room: nextRoom };
+  } catch (err) {
+    console.error("audio purge failed:", err);
+    return { purged: false, room };
+  }
+}
+
+/**
+ * 音源の追加。権限と open のあとでファイルを見る。kind ごとに 21 件目は 400。
+ */
+async function createAudioTrack(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  kind = null,
+  title = null,
+  file = null,
+  r2Bucket = null,
+  putFn = null,
+  deleteFn = null,
+  objectId = null,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_audio"
+  });
+  if (gate.error) return gate;
+
+  const kindCheck = SR.normalizeAudioKind(kind);
+  if (!kindCheck.ok) return { error: { status: kindCheck.status, message: kindCheck.error } };
+  const titleCheck = SR.normalizeAudioTitle(title);
+  if (!titleCheck.ok) return { error: { status: titleCheck.status, message: titleCheck.error } };
+  if (!file) return { error: { status: 400, message: "No file uploaded" } };
+  const checked = SR.validateAudioFile({
+    name: file.name || "",
+    type: file.type || "",
+    size: file.size
+  });
+  if (!checked.ok) return { error: { status: checked.status, message: checked.error } };
+
+  const existing = await fetchAudioTracks(sbServiceFetch, env, tables, gate.room.id);
+  if (existing.unavailable) {
+    return { error: { status: 500, message: "Audio is not available", detail: existing.detail } };
+  }
+  if (existing.error) return { error: existing.error };
+  const sameKind = existing.tracks.filter((row) => String(row.kind) === kindCheck.kind);
+  if (sameKind.length >= SR.AUDIO_TRACK_LIMIT) {
+    return { error: { status: 400, message: "Audio track limit reached" } };
+  }
+
+  const oid = newObjectId(objectId);
+  const newKey = SR.buildAudioKey(gate.room.id, checked.ext, oid);
+  if (!newKey) return { error: { status: 500, message: "Failed to build audio key" } };
+  const put = await putRoomImage(r2Bucket, newKey, file.body, checked.contentType, putFn);
+  if (put.error) return put;
+
+  const now = new Date().toISOString();
+  const inserted = await insertAudioTrackRow(sbServiceFetch, env, tables, {
+    room_id: gate.room.id,
+    kind: kindCheck.kind,
+    audio_key: newKey,
+    title: titleCheck.title,
+    created_by_player_id: playerId,
+    created_at: now
+  });
+  if (inserted.error) {
+    await deleteOwnedImageObject(r2Bucket, newKey, {
+      deleteFn,
+      roomId: gate.room.id,
+      kind: "audio"
+    });
+    return inserted;
+  }
+  await touchRoomUpdatedAt(sbServiceFetch, env, tables, gate.room.id);
+  const publicBase = audioPublicBase(env, r2PublicUrl);
+  return { track: SR.presentAudioTrack(inserted.track, publicBase), room: gate.room };
+}
+
+async function updateAudioTrackTitle(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  trackId,
+  title,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_audio"
+  });
+  if (gate.error) return gate;
+  if (!trackId) return { error: { status: 400, message: "track_id required" } };
+  if (title == null) return { error: { status: 400, message: "title required" } };
+  const titleCheck = SR.normalizeAudioTitle(title);
+  if (!titleCheck.ok) return { error: { status: titleCheck.status, message: titleCheck.error } };
+
+  const found = await fetchAudioTrackInRoom(sbServiceFetch, env, tables, gate.room.id, trackId);
+  if (found.error) return found;
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${audioTableName(tables)}?id=eq.${encodeURIComponent(found.track.id)}&room_id=eq.${encodeURIComponent(gate.room.id)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: { title: titleCheck.title }
+    }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Audio is not available", detail: text } };
+    }
+    return { error: { status: res.status, message: "Audio track update failed", detail: text } };
+  }
+  const updated = parseOne(text) || { ...found.track, title: titleCheck.title };
+  await touchRoomUpdatedAt(sbServiceFetch, env, tables, gate.room.id);
+  return { track: SR.presentAudioTrack(updated, audioPublicBase(env, r2PublicUrl)) };
+}
+
+async function clearSceneAudioRefs(sbServiceFetch, env, tables, roomId, trackId) {
+  const id = encodeURIComponent(trackId);
+  const room = encodeURIComponent(roomId);
+  const bgmUrl = `/rest/v1/${tables.sessionScenes}?room_id=eq.${room}&bgm_track_id=eq.${id}`;
+  const seUrl = `/rest/v1/${tables.sessionScenes}?room_id=eq.${room}&se_track_id=eq.${id}`;
+  const bgm = await sbServiceFetch(env, bgmUrl, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: { bgm_track_id: null, bgm_action: "keep", updated_at: new Date().toISOString() }
+  });
+  if (!bgm.res.ok) {
+    if (isSchemaMissingError(bgm.res.status, bgm.text)) {
+      return { error: { status: 500, message: "Scene audio columns are not available", detail: bgm.text } };
+    }
+    return { error: { status: bgm.res.status, message: "Scene audio clear failed", detail: bgm.text } };
+  }
+  const se = await sbServiceFetch(env, seUrl, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: { se_track_id: null, updated_at: new Date().toISOString() }
+  });
+  if (!se.res.ok) {
+    if (isSchemaMissingError(se.res.status, se.text)) {
+      return { error: { status: 500, message: "Scene audio columns are not available", detail: se.text } };
+    }
+    return { error: { status: se.res.status, message: "Scene audio clear failed", detail: se.text } };
+  }
+  return { ok: true };
+}
+
+/**
+ * 音源削除。再生中の BGM なら止め、シーン参照は null に戻す。
+ * R2 削除の失敗は成功扱いにする。
+ */
+async function deleteAudioTrack(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  trackId,
+  r2Bucket = null,
+  deleteFn = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_audio"
+  });
+  if (gate.error) return gate;
+  if (!trackId) return { error: { status: 400, message: "track_id required" } };
+
+  const found = await fetchAudioTrackInRoom(sbServiceFetch, env, tables, gate.room.id, trackId);
+  if (found.error) return found;
+  const row = found.track;
+  const clearedRefs = await clearSceneAudioRefs(sbServiceFetch, env, tables, gate.room.id, row.id);
+  if (clearedRefs.error) return clearedRefs;
+
+  let room = gate.room;
+  let stopped = false;
+  if (String(room.bgm_track_id || "") === String(row.id)) {
+    const stoppedRoom = await patchRoomAudio(sbServiceFetch, env, tables, room.id, SR.stoppedBgmPatch());
+    if (stoppedRoom.error) return stoppedRoom;
+    room = stoppedRoom.room || room;
+    stopped = true;
+  }
+
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${audioTableName(tables)}?id=eq.${encodeURIComponent(row.id)}&room_id=eq.${encodeURIComponent(gate.room.id)}`,
+    { method: "DELETE", headers: { Prefer: "return=minimal" } }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Audio is not available", detail: text } };
+    }
+    return { error: { status: res.status, message: "Audio track delete failed", detail: text } };
+  }
+  await deleteOwnedImageObject(r2Bucket, row.audio_key, {
+    deleteFn,
+    roomId: gate.room.id,
+    kind: "audio"
+  });
+  if (!stopped) await touchRoomUpdatedAt(sbServiceFetch, env, tables, gate.room.id);
+  return { deleted: true, track_id: row.id, bgm_stopped: stopped, room };
+}
+
+async function setRoomBgm(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  action,
+  trackId = null,
+  now = null,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_audio"
+  });
+  if (gate.error) return gate;
+  const clock = now instanceof Date ? now : new Date();
+  let track = null;
+  if (trackId != null && String(trackId).trim() !== "") {
+    const found = await fetchAudioTrackInRoom(
+      sbServiceFetch,
+      env,
+      tables,
+      gate.room.id,
+      String(trackId).trim()
+    );
+    if (found.error) return found;
+    track = found.track;
+  }
+  const decided = SR.manualBgmPatch({
+    room: gate.room,
+    action,
+    track,
+    nowIso: clock.toISOString(),
+    nowMs: clock.getTime()
+  });
+  if (!decided.ok) return { error: { status: decided.status, message: decided.error } };
+  let room = gate.room;
+  if (!decided.noop) {
+    const patched = await patchRoomAudio(sbServiceFetch, env, tables, gate.room.id, decided.patch);
+    if (patched.error) return patched;
+    room = patched.room || { ...gate.room, ...decided.patch };
+  }
+  const tracks = await fetchAudioTracks(sbServiceFetch, env, tables, gate.room.id);
+  if (tracks.error) return { error: tracks.error };
+  const audio = SR.presentRoomAudio(room, tracks.unavailable ? [] : tracks.tracks, audioPublicBase(env, r2PublicUrl));
+  return { bgm: audio.bgm, room };
+}
+
+async function fireRoomSe(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  trackId,
+  eventId = null,
+  now = null,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_audio"
+  });
+  if (gate.error) return gate;
+  if (!trackId || String(trackId).trim() === "") {
+    return { error: { status: 400, message: "track_id required" } };
+  }
+  const found = await fetchAudioTrackInRoom(
+    sbServiceFetch,
+    env,
+    tables,
+    gate.room.id,
+    String(trackId).trim()
+  );
+  if (found.error) return found;
+  if (String(found.track.kind) !== "se") {
+    return { error: { status: 400, message: "SE track required" } };
+  }
+  const clock = now instanceof Date ? now : new Date();
+  const id = newObjectId(eventId);
+  if (!id) return { error: { status: 500, message: "Failed to build SE event id" } };
+  const patched = await patchRoomAudio(sbServiceFetch, env, tables, gate.room.id, {
+    se_event_id: id,
+    se_track_id: found.track.id,
+    se_event_at: clock.toISOString()
+  });
+  if (patched.error) return patched;
+  const tracks = await fetchAudioTracks(sbServiceFetch, env, tables, gate.room.id);
+  if (tracks.error) return { error: tracks.error };
+  const audio = SR.presentRoomAudio(
+    patched.room || gate.room,
+    tracks.unavailable ? [] : tracks.tracks,
+    audioPublicBase(env, r2PublicUrl)
+  );
+  return { se_event: audio.se_event, room: patched.room || gate.room };
+}
+
+/**
+ * シーンの BGM／SE 列を検証して patch に足す分を返す。
+ * 列の有無は呼び出し側の UPDATE で分かる。
+ */
+async function buildSceneAudioPatch(sbServiceFetch, env, tables, { room, body }) {
+  if (!SR.sceneAudioFieldsPresent(body)) return { patch: null };
+  const tracks = await fetchAudioTracks(sbServiceFetch, env, tables, room.id);
+  if (tracks.unavailable) {
+    return { error: { status: 500, message: "Audio is not available", detail: tracks.detail } };
+  }
+  if (tracks.error) return { error: tracks.error };
+  const normalized = SR.normalizeSceneAudioInput(body, tracks.tracks);
+  if (!normalized.ok) return { error: { status: normalized.status, message: normalized.error } };
+  return { patch: normalized.patch };
+}
+
+/**
+ * RPC が使えないときのシーン切替フォールバック用。
+ * 音源列が無ければ schemaMissing で切替自体は成功させる。
+ */
+async function applySceneAudioAfterSwitch(sbServiceFetch, env, tables, {
+  room,
+  scene,
+  eventId = null,
+  now = null
+}) {
+  const action = scene?.bgm_action;
+  const seRaw = scene?.se_track_id != null ? String(scene.se_track_id).trim() : "";
+  const wants = action === "play" || action === "stop" || seRaw !== "";
+  if (!wants || !room?.id) return { applied: false, room };
+  const tracks = await fetchAudioTracks(sbServiceFetch, env, tables, room.id);
+  if (tracks.unavailable) return { applied: false, schemaMissing: true, room };
+  if (tracks.error) return { error: tracks.error, room };
+  const clock = now instanceof Date ? now : new Date();
+  const id = newObjectId(eventId);
+  const patch = SR.sceneSwitchAudioPatch({
+    scene,
+    tracks: tracks.tracks,
+    nowIso: clock.toISOString(),
+    eventId: id
+  });
+  if (!patch) return { applied: false, room };
+  const patched = await patchRoomAudio(sbServiceFetch, env, tables, room.id, patch);
+  if (patched.schemaMissing) return { applied: false, schemaMissing: true, room };
+  if (patched.error) return { error: patched.error, room };
+  return { applied: true, room: patched.room || { ...room, ...patch } };
+}
+
 module.exports = {
   fetchRunForRoom,
   fetchScenarioSystem,
@@ -2844,5 +3346,14 @@ module.exports = {
   purgeRoomPanels,
   createPanel,
   updatePanel,
-  deletePanel
+  deletePanel,
+  fetchAudioTracks,
+  purgeRoomAudio,
+  createAudioTrack,
+  updateAudioTrackTitle,
+  deleteAudioTrack,
+  setRoomBgm,
+  fireRoomSe,
+  buildSceneAudioPatch,
+  applySceneAudioAfterSwitch
 };

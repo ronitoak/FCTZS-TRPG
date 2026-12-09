@@ -90,7 +90,8 @@ const SUPABASE_TABLES = Object.freeze({
   sessionMessageDocuments: "session_message_documents",
   sessionRoomStatuses: "session_room_statuses",
   sessionRoomBoardImages: "session_room_board_images",
-  sessionRoomPanels: "session_room_panels"
+  sessionRoomPanels: "session_room_panels",
+  sessionRoomAudioTracks: "session_room_audio_tracks"
 });
 
 const R2_ALLOWED_TYPES = Object.freeze(["character", "scenario", "run", "general"]);
@@ -3778,12 +3779,24 @@ async function handlePost(request, env, ctx, url) {
           system_scene_id: scene.id
         });
         if (messageInsert.error) return sessionRoomError(messageInsert.error);
+        const audioApplied = await SessionRoomApi.applySceneAudioAfterSwitch(
+          sbServiceFetch,
+          env,
+          tables,
+          {
+            room: updatedRoom,
+            scene,
+            eventId: crypto.randomUUID()
+          }
+        );
+        if (audioApplied.error) return sessionRoomError(audioApplied.error);
+        const roomAfterAudio = audioApplied.room || updatedRoom;
         return jsonOk({
           room: {
-            id: updatedRoom.id,
-            run_id: updatedRoom.run_id,
-            current_scene_id: updatedRoom.current_scene_id,
-            status: updatedRoom.status
+            id: roomAfterAudio.id,
+            run_id: roomAfterAudio.run_id,
+            current_scene_id: roomAfterAudio.current_scene_id,
+            status: roomAfterAudio.status
           },
           current_scene: scene,
           message: SessionRoom.presentMessageForViewer(messageInsert.message, null, true)
@@ -4014,6 +4027,89 @@ async function handlePost(request, env, ctx, url) {
         spotlight: result.spotlight || null,
         board_image: result.board_image || null
       }, 201);
+    }
+
+    // Issue #70: BGM / SE の追加（GM・open のみ。変換はしない）
+    if (url.pathname === "/api/session-audio-tracks") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let formData;
+      try {
+        formData = await request.formData();
+      } catch {
+        return jsonErr("Invalid multipart form", 400);
+      }
+      const roomId = String(formData.get("room_id") || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const file = formData.get("file");
+      const tables = sessionRoomTables();
+      const created = await SessionRoomApi.createAudioTrack(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        kind: formData.get("kind"),
+        title: formData.get("title"),
+        file: file && typeof file === "object"
+          ? {
+            name: file.name || "",
+            type: file.type || "",
+            size: file.size,
+            body: typeof file.stream === "function" ? file.stream() : file
+          }
+          : null,
+        r2Bucket: env.R2_BUCKET,
+        objectId: crypto.randomUUID(),
+        r2PublicUrl: resolveR2PublicUrl(env)
+      });
+      if (created.error) return sessionRoomError(created.error);
+      return jsonOk({ track: created.track }, 201);
+    }
+
+    // Issue #70: BGM の再生・停止・一時停止
+    if (url.pathname === "/api/session-rooms/bgm") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonErr("Invalid JSON", 400);
+      }
+      const roomId = String(body?.room_id || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const tables = sessionRoomTables();
+      const result = await SessionRoomApi.setRoomBgm(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        action: body?.action,
+        trackId: body?.track_id != null ? String(body.track_id).trim() : null,
+        r2PublicUrl: resolveR2PublicUrl(env)
+      });
+      if (result.error) return sessionRoomError(result.error);
+      return jsonOk({ bgm: result.bgm });
+    }
+
+    // Issue #70: SE の手動発火
+    if (url.pathname === "/api/session-rooms/se") {
+      const linked = await requireLinkedPlayer(request, env);
+      if (linked.response) return linked.response;
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonErr("Invalid JSON", 400);
+      }
+      const roomId = String(body?.room_id || "").trim();
+      if (!roomId) return jsonErr("room_id required", 400);
+      const tables = sessionRoomTables();
+      const result = await SessionRoomApi.fireRoomSe(sbServiceFetch, env, tables, {
+        playerId: linked.playerId,
+        roomId,
+        trackId: body?.track_id != null ? String(body.track_id).trim() : null,
+        eventId: crypto.randomUUID(),
+        r2PublicUrl: resolveR2PublicUrl(env)
+      });
+      if (result.error) return sessionRoomError(result.error);
+      return jsonOk({ se_event: result.se_event || null });
     }
 
     if (url.pathname === "/api/session-scenes") {
@@ -5153,6 +5249,39 @@ async function handlePost(request, env, ctx, url) {
 
 async function handlePatch(request, env, ctx, url) {
   if (request.method === "PATCH") {
+    // Issue #70: 音源のタイトル変更（GM・open のみ）
+    if (url.pathname === "/api/session-audio-tracks") {
+      try {
+        const linked = await requireLinkedPlayer(request, env);
+        if (linked.response) return linked.response;
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonErr("Invalid JSON", 400);
+        }
+        const roomId = String(body?.room_id || "").trim();
+        const trackId = String(body?.track_id || "").trim();
+        if (!roomId) return jsonErr("room_id required", 400);
+        if (!trackId) return jsonErr("track_id required", 400);
+        if (!Object.prototype.hasOwnProperty.call(body || {}, "title")) {
+          return jsonErr("title required", 400);
+        }
+        const tables = sessionRoomTables();
+        const updated = await SessionRoomApi.updateAudioTrackTitle(sbServiceFetch, env, tables, {
+          playerId: linked.playerId,
+          roomId,
+          trackId,
+          title: body.title,
+          r2PublicUrl: resolveR2PublicUrl(env)
+        });
+        if (updated.error) return sessionRoomError(updated.error);
+        return jsonOk({ track: updated.track });
+      } catch (e) {
+        return jsonErr(e.message, 500);
+      }
+    }
+
     // Issue #69: パネルの位置・幅・重なり・表示・タイトル・説明文（GM・open のみ）
     if (url.pathname === "/api/session-panels") {
       try {
@@ -5256,6 +5385,19 @@ async function handlePatch(request, env, ctx, url) {
         if (Object.prototype.hasOwnProperty.call(body, "image_key")
           || Object.prototype.hasOwnProperty.call(body, "background_r2_key")) {
           return jsonErr("image_key updates require /api/session-scenes/image", 400);
+        }
+        if (SessionRoom.sceneAudioFieldsPresent(body)) {
+          if (!SessionRoom.roleCan(gate.role, "edit_audio")) {
+            return jsonErr("Forbidden", 403);
+          }
+          const audioPatch = await SessionRoomApi.buildSceneAudioPatch(
+            sbServiceFetch,
+            env,
+            tables,
+            { room: gate.room, body }
+          );
+          if (audioPatch.error) return sessionRoomError(audioPatch.error);
+          if (audioPatch.patch) Object.assign(patch, audioPatch.patch);
         }
         const { res, text } = await sbServiceFetch(
           env,
@@ -5489,6 +5631,39 @@ async function handlePatch(request, env, ctx, url) {
 
 async function handleDelete(request, env, url) {
   if (request.method === "DELETE") {
+    // Issue #70: 音源の削除。再生中なら止め、シーン参照は外す。R2 失敗は成功扱い。
+    if (url.pathname === "/api/session-audio-tracks") {
+      try {
+        const linked = await requireLinkedPlayer(request, env);
+        if (linked.response) return linked.response;
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonErr("Invalid JSON", 400);
+        }
+        const roomId = String(body?.room_id || "").trim();
+        const trackId = String(body?.track_id || "").trim();
+        if (!roomId) return jsonErr("room_id required", 400);
+        if (!trackId) return jsonErr("track_id required", 400);
+        const tables = sessionRoomTables();
+        const removed = await SessionRoomApi.deleteAudioTrack(sbServiceFetch, env, tables, {
+          playerId: linked.playerId,
+          roomId,
+          trackId,
+          r2Bucket: env.R2_BUCKET
+        });
+        if (removed.error) return sessionRoomError(removed.error);
+        return jsonOk({
+          deleted: true,
+          track_id: removed.track_id,
+          bgm_stopped: Boolean(removed.bgm_stopped)
+        });
+      } catch (e) {
+        return jsonErr(e.message, 500);
+      }
+    }
+
     // Issue #69: パネル削除。R2 失敗は成功扱い。
     if (url.pathname === "/api/session-panels") {
       try {

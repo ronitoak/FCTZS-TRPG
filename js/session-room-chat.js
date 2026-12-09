@@ -181,14 +181,18 @@
     const mine = myPlayerId && String(message?.sender_player_id || "") === String(myPlayerId);
     const stamp = timeHtml(message, { showTime, showDate });
 
-    if (kind === "chat") {
-      const body = Utils.renderMultilineText(message.body || "");
+    if (kind === "chat" || kind === "secret_chat") {
+      // 本文が無い secret_chat は範囲外。話者と時刻は残し、本文の位置だけ「秘匿」。
+      const hidden = kind === "secret_chat" && (message.body == null || String(message.body) === "");
+      const bodyHtml = hidden
+        ? `<div class="session-room-line-secret">秘匿</div>`
+        : `<div class="session-room-line-body">${Utils.renderMultilineText(message.body || "")}</div>`;
       return `<div class="session-room-line${mine ? " is-mine" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
         <div class="session-room-line-meta">
           <span class="session-room-line-name ${nameClass}">${Utils.escapeHtml(speaker || "地の文")}</span>
           ${stamp}
         </div>
-        <div class="session-room-line-body">${body}</div>
+        ${bodyHtml}
       </div>`;
     }
 

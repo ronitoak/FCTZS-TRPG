@@ -563,6 +563,7 @@ test("PL の gm / selected は 403 にならず、全員公開は secret 行を�
   const secretBody = calls.find((c) => c.path.includes("session_message_secrets"))?.body?.[0];
   assert.equal(secretBody.visibility, "gm");
   assert.deepEqual(secretBody.visible_to_player_ids, []);
+  assert.equal(Object.prototype.hasOwnProperty.call(secretBody, "body"), false);
   assert.equal(calls.find((c) => c.path.includes("session_messages"))?.body?.[0].dice_result, null);
   assert.equal(calls.find((c) => c.path.includes("session_messages"))?.body?.[0].kind, "secret_dice");
 
@@ -580,6 +581,7 @@ test("PL の gm / selected は 403 にならず、全員公開は secret 行を�
   assert.equal(selectedBody.visibility, "selected");
   assert.deepEqual(selectedBody.visible_to_player_ids, ["p-a", "p-b"]);
   assert.equal(selectedBody.dice_result.type, "generic");
+  assert.equal(Object.prototype.hasOwnProperty.call(selectedBody, "body"), false);
 });
 
 test("画面は結果がある秘匿だけ出目を描き、無いときは秘匿とだけ出す", () => {

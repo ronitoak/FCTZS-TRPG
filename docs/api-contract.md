@@ -37,7 +37,7 @@
 | 5 | GET | `/api/sessions` | 開催予定（列限定） |
 | 6 | GET | `/api/characters` | キャラ一覧（列限定） |
 | 6b | GET | `/api/character_status_params?character_id=` | 汎用ステータス／パラメータ行（Issue #6）。書込は POST upsert / DELETE 洗替。作成時は `POST /api/character_full` の `status_params` |
-| 6c | GET | `/api/session-rooms?run_id=` | セッションルーム復元（Issue #7/#19）。Bearer + 名簿連携必須。参加者のみ。秘匿結果は GM 応答にだけ付く |
+| 6c | GET | `/api/session-rooms?run_id=` | セッションルーム復元（Issue #7/#19）。Bearer + 名簿連携必須。参加者のみ。秘匿（ダイス結果・発言本文）は GM・投稿者・開示先の応答にだけ付く |
 | 7 | GET | `/api/comments/recent/with_names` | 最近コメント。失敗時は `/api/comments/recent` |
 
 クエリは PostgREST 風（`id=eq...`, `order=...`）を Worker が中継する画面がある。新規クライアントは **パス＋必要最小限の query** に留める。
@@ -174,7 +174,7 @@ Web 実装: [`js/home.js`](../js/home.js) の `resolvePlayerLinkBanner`。
 
 ## セッションルーム（Issue #7 / #19）
 
-SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。既適用の DB へ公開範囲を足す差分は [`sql/session-dice-visibility-2026-12.sql.md`](./sql/session-dice-visibility-2026-12.sql.md)（本番未適用。デプロイ前に Dashboard で実行）。  
+SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。既適用の DB へ公開範囲を足す差分は [`sql/session-dice-visibility-2026-12.sql.md`](./sql/session-dice-visibility-2026-12.sql.md)、通常文の秘匿（`secret_chat`）は [`sql/session-secret-chat-2026-12.sql.md`](./sql/session-secret-chat-2026-12.sql.md)（いずれも本番未適用。デプロイ前に Dashboard で実行）。未適用でも既存の部屋機能は動き、`secret_chat` の投稿と、その行を含む取得だけが失敗し得る。  
 同期の配信は Supabase Realtime（自作 WS / Durable Objects なし）。書込は Worker（Service Role）経由。クライアント直 INSERT は RLS で不可。  
 命名・権限は決定版定義（`issue-7-spec.md`）に統一。
 
@@ -185,6 +185,7 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 - `session_rooms.status === 'closed'` または `runs.status === 'done'` のとき書込系は 409。closed は終端（再開なし）
 - done の卓では部屋を新規作成しない（ensure は 409）
 - 秘匿ダイス結果は `session_message_secrets`（jsonb）に分離。`visibility` が `gm` / `selected` のときだけ別表。範囲外の JSON には `dice_result` / `visibility` / `visible_to_player_ids` をキーごと載せない。見られるのは GM・振った本人・開示先。終了後も同じ
+- 通常文も同じ公開範囲。`gm` / `selected` は `kind=secret_chat`。本文は `session_message_secrets.body` のみで、公開行の `body` は NULL。範囲外の JSON には `body` / `visibility` / `visible_to_player_ids` をキーごと載せない。見られる人は secret_dice と同じ（`can_view_session_message_secret`）。終了後も同じ。資料（document）は対象外。発言上限は 2000 字のまま
 - シーン一覧の `image_key` / `image_url` は GM に全件、PL には現在シーンのみ（公開 r2.dev URL。推測不能キーで担保）
 - シーン画像の書込は `POST`/`DELETE` `/api/session-scenes/image` のみ。認可→検証→R2 put→DB→旧削除。DB 失敗時は新オブジェクトを巻き戻す
 - 進行中のメッセージ取得は `kind=system` を返さない。`include_system=1` は closed 時のみ
@@ -203,8 +204,8 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 | DELETE | `/api/session-scenes/image?room_id=&scene_id=` | GM・open のみ。`image_key` を NULL にし旧 R2 オブジェクトを削除 |
 | PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない。専用 image エンドポイントを使う） |
 | DELETE | `/api/session-scenes?id=` | GM のみ。現在シーン削除時は最小 sort_order へ自動移動＋隠し system（残り無しは NULL）。削除成功後に旧 `image_key` の R2 も削除 |
-| GET | `/api/session-messages?room_id=` | ログ。`latest=1`（最新 N・未指定時の既定） / `latest=0`（先頭から昇順・Issue #11） / `before_seq`（過去方向） / `after_seq`（前方追従） / `limit`（上限 500） / `include_system`（closed のみ） / `kinds`（カンマ区切りの kind フィルター、例 `dice,secret_dice`）。`after_seq` と `before_seq`／`latest=1` は排他。秘匿結果は GM・振った本人・開示先だけ。終了後も公開範囲は維持。document は title のみ |
-| POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice / secret_dice は専用エンドポイント）。document は title/body を別表へ対で保存 |
+| GET | `/api/session-messages?room_id=` | ログ。`latest=1`（最新 N・未指定時の既定） / `latest=0`（先頭から昇順・Issue #11） / `before_seq`（過去方向） / `after_seq`（前方追従） / `limit`（上限 500） / `include_system`（closed のみ） / `kinds`（カンマ区切りの kind フィルター、例 `dice,secret_dice`。判定のみに `secret_chat` は含めない）。`after_seq` と `before_seq`／`latest=1` は排他。秘匿（secret_dice の結果、secret_chat の本文）は GM・投稿者本人・開示先だけ。終了後も公開範囲は維持。document は title のみ |
+| POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice / secret_dice は専用エンドポイント。secret_chat はクライアントが送る kind ではなく、chat の visibility からサーバーが付ける）。chat は `visibility` が `all`（省略時）なら従来の `kind=chat`。`gm` / `selected` は `kind=secret_chat`（本文は secrets のみ。公開行の body は NULL）。`selected` の検証はダイスと同じ `invalid_visibility`。document は title/body を別表へ対で保存し、visibility は見ない |
 | POST | `/api/session-dice-rolls` | 参加者（GM / PL）。`{ room_id, command, visibility?, visible_to_player_ids?, sender_character_id?, speaker_label? }`。`visibility` は `all`（省略時）/ `gm` / `selected`。`selected` は開示先 1 件以上かつ全員が参加者。不正は 400 `invalid_visibility` で行を作らない。`all` は `kind=dice`、`gm` / `selected` は `kind=secret_dice`（結果は secrets のみ）。版は卓シナリオから自動決定。エラー時は理由コード（`parse_error` / `unknown_placeholder` / `edition_unresolved` / `limit_exceeded` / `invalid_visibility`）付き 400 で行を作らない |
 | GET | `/api/session-message-documents?message_id=` | 資料本文。参加者のみ（closed 後も可） |
 | PATCH | `/api/session-room-statuses` | `{ room_id, character_id, label, value }`。membership 必須。GM=全キャラ、PL=自キャラ。値はクランプしない |

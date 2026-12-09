@@ -50,7 +50,7 @@ impressions … 卓単位の感想（参加者限定閲覧）
 posts     … なりきりチャット投稿
 
 session_rooms ──┬── session_scenes
-                ├── session_messages ──┬── session_message_secrets（秘匿結果・GM/本人/開示先）
+                ├── session_messages ──┬── session_message_secrets（秘匿ダイス結果・秘匿発言本文・GM/本人/開示先）
                 │                      └── session_message_documents（資料本文）
                 └── session_room_statuses
 ```
@@ -95,8 +95,8 @@ session_rooms ──┬── session_scenes
 | **posts** | なりきりチャット投稿 |
 | **session_rooms** | セッションルーム。`runs` と 1:1（`run_id` UNIQUE）。`status` open/closed。SQL: `docs/sql/session-room-2026-12.sql.md` |
 | **session_scenes** | ルーム内シーン（名前・並び・`image_key`）。PL の SELECT は現在シーンのみ |
-| **session_messages** | chat/dice/secret_dice/system/document。秘匿結果・資料本文は別表。system は RLS で進行中非表示 |
-| **session_message_secrets** | 秘匿ダイス結果（jsonb）と `visibility` / `visible_to_player_ids`。SELECT は GM・振った本人・開示先。Realtime 非掲載。SQL: `docs/sql/session-dice-visibility-2026-12.sql.md` |
+| **session_messages** | chat/secret_chat/dice/secret_dice/system/document。秘匿の本文・結果と資料本文は別表。secret_chat の公開行に本文は置かない。system は RLS で進行中非表示 |
+| **session_message_secrets** | 秘匿ダイス結果（jsonb）、秘匿発言の `body`、`visibility` / `visible_to_player_ids`。SELECT は GM・投稿者本人・開示先（`can_view_session_message_secret`）。Realtime 非掲載。SQL: `docs/sql/session-dice-visibility-2026-12.sql.md`、`docs/sql/session-secret-chat-2026-12.sql.md`（後者は本番未適用） |
 | **session_message_documents** | 資料 title/body。参加者 SELECT。Realtime 非掲載 |
 | **session_room_statuses** | 部屋内ステータス行スナップショット（シートへ書き戻さない） |
 | **system_attributes** | システム別属性マスタ |

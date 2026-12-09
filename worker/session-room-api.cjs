@@ -689,6 +689,54 @@ async function fetchSecretsForMessages(sbServiceFetch, env, tables, messageIds) 
   return map;
 }
 
+/**
+ * secret_chat の本文付き secrets。select に body を含む。
+ * 列が未適用だとこの取得だけ失敗する。secret_dice の取得は fetchSecretsForMessages のまま。
+ */
+async function fetchSecretChatSecrets(sbServiceFetch, env, tables, messageIds) {
+  const map = new Map();
+  const ids = [...new Set((messageIds || []).map((id) => String(id)).filter(Boolean))];
+  if (ids.length === 0) return { secrets: map };
+  const encoded = ids.map(encodeURIComponent).join(",");
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${tables.sessionMessageSecrets}?select=message_id,dice_result,visibility,visible_to_player_ids,body&message_id=in.(${encoded})`
+  );
+  if (!res.ok) return { error: { status: res.status, detail: text }, secrets: map };
+  for (const row of parseRows(text)) {
+    if (!row?.message_id) continue;
+    map.set(String(row.message_id), {
+      dice_result: row.dice_result,
+      visibility: row.visibility === "selected" ? "selected" : "gm",
+      visible_to_player_ids: Array.isArray(row.visible_to_player_ids)
+        ? row.visible_to_player_ids.map((id) => String(id))
+        : [],
+      body: typeof row.body === "string" ? row.body : null
+    });
+  }
+  return { secrets: map };
+}
+
+/**
+ * secret_dice は本文列なしで取り、secret_chat があるときだけ body 列を取る。
+ * secret_chat 行が無い部屋では body 列を参照しない。
+ */
+async function loadSecretsForMessages(sbServiceFetch, env, tables, messages) {
+  const rows = Array.isArray(messages) ? messages : [];
+  const diceIds = rows
+    .filter((row) => String(row?.kind) === "secret_dice")
+    .map((row) => row.id);
+  const chatIds = rows
+    .filter((row) => String(row?.kind) === "secret_chat")
+    .map((row) => row.id);
+  const secrets = await fetchSecretsForMessages(sbServiceFetch, env, tables, diceIds);
+  if (!chatIds.length) return { secrets };
+  const chat = await fetchSecretChatSecrets(sbServiceFetch, env, tables, chatIds);
+  if (chat.error) return { error: chat.error, secrets };
+  for (const [id, record] of chat.secrets) secrets.set(id, record);
+  return { secrets };
+}
+
 async function fetchDocumentTitles(sbServiceFetch, env, tables, messageIds) {
   const map = new Map();
   const ids = [...new Set((messageIds || []).map((id) => String(id)).filter(Boolean))];
@@ -859,19 +907,29 @@ async function insertSecret(sbServiceFetch, env, tables, messageId, roomId, secr
   const visibleTo = visibility === "selected" && Array.isArray(record.visible_to_player_ids)
     ? record.visible_to_player_ids.map((id) => String(id))
     : [];
+  // secret_chat だけ body 列を送る。secret_dice は列が未追加の DB でも従来どおり dice_result だけ。
+  const row = record.kind === "secret_chat"
+    ? {
+      message_id: messageId,
+      room_id: roomId,
+      body: record.body,
+      visibility,
+      visible_to_player_ids: visibleTo
+    }
+    : {
+      message_id: messageId,
+      room_id: roomId,
+      dice_result: record.dice_result,
+      visibility,
+      visible_to_player_ids: visibleTo
+    };
   const { res, text } = await sbServiceFetch(
     env,
     `/rest/v1/${tables.sessionMessageSecrets}`,
     {
       method: "POST",
       headers: { Prefer: "return=representation" },
-      body: [{
-        message_id: messageId,
-        room_id: roomId,
-        dice_result: record.dice_result,
-        visibility,
-        visible_to_player_ids: visibleTo
-      }]
+      body: [row]
     }
   );
   if (!res.ok) return { error: { status: res.status, detail: text } };
@@ -900,6 +958,103 @@ async function deleteMessage(sbServiceFetch, env, tables, messageId) {
   );
   if (!res.ok) return { error: { status: res.status, detail: text } };
   return { ok: true };
+}
+
+/**
+ * 通常文の投稿。visibility が gm / selected のときは kind=secret_chat。
+ * 本文は session_message_secrets.body だけに置き、公開行の body は null。
+ * 失敗時はメッセージ行を残さない。visibility の意味は secret_dice と同じ。
+ * 資料投稿はここを通さない。
+ */
+async function postChatMessage(sbServiceFetch, env, tables, {
+  room,
+  run,
+  role,
+  playerId,
+  body,
+  visibility = "all",
+  visibleToPlayerIds = undefined,
+  visible_to_player_ids = undefined,
+  participantIds = null,
+  senderCharacterId = null,
+  speakerLabel = null
+}) {
+  if (!SR.roleCan(role, "post_chat")) {
+    return { error: { status: 403, message: "Forbidden" } };
+  }
+  if (!SR.isRoomWritable(room, run)) {
+    return { error: { status: 409, message: "Room is read-only" } };
+  }
+
+  const chatCheck = SR.assertChatPayload(body);
+  if (!chatCheck.ok) {
+    return { error: { status: 400, message: chatCheck.error } };
+  }
+
+  const participants = Array.isArray(participantIds)
+    ? participantIds
+    : SR.participantIdsForRun(run, []);
+  const normalized = SR.normalizeDiceVisibility({
+    visibility,
+    visible_to_player_ids: visibleToPlayerIds !== undefined
+      ? visibleToPlayerIds
+      : visible_to_player_ids
+  }, { participantIds: participants });
+  if (!normalized.ok) {
+    return {
+      error: {
+        status: 400,
+        message: "Invalid visibility",
+        detail: "公開範囲の指定が不正です",
+        reason: "invalid_visibility"
+      }
+    };
+  }
+
+  const isSecret = normalized.visibility !== "all";
+  const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+    room_id: room.id,
+    kind: isSecret ? "secret_chat" : "chat",
+    body: isSecret ? null : chatCheck.body,
+    sender_player_id: playerId,
+    sender_character_id: senderCharacterId,
+    speaker_label: speakerLabel,
+    dice_command: null,
+    dice_result: null,
+    system_scene_id: null
+  });
+  if (messageInsert.error) return messageInsert;
+
+  let secretRecord = null;
+  if (isSecret) {
+    secretRecord = {
+      kind: "secret_chat",
+      body: chatCheck.body,
+      visibility: normalized.visibility,
+      visible_to_player_ids: normalized.visibleToPlayerIds
+    };
+    const secretInsert = await insertSecret(
+      sbServiceFetch,
+      env,
+      tables,
+      messageInsert.message.id,
+      room.id,
+      secretRecord
+    );
+    if (secretInsert.error) {
+      await deleteMessage(sbServiceFetch, env, tables, messageInsert.message.id);
+      return { error: secretInsert.error };
+    }
+  }
+
+  return {
+    message: SR.presentMessageForViewer(
+      messageInsert.message,
+      secretRecord,
+      { isGm: role === "gm", playerId }
+    ),
+    kind: isSecret ? "secret_chat" : "chat"
+  };
 }
 
 /**
@@ -1376,10 +1531,9 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
 
   let secrets = new Map();
   if (messages.length) {
-    const secretIds = messages
-      .filter((row) => String(row.kind) === "secret_dice")
-      .map((row) => row.id);
-    secrets = await fetchSecretsForMessages(sbServiceFetch, env, tables, secretIds);
+    const loaded = await loadSecretsForMessages(sbServiceFetch, env, tables, messages);
+    if (loaded.error) return { error: loaded.error };
+    secrets = loaded.secrets;
   }
 
   const documentIds = messages
@@ -2269,6 +2423,8 @@ module.exports = {
   fetchStatuses,
   fetchMessages,
   fetchSecretsForMessages,
+  fetchSecretChatSecrets,
+  loadSecretsForMessages,
   fetchDocumentTitles,
   fetchDocumentByMessageId,
   fetchDocumentMessagesForList,
@@ -2280,6 +2436,7 @@ module.exports = {
   insertDocument,
   deleteMessage,
   postDocumentMessage,
+  postChatMessage,
   loadPlaceholderContext,
   resolveEditionForRun,
   postDiceRoll,

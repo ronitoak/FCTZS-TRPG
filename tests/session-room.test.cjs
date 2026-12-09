@@ -86,9 +86,11 @@ test("fetchMessages 契約: latest / before_seq / after_seq / kinds を Worker �
 
 test("Issue #11: kinds / latest クエリの解釈", () => {
   assert.deepEqual(SR.parseMessageKindsFilter("dice,secret_dice").kinds, ["dice", "secret_dice"]);
+  assert.deepEqual(SR.parseMessageKindsFilter("secret_chat").kinds, ["secret_chat"]);
   assert.equal(SR.parseMessageKindsFilter("dice,bogus").error, "invalid kind: bogus");
   assert.equal(SR.parseMessageKindsFilter("").kinds, null);
   assert.deepEqual(SR.DICE_FILTER_KINDS, ["dice", "secret_dice"]);
+  assert.equal(SR.DICE_FILTER_KINDS.includes("secret_chat"), false);
   assert.equal(SR.parseLatestQueryParam("0"), false);
   assert.equal(SR.parseLatestQueryParam("1"), true);
   assert.equal(SR.parseLatestQueryParam(null), null);
@@ -437,7 +439,7 @@ test("M-9 フォールバックは session_room_statuses のみ書き、characte
 test("シーン切替システム文と初期シーン名・kind 命名", () => {
   assert.equal(SR.DEFAULT_SCENE_NAME, "本編");
   assert.equal(SR.buildSystemSceneSwitchBody("書斎"), "場面を書斎に切り替えました");
-  assert.deepEqual(SR.MESSAGE_KINDS, ["chat", "dice", "secret_dice", "system", "document"]);
+  assert.deepEqual(SR.MESSAGE_KINDS, ["chat", "secret_chat", "dice", "secret_dice", "system", "document"]);
   assert.deepEqual(SR.ROOM_STATUSES, ["open", "closed"]);
   assert.equal(SR.assertSceneName("").ok, false);
 });
@@ -1328,6 +1330,14 @@ test("SQL 文書に RLS・隠し system・documents・RPC・Realtime 方針が�
   assert.match(sqlDoc, /追加しない[\s\S]*session_message_secrets/);
   assert.match(sqlDoc, /追加しない[\s\S]*session_message_documents/);
   assert.match(sqlDoc, /secret_dice' OR dice_result IS NULL/);
+  assert.match(sqlDoc, /secret_chat' OR body IS NULL/);
+  assert.match(sqlDoc, /session_message_secrets_payload_check/);
+  const secretChatSql = readFileSync(join(root, "docs", "sql", "session-secret-chat-2026-12.sql.md"), "utf8");
+  assert.match(secretChatSql, /ADD COLUMN IF NOT EXISTS body text NULL/);
+  assert.match(secretChatSql, /secret_chat/);
+  assert.match(secretChatSql, /本番に未適用/);
+  assert.match(secretChatSql, /can_view_session_message_secret/);
+  assert.doesNotMatch(secretChatSql, /CREATE OR REPLACE FUNCTION public\.can_view_session_message_secret/);
   assert.match(sqlDoc, /can_view_session_message_secret/);
   assert.match(sqlDoc, /visibility text NOT NULL DEFAULT 'gm'/);
   assert.match(sqlDoc, /visible_to_player_ids text\[\] NOT NULL DEFAULT '\{\}'/);

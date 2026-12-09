@@ -51,6 +51,7 @@
     boardLayoutSyncing: false,
     boardTitleTargetId: null,
     selectedPanelId: null,
+    panelEditId: null,
     panelInteracting: false,
     panelAspect: new Map(),
     panelUnbinds: [],
@@ -1434,7 +1435,7 @@
     const stage = panelStage();
     const stageWidth = stage ? stage.clientWidth : 0;
     el.classList.toggle("is-chrome-below", box.y < 48);
-    el.classList.toggle("is-chrome-end", stageWidth > 0 && box.x + 240 > stageWidth - 4);
+    el.classList.toggle("is-chrome-end", stageWidth > 0 && box.x + 300 > stageWidth - 4);
   }
 
   function panelErrorMessage(err, fallback) {
@@ -1549,6 +1550,7 @@
             <button type="button" data-panel-back="${id}">背面</button>
             <button type="button" data-panel-toggle="${id}">${visLabel}</button>
             <button type="button" data-panel-enlarge="${id}">拡大</button>
+            <button type="button" data-panel-edit="${id}">編集</button>
             <button type="button" data-panel-delete="${id}">削除</button>
           </div>`
         : "";
@@ -1690,15 +1692,60 @@
     }
   }
 
+  function panelTextTooLong(title, description) {
+    const normalizedTitle = String(title).replace(/\r\n/g, "\n").trim();
+    const normalizedDescription = String(description).replace(/\r\n/g, "\n").trim();
+    if (normalizedTitle.length > 100) return "タイトルは100字までです";
+    if (normalizedDescription.length > 500) return "説明文は500字までです";
+    return "";
+  }
+
+  function openPanelCompose(panel) {
+    if (!canEditPanels()) return;
+    const editing = Boolean(panel);
+    state.panelEditId = editing ? panel.id : null;
+    const heading = $("sr-panel-compose-heading");
+    if (heading) heading.textContent = editing ? "パネルを編集" : "パネルを追加";
+    const title = $("sr-panel-title");
+    const description = $("sr-panel-description");
+    if (title) title.value = editing ? String(panel.title || "") : "";
+    if (description) description.value = editing ? String(panel.description || "") : "";
+    const fileWrap = $("sr-panel-file-wrap");
+    if (fileWrap) fileWrap.hidden = editing;
+    const file = $("sr-panel-file");
+    if (file) file.value = "";
+    const submit = $("sr-panel-add-submit");
+    if (submit) submit.textContent = editing ? "保存" : "追加";
+    $("sr-panel-add-modal")?.showModal();
+  }
+
   async function submitPanelUpload() {
     if (!canEditPanels()) return;
+    const title = $("sr-panel-title")?.value || "";
+    const description = $("sr-panel-description")?.value || "";
+    const tooLong = panelTextTooLong(title, description);
+    if (tooLong) {
+      Utils.showToast(tooLong, "error");
+      return;
+    }
+    if (state.panelEditId) {
+      try {
+        await SessionRoomApi.patchPanel(state.roomId, state.panelEditId, { title, description });
+        $("sr-panel-add-modal")?.close();
+        state.panelEditId = null;
+        Utils.showToast("パネルを更新しました", "success");
+        await refreshPanels();
+      } catch (err) {
+        console.error(err);
+        Utils.showToast(panelErrorMessage(err, "パネルを更新できませんでした"), "error");
+      }
+      return;
+    }
     const file = $("sr-panel-file")?.files?.[0];
     if (!file) {
       Utils.showToast("画像を選んでください", "error");
       return;
     }
-    const title = $("sr-panel-title")?.value || "";
-    const description = $("sr-panel-description")?.value || "";
     try {
       await SessionRoomApi.uploadPanel(file, {
         roomId: state.roomId,
@@ -1709,6 +1756,7 @@
       if ($("sr-panel-title")) $("sr-panel-title").value = "";
       if ($("sr-panel-description")) $("sr-panel-description").value = "";
       if ($("sr-panel-file")) $("sr-panel-file").value = "";
+      state.panelEditId = null;
       Utils.showToast("パネルを追加しました", "success");
       await refreshPanels();
     } catch (err) {
@@ -1732,8 +1780,7 @@
       }
 
       if (t.id === "sr-panel-add") {
-        if (!canEditPanels()) return;
-        $("sr-panel-add-modal")?.showModal();
+        openPanelCompose(null);
         return;
       }
       if (t.id === "sr-panel-add-submit") {
@@ -1758,6 +1805,13 @@
       const panelEnlarge = t.closest?.("[data-panel-enlarge]");
       if (panelEnlarge) {
         openPanelViewer(panelEnlarge.getAttribute("data-panel-enlarge"));
+        return;
+      }
+      const panelEdit = t.closest?.("[data-panel-edit]");
+      if (panelEdit) {
+        const panelId = panelEdit.getAttribute("data-panel-edit");
+        const panel = panelList().find((row) => String(row.id) === String(panelId));
+        if (panel) openPanelCompose(panel);
         return;
       }
       const panelDelete = t.closest?.("[data-panel-delete]");

@@ -588,6 +588,59 @@ test("ステージ相対の矩形は外に出ず、説明文が空ならツー�
   assert.equal(StageFloat.panelZOrderToBack([{ z_order: 1 }, { z_order: 4 }]), 0);
 });
 
+test("編集はタイトルと説明文だけを PATCH する。101字と501字は切り詰めずに 400", async () => {
+  const h = createHarness();
+  const created = await addPanel(h, {
+    objectId: uuid(20),
+    title: "古い題",
+    description: "古い説明"
+  });
+  const imageKey = h.state.panels[0].image_key;
+  const saved = await SRA.updatePanel(h.sb, { R2_PUBLIC_URL: R2 }, h.tables, {
+    playerId: GM,
+    roomId: ROOM_ID,
+    panelId: created.panel.id,
+    patch: { title: "新しい題", description: "あ".repeat(500) },
+    r2PublicUrl: R2
+  });
+  assert.equal(saved.error, undefined);
+  assert.equal(saved.panel.title, "新しい題");
+  assert.equal(saved.panel.description.length, 500);
+  assert.equal(h.state.panels[0].image_key, imageKey);
+  assert.equal(h.state.panels[0].x_pct, 35);
+  assert.equal(h.state.panels[0].y_pct, 35);
+  assert.equal(h.state.panels[0].width_pct, 30);
+
+  const longTitle = await SRA.updatePanel(h.sb, { R2_PUBLIC_URL: R2 }, h.tables, {
+    playerId: GM,
+    roomId: ROOM_ID,
+    panelId: created.panel.id,
+    patch: { title: "あ".repeat(101) }
+  });
+  assert.equal(longTitle.error.status, 400);
+  assert.equal(longTitle.error.message, "Title too long");
+  assert.equal(h.state.panels[0].title, "新しい題");
+
+  const longDesc = await SRA.updatePanel(h.sb, { R2_PUBLIC_URL: R2 }, h.tables, {
+    playerId: GM,
+    roomId: ROOM_ID,
+    panelId: created.panel.id,
+    patch: { description: "あ".repeat(501) }
+  });
+  assert.equal(longDesc.error.status, 400);
+  assert.equal(longDesc.error.message, "Description too long");
+  assert.equal(h.state.panels[0].description.length, 500);
+
+  const plEdit = await SRA.updatePanel(h.sb, { R2_PUBLIC_URL: R2 }, h.tables, {
+    playerId: PL,
+    roomId: ROOM_ID,
+    panelId: created.panel.id,
+    patch: { title: "PLの題" }
+  });
+  assert.equal(plEdit.error.status, 403);
+  assert.equal(h.state.panels[0].title, "新しい題");
+});
+
 test("配線: 専用アップロード、チャットドラッグは維持、モバイルでもパネルは移動できる", () => {
   assert.match(workerSource, /\/api\/session-panels/);
   assert.match(workerSource, /sessionRoomPanels:\s*"session_room_panels"/);
@@ -612,7 +665,18 @@ test("配線: 専用アップロード、チャットドラッグは維持、モ
   assert.match(roomSource, /data-panel-back/);
   assert.match(roomSource, /data-panel-toggle/);
   assert.match(roomSource, /data-panel-enlarge/);
+  assert.match(roomSource, /data-panel-edit/);
   assert.match(roomSource, /data-panel-delete/);
+  assert.match(roomSource, /patchPanel\(state\.roomId, state\.panelEditId, \{ title, description \}\)/);
+  const textCheck = roomSource.slice(
+    roomSource.indexOf("function panelTextTooLong"),
+    roomSource.indexOf("function openPanelCompose")
+  );
+  assert.match(textCheck, /length > 100/);
+  assert.match(textCheck, /length > 500/);
+  assert.equal(textCheck.includes(".slice("), false);
+  assert.match(html, /id="sr-panel-compose-heading"/);
+  assert.match(html, /id="sr-panel-file-wrap"/);
   assert.match(roomSource, /showTip/);
   assert.match(roomSource, /session-room-panel-tip/);
   assert.match(html, /id="sr-panels"/);

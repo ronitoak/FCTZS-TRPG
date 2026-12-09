@@ -230,13 +230,15 @@
 
   <dialog id="sr-panel-add-modal" class="modal">
     <div class="modal-content">
-      <h3>パネルを追加</h3>
+      <h3 id="sr-panel-compose-heading">パネルを追加</h3>
       <label class="session-room-panel-compose-label" for="sr-panel-title">タイトル（任意・100字）</label>
       <input id="sr-panel-title" class="form-control" type="text" maxlength="100" autocomplete="off">
       <label class="session-room-panel-compose-label" for="sr-panel-description">説明文（任意・500字）</label>
       <textarea id="sr-panel-description" class="form-control session-room-panel-description-input" maxlength="500"></textarea>
-      <label class="session-room-panel-compose-label" for="sr-panel-file">画像</label>
-      <input id="sr-panel-file" class="session-room-board-file" type="file" accept="image/png,image/jpeg,image/webp">
+      <div id="sr-panel-file-wrap">
+        <label class="session-room-panel-compose-label" for="sr-panel-file">画像</label>
+        <input id="sr-panel-file" class="session-room-board-file" type="file" accept="image/png,image/jpeg,image/webp">
+      </div>
       <div class="modal-actions">
         <button type="button" id="sr-panel-add-submit" class="btn-primary">追加</button>
         <button type="button" class="btn-secondary" data-close-modal>キャンセル</button>

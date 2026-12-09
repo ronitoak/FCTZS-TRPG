@@ -1651,6 +1651,15 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     return text ? JSON.parse(text) : null;
   }
 
+  async function uploadSessionPanelImage(file, { roomId, title = "", description = "" } = {}) {
+    if (!roomId) throw new Error("roomId required");
+    return uploadSessionRoomImage("session-panels", file, {
+      room_id: roomId,
+      title: title || "",
+      description: description || ""
+    });
+  }
+
   async function uploadSessionBoardImage(file, { roomId, title = "" } = {}) {
     if (!roomId) throw new Error("roomId required");
     return uploadSessionRoomImage("session-board-images", file, {
@@ -1747,6 +1756,6 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     showToast,
     // Image Upload helper
     compressAndResizeImage, compressSceneImageKeepFormat, setupImagePreview,
-    uploadImageAsWebp, uploadSessionSceneImage, uploadSessionBoardImage, uploadSessionSpotlightImage, deleteSessionSceneImage,
+    uploadImageAsWebp, uploadSessionSceneImage, uploadSessionBoardImage, uploadSessionPanelImage, uploadSessionSpotlightImage, deleteSessionSceneImage,
   });
 })();

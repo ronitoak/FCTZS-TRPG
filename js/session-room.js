@@ -50,6 +50,11 @@
     boardDragging: false,
     boardLayoutSyncing: false,
     boardTitleTargetId: null,
+    selectedPanelId: null,
+    panelEditId: null,
+    panelInteracting: false,
+    panelAspect: new Map(),
+    panelUnbinds: [],
     logMode: false,
     diceOnly: false,
     hasMore: false
@@ -106,6 +111,10 @@
   }
 
   function canEditBoard() {
+    return Boolean(state.isGm && state.writable && !state.logMode);
+  }
+
+  function canEditPanels() {
     return Boolean(state.isGm && state.writable && !state.logMode);
   }
 
@@ -377,6 +386,9 @@
     if (compose) compose.hidden = !canEditBoard();
     const bannerEnd = $("sr-spotlight-end");
     if (bannerEnd) bannerEnd.hidden = !canEditBoard();
+    const addPanel = $("sr-panel-add");
+    if (addPanel) addPanel.hidden = !canEditPanels();
+    renderPanels();
   }
 
   function renderChatLog({ stickToBottom = true, stickToTop = false } = {}) {
@@ -1191,6 +1203,14 @@
         renderChatLog();
         renderBoard();
         syncSpotlight();
+        renderPanels();
+      },
+      async onPanel() {
+        try {
+          await refreshPanels();
+        } catch (err) {
+          console.warn("panel refresh failed", err);
+        }
       },
       async onBoard() {
         try {
@@ -1362,6 +1382,389 @@
     }
   }
 
+  function panelStage() {
+    return document.querySelector(".session-room-main");
+  }
+
+  function panelList() {
+    if (state.logMode) return [];
+    if (String(state.snapshot?.room?.status || "") !== "open") return [];
+    return Array.isArray(state.snapshot?.panels) ? state.snapshot.panels : [];
+  }
+
+  function clearPanelBindings() {
+    for (const unbind of state.panelUnbinds) {
+      try { unbind(); } catch (_) { /* 破棄済みの要素 */ }
+    }
+    state.panelUnbinds = [];
+  }
+
+  function panelAspectOf(panelId) {
+    const ratio = state.panelAspect.get(String(panelId));
+    return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+  }
+
+  function placePanelElement(el, panel) {
+    const stage = panelStage();
+    if (!stage || !el || !panel) return null;
+    const box = StageFloat.panelBoxFromPercents(
+      { x_pct: panel.x_pct, y_pct: panel.y_pct, width_pct: panel.width_pct },
+      { width: stage.clientWidth, height: stage.clientHeight },
+      panelAspectOf(panel.id)
+    );
+    applyPanelBox(el, box);
+    const z = Number(panel.z_order);
+    el.style.zIndex = String(Number.isFinite(z) ? z : 0);
+    return box;
+  }
+
+  function readPanelBox(el) {
+    return {
+      x: parseFloat(el.style.left) || 0,
+      y: parseFloat(el.style.top) || 0,
+      width: parseFloat(el.style.width) || el.offsetWidth,
+      height: parseFloat(el.style.height) || el.offsetHeight
+    };
+  }
+
+  function applyPanelBox(el, box) {
+    el.style.left = `${box.x}px`;
+    el.style.top = `${box.y}px`;
+    el.style.width = `${box.width}px`;
+    el.style.height = `${box.height}px`;
+    const stage = panelStage();
+    const stageWidth = stage ? stage.clientWidth : 0;
+    el.classList.toggle("is-chrome-below", box.y < 48);
+    el.classList.toggle("is-chrome-end", stageWidth > 0 && box.x + 300 > stageWidth - 4);
+  }
+
+  function panelErrorMessage(err, fallback) {
+    const parsed = SessionRoomApi.parseApiError(err);
+    const text = `${parsed.error || ""} ${parsed.detail || ""} ${err?.bodyText || ""}`;
+    if (text.includes("Panel limit reached")) return "パネルは30枚までです";
+    if (text.includes("Description too long")) return "説明文は500字までです";
+    if (text.includes("Title too long")) return "タイトルは100字までです";
+    if (text.includes("File too large")) return "画像は10MBまでです";
+    if (text.includes("Unsupported")) return "PNG・JPEG・WebP のみ使えます";
+    if (text.includes("Room is read-only") || parsed.status === 409) return "終了した部屋では変更できません";
+    if (parsed.status === 403) return "GM だけが変更できます";
+    return fallback;
+  }
+
+  async function refreshPanels() {
+    const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
+    if (!state.snapshot || !snap) return;
+    state.snapshot.panels = Array.isArray(snap.panels) ? snap.panels : [];
+    renderPanels();
+  }
+
+  async function savePanelPercents(panelId, box) {
+    const stage = panelStage();
+    if (!stage || !canEditPanels()) return;
+    state.panelInteracting = true;
+    const percents = StageFloat.panelPercentsFromBox(box, {
+      width: stage.clientWidth,
+      height: stage.clientHeight
+    });
+    try {
+      await SessionRoomApi.patchPanel(state.roomId, panelId, percents);
+      state.panelInteracting = false;
+      await refreshPanels();
+    } catch (err) {
+      state.panelInteracting = false;
+      throw err;
+    }
+  }
+
+  function openPanelViewer(panelId) {
+    const panel = panelList().find((row) => String(row.id) === String(panelId));
+    if (!panel?.image_url) return;
+    const title = $("sr-panel-viewer-title");
+    const img = $("sr-panel-viewer-image");
+    const desc = $("sr-panel-viewer-description");
+    const titleText = String(panel.title || "").trim();
+    const description = String(panel.description || "").trim();
+    if (title) {
+      title.textContent = titleText;
+      title.hidden = !titleText;
+    }
+    if (img) {
+      img.src = Utils.sanitizeUrlForAttr(panel.image_url);
+      img.alt = titleText || "パネル";
+    }
+    if (desc) {
+      desc.textContent = description;
+      desc.hidden = !description;
+    }
+    $("sr-panel-viewer")?.showModal();
+  }
+
+  function layoutPanels() {
+    if (state.panelInteracting) return;
+    const root = $("sr-panels");
+    if (!root) return;
+    for (const panel of panelList()) {
+      const el = root.querySelector(`[data-panel-id="${CSS.escape(String(panel.id))}"]`);
+      if (el) placePanelElement(el, panel);
+    }
+  }
+
+  function renderPanels() {
+    const root = $("sr-panels");
+    if (!root || state.panelInteracting) return;
+    clearPanelBindings();
+    const panels = panelList();
+    if (state.selectedPanelId
+      && !panels.some((row) => String(row.id) === String(state.selectedPanelId))) {
+      state.selectedPanelId = null;
+    }
+    if (!panels.length) {
+      root.replaceChildren();
+      return;
+    }
+    const editable = canEditPanels();
+    root.innerHTML = panels.map((panel) => {
+      const id = Utils.escapeHtml(String(panel.id));
+      const flags = StageFloat.panelChromeFlags(panel, {
+        canEdit: editable,
+        selected: String(state.selectedPanelId) === String(panel.id)
+      });
+      const src = Utils.sanitizeUrlForAttr(panel.image_url || "");
+      const alt = Utils.escapeHtml(String(panel.title || "").trim() || "パネル");
+      const classes = [
+        "session-room-panel",
+        flags.dimmed ? "is-hidden" : "",
+        flags.showToolbar ? "is-selected" : "",
+        flags.canDrag ? "is-editable" : ""
+      ].filter(Boolean).join(" ");
+      const tip = flags.showTip
+        ? `<div class="session-room-panel-tip" role="tooltip">${Utils.escapeHtml(flags.tipText)}</div>`
+        : "";
+      const mark = flags.showHiddenMark
+        ? `<span class="session-room-panel-hidden-mark">非表示</span>`
+        : "";
+      const visLabel = panel.visible === false ? "表示" : "非表示";
+      const toolbar = flags.showToolbar
+        ? `<div class="session-room-panel-toolbar">
+            <button type="button" data-panel-front="${id}">前面</button>
+            <button type="button" data-panel-back="${id}">背面</button>
+            <button type="button" data-panel-toggle="${id}">${visLabel}</button>
+            <button type="button" data-panel-enlarge="${id}">拡大</button>
+            <button type="button" data-panel-edit="${id}">編集</button>
+            <button type="button" data-panel-delete="${id}">削除</button>
+          </div>`
+        : "";
+      const resize = flags.showResize
+        ? `<button type="button" class="session-room-panel-resize" data-panel-resize="${id}" aria-label="サイズを変える"></button>`
+        : "";
+      return `<div class="${classes}" data-panel-id="${id}">
+        <div class="session-room-panel-hit" data-panel-hit="${id}">
+          <img class="session-room-panel-image" alt="${alt}"${src ? ` src="${src}"` : ""} draggable="false">
+        </div>
+        ${mark}
+        ${tip}
+        ${toolbar}
+        ${resize}
+      </div>`;
+    }).join("");
+
+    for (const panel of panels) {
+      const el = root.querySelector(`[data-panel-id="${CSS.escape(String(panel.id))}"]`);
+      if (!el) continue;
+      placePanelElement(el, panel);
+      const img = el.querySelector("img");
+      const rememberAspect = () => {
+        if (!img || img.naturalWidth <= 0) return;
+        state.panelAspect.set(String(panel.id), img.naturalHeight / img.naturalWidth);
+        if (!state.panelInteracting) placePanelElement(el, panel);
+      };
+      if (img) {
+        img.addEventListener("load", rememberAspect);
+        if (img.complete) rememberAspect();
+      }
+      const hit = el.querySelector("[data-panel-hit]");
+      if (hit && !editable) {
+        hit.addEventListener("click", () => openPanelViewer(panel.id));
+      }
+      if (hit && editable) {
+        let moved = false;
+        let origin = null;
+        state.panelUnbinds.push(StageFloat.bindStageFloatDrag({
+          panel: el,
+          handle: hit,
+          getStage: panelStage,
+          isEnabled: () => canEditPanels(),
+          onStart() {
+            moved = false;
+            origin = readPanelBox(el);
+            state.panelInteracting = true;
+          },
+          onPosition(pos) {
+            if (!origin || Math.abs(pos.x - origin.x) + Math.abs(pos.y - origin.y) >= 3) moved = true;
+            applyPanelBox(el, {
+              x: pos.x,
+              y: pos.y,
+              width: parseFloat(el.style.width) || el.offsetWidth,
+              height: parseFloat(el.style.height) || el.offsetHeight
+            });
+          },
+          onEnd() {
+            const box = readPanelBox(el);
+            if (!moved) {
+              state.panelInteracting = false;
+              state.selectedPanelId = panel.id;
+              renderPanels();
+              return;
+            }
+            savePanelPercents(panel.id, box).catch((err) => {
+              console.error(err);
+              Utils.showToast(panelErrorMessage(err, "パネルの位置を保存できませんでした"), "error");
+              renderPanels();
+            });
+          }
+        }));
+      }
+      const resizeHandle = el.querySelector("[data-panel-resize]");
+      if (resizeHandle && editable) {
+        state.panelUnbinds.push(StageFloat.bindStageFloatResize({
+          panel: el,
+          handle: resizeHandle,
+          getStage: panelStage,
+          getAspect: () => panelAspectOf(panel.id),
+          isEnabled: () => canEditPanels(),
+          minSize: 48,
+          onBox(box) {
+            state.panelInteracting = true;
+            applyPanelBox(el, box);
+          },
+          onEnd() {
+            savePanelPercents(panel.id, readPanelBox(el)).catch((err) => {
+              console.error(err);
+              state.panelInteracting = false;
+              Utils.showToast(panelErrorMessage(err, "パネルのサイズを保存できませんでした"), "error");
+              renderPanels();
+            });
+          }
+        }));
+      }
+    }
+  }
+
+  async function changePanelZ(panelId, direction) {
+    if (!canEditPanels() || !panelId) return;
+    const panels = panelList();
+    const zOrder = direction === "back"
+      ? StageFloat.panelZOrderToBack(panels)
+      : StageFloat.nextPanelZOrder(panels, panelId);
+    try {
+      await SessionRoomApi.patchPanel(state.roomId, panelId, { z_order: zOrder });
+      await refreshPanels();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(panelErrorMessage(err, "重なり順を変えられませんでした"), "error");
+    }
+  }
+
+  async function togglePanelVisible(panelId) {
+    if (!canEditPanels() || !panelId) return;
+    const panel = panelList().find((row) => String(row.id) === String(panelId));
+    if (!panel) return;
+    try {
+      await SessionRoomApi.patchPanel(state.roomId, panelId, { visible: panel.visible === false });
+      await refreshPanels();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(panelErrorMessage(err, "表示を切り替えられませんでした"), "error");
+    }
+  }
+
+  async function removePanel(panelId) {
+    if (!canEditPanels() || !panelId) return;
+    if (!confirm("このパネルを削除しますか？")) return;
+    try {
+      await SessionRoomApi.deletePanel(state.roomId, panelId);
+      if (String(state.selectedPanelId) === String(panelId)) state.selectedPanelId = null;
+      Utils.showToast("パネルを削除しました", "success");
+      await refreshPanels();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(panelErrorMessage(err, "パネルを削除できませんでした"), "error");
+    }
+  }
+
+  function panelTextTooLong(title, description) {
+    const normalizedTitle = String(title).replace(/\r\n/g, "\n").trim();
+    const normalizedDescription = String(description).replace(/\r\n/g, "\n").trim();
+    if (normalizedTitle.length > 100) return "タイトルは100字までです";
+    if (normalizedDescription.length > 500) return "説明文は500字までです";
+    return "";
+  }
+
+  function openPanelCompose(panel) {
+    if (!canEditPanels()) return;
+    const editing = Boolean(panel);
+    state.panelEditId = editing ? panel.id : null;
+    const heading = $("sr-panel-compose-heading");
+    if (heading) heading.textContent = editing ? "パネルを編集" : "パネルを追加";
+    const title = $("sr-panel-title");
+    const description = $("sr-panel-description");
+    if (title) title.value = editing ? String(panel.title || "") : "";
+    if (description) description.value = editing ? String(panel.description || "") : "";
+    const fileWrap = $("sr-panel-file-wrap");
+    if (fileWrap) fileWrap.hidden = editing;
+    const file = $("sr-panel-file");
+    if (file) file.value = "";
+    const submit = $("sr-panel-add-submit");
+    if (submit) submit.textContent = editing ? "保存" : "追加";
+    $("sr-panel-add-modal")?.showModal();
+  }
+
+  async function submitPanelUpload() {
+    if (!canEditPanels()) return;
+    const title = $("sr-panel-title")?.value || "";
+    const description = $("sr-panel-description")?.value || "";
+    const tooLong = panelTextTooLong(title, description);
+    if (tooLong) {
+      Utils.showToast(tooLong, "error");
+      return;
+    }
+    if (state.panelEditId) {
+      try {
+        await SessionRoomApi.patchPanel(state.roomId, state.panelEditId, { title, description });
+        $("sr-panel-add-modal")?.close();
+        state.panelEditId = null;
+        Utils.showToast("パネルを更新しました", "success");
+        await refreshPanels();
+      } catch (err) {
+        console.error(err);
+        Utils.showToast(panelErrorMessage(err, "パネルを更新できませんでした"), "error");
+      }
+      return;
+    }
+    const file = $("sr-panel-file")?.files?.[0];
+    if (!file) {
+      Utils.showToast("画像を選んでください", "error");
+      return;
+    }
+    try {
+      await SessionRoomApi.uploadPanel(file, {
+        roomId: state.roomId,
+        title,
+        description
+      });
+      $("sr-panel-add-modal")?.close();
+      if ($("sr-panel-title")) $("sr-panel-title").value = "";
+      if ($("sr-panel-description")) $("sr-panel-description").value = "";
+      if ($("sr-panel-file")) $("sr-panel-file").value = "";
+      state.panelEditId = null;
+      Utils.showToast("パネルを追加しました", "success");
+      await refreshPanels();
+    } catch (err) {
+      console.error(err);
+      Utils.showToast(panelErrorMessage(err, "パネルを追加できませんでした"), "error");
+    }
+  }
+
   function bindUi() {
     document.addEventListener("click", async (e) => {
       const t = e.target;
@@ -1373,6 +1776,47 @@
 
       if (t.closest("[data-close-modal]")) {
         t.closest("dialog")?.close();
+        return;
+      }
+
+      if (t.id === "sr-panel-add") {
+        openPanelCompose(null);
+        return;
+      }
+      if (t.id === "sr-panel-add-submit") {
+        await submitPanelUpload();
+        return;
+      }
+      const panelFront = t.closest?.("[data-panel-front]");
+      if (panelFront) {
+        await changePanelZ(panelFront.getAttribute("data-panel-front"), "front");
+        return;
+      }
+      const panelBack = t.closest?.("[data-panel-back]");
+      if (panelBack) {
+        await changePanelZ(panelBack.getAttribute("data-panel-back"), "back");
+        return;
+      }
+      const panelToggle = t.closest?.("[data-panel-toggle]");
+      if (panelToggle) {
+        await togglePanelVisible(panelToggle.getAttribute("data-panel-toggle"));
+        return;
+      }
+      const panelEnlarge = t.closest?.("[data-panel-enlarge]");
+      if (panelEnlarge) {
+        openPanelViewer(panelEnlarge.getAttribute("data-panel-enlarge"));
+        return;
+      }
+      const panelEdit = t.closest?.("[data-panel-edit]");
+      if (panelEdit) {
+        const panelId = panelEdit.getAttribute("data-panel-edit");
+        const panel = panelList().find((row) => String(row.id) === String(panelId));
+        if (panel) openPanelCompose(panel);
+        return;
+      }
+      const panelDelete = t.closest?.("[data-panel-delete]");
+      if (panelDelete) {
+        await removePanel(panelDelete.getAttribute("data-panel-delete"));
         return;
       }
 
@@ -1469,6 +1913,7 @@
           renderChatLog();
           renderBoard();
           syncSpotlight();
+          renderPanels();
         } catch (err) {
           console.error(err);
           Utils.showToast("部屋を閉じられませんでした", "error");
@@ -1767,6 +2212,7 @@
     window.addEventListener("resize", () => {
       applyChatLayout();
       applyBoardLayout();
+      layoutPanels();
     });
 
     const board = $("sr-board");
@@ -1901,6 +2347,8 @@
       renderBoard();
       syncSpotlight();
       applyBoardLayout();
+      renderPanels();
+      requestAnimationFrame(() => layoutPanels());
       if (!state.logMode) {
         await refreshPalette();
         startRealtime();

@@ -1324,7 +1324,9 @@ async function syncRoomClosedIfRunDone(sbServiceFetch, env, tables, room, run) {
     }
   );
   if (!res.ok) return { error: { status: res.status, detail: text }, room };
-  return { room: parseOne(text) || { ...room, status: "closed" } };
+  const closed = parseOne(text) || { ...room, status: "closed" };
+  await purgeRoomPanels(sbServiceFetch, env, tables, closed);
+  return { room: closed };
 }
 
 async function closeRoom(sbServiceFetch, env, tables, roomId) {
@@ -1344,12 +1346,16 @@ async function closeRoom(sbServiceFetch, env, tables, roomId) {
     if (current.error) return current;
     if (String(current.room.status) === "closed") {
       const cleared = await clearSpotlightIfPresent(sbServiceFetch, env, tables, current.room);
-      return { room: cleared.room || current.room, alreadyClosed: true };
+      const roomAfter = cleared.room || current.room;
+      await purgeRoomPanels(sbServiceFetch, env, tables, roomAfter);
+      return { room: roomAfter, alreadyClosed: true };
     }
     return { error: { status: 409, message: "Room close failed" } };
   }
   const cleared = await clearSpotlightIfPresent(sbServiceFetch, env, tables, room);
-  return { room: cleared.room || room };
+  const roomAfter = cleared.room || room;
+  await purgeRoomPanels(sbServiceFetch, env, tables, roomAfter);
+  return { room: roomAfter };
 }
 
 async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
@@ -1380,6 +1386,11 @@ async function closeRoomsForRuns(sbServiceFetch, env, tables, runIds) {
       await clearSpotlightIfPresent(sbServiceFetch, env, tables, room);
     } catch (err) {
       console.error("spotlight clear on run close failed:", err);
+    }
+    try {
+      await purgeRoomPanels(sbServiceFetch, env, tables, { ...room, status: "closed" });
+    } catch (err) {
+      console.error("panel purge on run close failed:", err);
     }
   }
 }
@@ -1593,6 +1604,11 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
   if (boardResult.error) return { error: boardResult.error };
   const boardImages = SR.presentBoardImages(boardResult.boardImages, publicBase);
 
+  // パネル表が無い環境では空。部屋の既存取得は落とさない。closed はログに出さない。
+  const panelResult = await fetchPanels(sbServiceFetch, env, tables, room.id);
+  if (panelResult.error) return { error: panelResult.error };
+  const panels = SR.presentPanelsForViewer(panelResult.panels, publicBase, isGm, room);
+
   return {
     snapshot: {
       room: {
@@ -1618,7 +1634,8 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
       messages: presented,
       member_player_ids: memberIds,
       board_images: boardImages,
-      spotlight: SR.presentSpotlight(room, publicBase)
+      spotlight: SR.presentSpotlight(room, publicBase),
+      panels
     }
   };
 }
@@ -1854,12 +1871,16 @@ function isSchemaMissingError(status, text) {
   const body = text != null ? String(text) : "";
   if (/PGRST204|PGRST205|42P01|42703/.test(body)) return true;
   if (/schema cache|does not exist|Could not find the /i.test(body)) return true;
-  if (Number(status) === 404 && /session_room_board_images|spotlight_/.test(body)) return true;
+  if (Number(status) === 404 && /session_room_board_images|session_room_panels|spotlight_/.test(body)) return true;
   return false;
 }
 
 function boardTableName(tables) {
   return tables?.sessionRoomBoardImages || "session_room_board_images";
+}
+
+function panelTableName(tables) {
+  return tables?.sessionRoomPanels || "session_room_panels";
 }
 
 function newObjectId(explicit) {
@@ -1908,7 +1929,9 @@ async function deleteOwnedImageObject(r2Bucket, imageKey, { deleteFn = null, roo
   const key = imageKey != null ? String(imageKey).trim() : "";
   const owns = kind === "spotlight"
     ? SR.spotlightImageKeyBelongsToRoom(key, roomId)
-    : SR.boardImageKeyBelongsToRoom(key, roomId);
+    : kind === "panel"
+      ? SR.panelImageKeyBelongsToRoom(key, roomId)
+      : SR.boardImageKeyBelongsToRoom(key, roomId);
   if (!owns) return { deleted: false, key: key || null };
   if (typeof deleteFn !== "function" && !r2Bucket) return { deleted: false, key };
   const del = typeof deleteFn === "function"
@@ -2434,6 +2457,338 @@ async function startSpotlightUpload(sbServiceFetch, env, tables, {
   };
 }
 
+/**
+ * パネル一覧。テーブル未作成は unavailable で空配列（スナップショットを落とさない）。
+ */
+async function fetchPanels(sbServiceFetch, env, tables, roomId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${panelTableName(tables)}?select=*&room_id=eq.${encodeURIComponent(roomId)}&order=z_order.asc,created_at.asc`
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      console.warn("session_room_panels is unavailable:", text);
+      return { panels: [], unavailable: true, detail: text };
+    }
+    return { error: { status: res.status, detail: text }, panels: [] };
+  }
+  return { panels: parseRows(text) };
+}
+
+async function fetchPanelInRoom(sbServiceFetch, env, tables, roomId, panelId) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${panelTableName(tables)}?select=*&id=eq.${encodeURIComponent(panelId)}&room_id=eq.${encodeURIComponent(roomId)}&limit=1`
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Panels are not available", detail: text } };
+    }
+    return { error: { status: res.status, detail: text } };
+  }
+  const row = parseOne(text);
+  if (!row?.id) return { error: { status: 404, message: "Panel not found" } };
+  return { panel: row };
+}
+
+/** パネル変更の合図。失敗してもパネル行の成否にはしない。 */
+async function touchRoomUpdatedAt(sbServiceFetch, env, tables, roomId) {
+  try {
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${tables.sessionRooms}?id=eq.${encodeURIComponent(roomId)}`,
+      {
+        method: "PATCH",
+        headers: { Prefer: "return=minimal" },
+        body: { updated_at: new Date().toISOString() }
+      }
+    );
+    if (!res.ok) console.error("panel room hint failed:", text);
+  } catch (err) {
+    console.error("panel room hint failed:", err);
+  }
+}
+
+async function insertPanelRow(sbServiceFetch, env, tables, row) {
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${panelTableName(tables)}`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: [row]
+    }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Panels are not available", detail: text } };
+    }
+    return { error: { status: res.status, message: "Panel create failed", detail: text } };
+  }
+  const inserted = parseOne(text);
+  if (!inserted?.id) return { error: { status: 500, message: "Panel create failed" } };
+  return { panel: inserted };
+}
+
+/**
+ * クローズ時にパネル行と R2 を消す。R2 失敗でもクローズは成功のまま。
+ * 表が無い・削除に失敗しても例外にしない。
+ */
+async function purgeRoomPanels(sbServiceFetch, env, tables, room, { r2Bucket = null, deleteFn = null } = {}) {
+  if (!room?.id) return { purged: false };
+  try {
+    const fetched = await fetchPanels(sbServiceFetch, env, tables, room.id);
+    if (fetched.unavailable) return { purged: false, unavailable: true };
+    if (fetched.error) {
+      console.error("panel purge list failed:", fetched.error);
+      return { purged: false };
+    }
+    const keys = fetched.panels
+      .map((row) => (row?.image_key != null ? String(row.image_key) : ""))
+      .filter(Boolean);
+    if (!fetched.panels.length) return { purged: true, deleted: 0 };
+    const { res, text } = await sbServiceFetch(
+      env,
+      `/rest/v1/${panelTableName(tables)}?room_id=eq.${encodeURIComponent(room.id)}`,
+      { method: "DELETE", headers: { Prefer: "return=minimal" } }
+    );
+    if (!res.ok) {
+      if (isSchemaMissingError(res.status, text)) return { purged: false, unavailable: true };
+      console.error("panel purge delete failed:", text);
+      return { purged: false };
+    }
+    const bucket = r2Bucket || env?.R2_BUCKET || null;
+    for (const key of keys) {
+      await deleteOwnedImageObject(bucket, key, {
+        deleteFn,
+        roomId: room.id,
+        kind: "panel"
+      });
+    }
+    return { purged: true, deleted: keys.length };
+  } catch (err) {
+    console.error("panel purge failed:", err);
+    return { purged: false };
+  }
+}
+
+function panelPublicBase(env, r2PublicUrl) {
+  if (r2PublicUrl != null) return String(r2PublicUrl);
+  return env?.R2_PUBLIC_URL != null ? String(env.R2_PUBLIC_URL) : "";
+}
+
+/**
+ * パネル追加。権限と open のあとでファイルを見る。掲示画像は置かない。31枚目は 400。
+ */
+async function createPanel(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  title = null,
+  description = null,
+  file = null,
+  r2Bucket = null,
+  putFn = null,
+  deleteFn = null,
+  objectId = null,
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_panels"
+  });
+  if (gate.error) return gate;
+
+  const titleCheck = SR.normalizePanelTitle(title);
+  if (!titleCheck.ok) {
+    return { error: { status: titleCheck.status, message: titleCheck.error } };
+  }
+  const descriptionCheck = SR.normalizePanelDescription(description);
+  if (!descriptionCheck.ok) {
+    return { error: { status: descriptionCheck.status, message: descriptionCheck.error } };
+  }
+  if (!file) return { error: { status: 400, message: "No file uploaded" } };
+  const checked = SR.validateSceneImageFile({
+    name: file.name || "",
+    type: file.type || "",
+    size: file.size
+  });
+  if (!checked.ok) return { error: { status: checked.status, message: checked.error } };
+
+  const existing = await fetchPanels(sbServiceFetch, env, tables, gate.room.id);
+  if (existing.unavailable) {
+    return { error: { status: 500, message: "Panels are not available", detail: existing.detail } };
+  }
+  if (existing.error) return { error: existing.error };
+  if (existing.panels.length >= SR.PANEL_LIMIT) {
+    return { error: { status: 400, message: "Panel limit reached" } };
+  }
+
+  const placement = SR.initialPanelPlacement(existing.panels);
+  const oid = newObjectId(objectId);
+  const newKey = SR.buildPanelImageKey(gate.room.id, checked.ext, oid);
+  if (!newKey) return { error: { status: 500, message: "Failed to build image key" } };
+
+  const put = await putRoomImage(r2Bucket, newKey, file.body, checked.contentType, putFn);
+  if (put.error) return put;
+
+  const now = new Date().toISOString();
+  const inserted = await insertPanelRow(sbServiceFetch, env, tables, {
+    room_id: gate.room.id,
+    image_key: newKey,
+    title: titleCheck.title,
+    description: descriptionCheck.description,
+    x_pct: placement.x_pct,
+    y_pct: placement.y_pct,
+    width_pct: placement.width_pct,
+    z_order: placement.z_order,
+    visible: true,
+    created_by_player_id: playerId,
+    created_at: now,
+    updated_at: now
+  });
+  if (inserted.error) {
+    await deleteOwnedImageObject(r2Bucket, newKey, {
+      deleteFn,
+      roomId: gate.room.id,
+      kind: "panel"
+    });
+    return inserted;
+  }
+
+  await touchRoomUpdatedAt(sbServiceFetch, env, tables, gate.room.id);
+  return {
+    panel: SR.presentPanel(inserted.panel, panelPublicBase(env, r2PublicUrl)),
+    image_key: newKey
+  };
+}
+
+async function updatePanel(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  panelId,
+  patch = {},
+  r2PublicUrl = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_panels"
+  });
+  if (gate.error) return gate;
+  if (!panelId) return { error: { status: 400, message: "panel_id required" } };
+
+  const found = await fetchPanelInRoom(sbServiceFetch, env, tables, gate.room.id, panelId);
+  if (found.error) return found;
+  const row = found.panel;
+  const source = patch && typeof patch === "object" ? patch : {};
+  const has = (key) => Object.prototype.hasOwnProperty.call(source, key);
+  const next = { updated_at: new Date().toISOString() };
+  let changed = false;
+
+  if (has("x_pct") || has("y_pct") || has("width_pct")) {
+    const geometry = SR.clampPanelGeometry({
+      x_pct: has("x_pct") ? source.x_pct : row.x_pct,
+      y_pct: has("y_pct") ? source.y_pct : row.y_pct,
+      width_pct: has("width_pct") ? source.width_pct : row.width_pct
+    });
+    if (!geometry.ok) {
+      return { error: { status: geometry.status, message: geometry.error } };
+    }
+    next.x_pct = geometry.x_pct;
+    next.y_pct = geometry.y_pct;
+    next.width_pct = geometry.width_pct;
+    changed = true;
+  }
+  if (has("z_order")) {
+    const z = SR.normalizePanelZOrder(source.z_order);
+    if (!z.ok) return { error: { status: z.status, message: z.error } };
+    next.z_order = z.z_order;
+    changed = true;
+  }
+  if (has("visible")) {
+    if (typeof source.visible !== "boolean") {
+      return { error: { status: 400, message: "Invalid visible" } };
+    }
+    next.visible = source.visible;
+    changed = true;
+  }
+  if (has("title")) {
+    const titleCheck = SR.normalizePanelTitle(source.title);
+    if (!titleCheck.ok) {
+      return { error: { status: titleCheck.status, message: titleCheck.error } };
+    }
+    next.title = titleCheck.title;
+    changed = true;
+  }
+  if (has("description")) {
+    const descriptionCheck = SR.normalizePanelDescription(source.description);
+    if (!descriptionCheck.ok) {
+      return { error: { status: descriptionCheck.status, message: descriptionCheck.error } };
+    }
+    next.description = descriptionCheck.description;
+    changed = true;
+  }
+  if (!changed) return { error: { status: 400, message: "No panel changes" } };
+
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${panelTableName(tables)}?id=eq.${encodeURIComponent(row.id)}&room_id=eq.${encodeURIComponent(gate.room.id)}`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: next
+    }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Panels are not available", detail: text } };
+    }
+    return { error: { status: res.status, message: "Panel update failed", detail: text } };
+  }
+  const updated = parseOne(text) || { ...row, ...next };
+  await touchRoomUpdatedAt(sbServiceFetch, env, tables, gate.room.id);
+  return { panel: SR.presentPanel(updated, panelPublicBase(env, r2PublicUrl)) };
+}
+
+async function deletePanel(sbServiceFetch, env, tables, {
+  playerId,
+  roomId,
+  panelId,
+  r2Bucket = null,
+  deleteFn = null
+}) {
+  const gate = await requireWritableRoom(sbServiceFetch, env, tables, {
+    playerId,
+    roomId,
+    capability: "edit_panels"
+  });
+  if (gate.error) return gate;
+  if (!panelId) return { error: { status: 400, message: "panel_id required" } };
+
+  const found = await fetchPanelInRoom(sbServiceFetch, env, tables, gate.room.id, panelId);
+  if (found.error) return found;
+  const imageKey = found.panel.image_key != null ? String(found.panel.image_key) : "";
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${panelTableName(tables)}?id=eq.${encodeURIComponent(found.panel.id)}&room_id=eq.${encodeURIComponent(gate.room.id)}`,
+    { method: "DELETE", headers: { Prefer: "return=minimal" } }
+  );
+  if (!res.ok) {
+    if (isSchemaMissingError(res.status, text)) {
+      return { error: { status: 500, message: "Panels are not available", detail: text } };
+    }
+    return { error: { status: res.status, message: "Panel delete failed", detail: text } };
+  }
+  await deleteOwnedImageObject(r2Bucket, imageKey, {
+    deleteFn,
+    roomId: gate.room.id,
+    kind: "panel"
+  });
+  await touchRoomUpdatedAt(sbServiceFetch, env, tables, gate.room.id);
+  return { deleted: true, panel_id: found.panel.id };
+}
+
 module.exports = {
   fetchRunForRoom,
   fetchScenarioSystem,
@@ -2484,5 +2839,10 @@ module.exports = {
   updateBoardImageTitle,
   deleteBoardImage,
   setSpotlight,
-  startSpotlightUpload
+  startSpotlightUpload,
+  fetchPanels,
+  purgeRoomPanels,
+  createPanel,
+  updatePanel,
+  deletePanel
 };

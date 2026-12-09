@@ -56,6 +56,7 @@ const ROOM_CAPABILITIES = Object.freeze({
   close_room: Object.freeze(["gm"]),
   edit_scenes: Object.freeze(["gm"]),
   edit_board: Object.freeze(["gm"]),
+  edit_panels: Object.freeze(["gm"]),
   spotlight: Object.freeze(["gm"]),
   switch_scene: Object.freeze(["gm"]),
   post_chat: Object.freeze(["gm", "pl"]),
@@ -321,6 +322,166 @@ function presentSpotlight(room, r2PublicUrl) {
 /** multipart の add_to_board は "1" のときだけ真。 */
 function isAddToBoardFlag(value) {
   return String(value == null ? "" : value).trim() === "1";
+}
+
+/** Issue #69: パネルは1部屋あたりこの枚数まで。超過は 400。 */
+const PANEL_LIMIT = 30;
+const PANEL_TITLE_MAX = 100;
+const PANEL_DESCRIPTION_MAX = 500;
+const PANEL_INITIAL_WIDTH_PCT = 30;
+/** 幅 30% を横中央に置く。縦は「中央付近」として同じ 35%。 */
+const PANEL_INITIAL_X_PCT = 35;
+const PANEL_INITIAL_Y_PCT = 35;
+
+function isSafePanelImageKey(key) {
+  return isSafePrefixedImageKey(key, "panels/");
+}
+
+function panelImageKeyBelongsToRoom(key, roomId) {
+  return imageKeyBelongsToRoom(key, roomId, "panels/");
+}
+
+function buildPanelImageKey(roomId, ext, objectId) {
+  return buildPrefixedImageKey("panels", roomId, ext, objectId);
+}
+
+/** パネル専用キーだけ URL にする。掲示・シーンのキーはパネルに使わない。 */
+function panelImageUrlFromKey(imageKey, r2PublicUrl) {
+  const key = imageKey != null ? String(imageKey).trim() : "";
+  if (!isSafePanelImageKey(key)) return null;
+  const base = r2PublicUrl != null ? String(r2PublicUrl).replace(/\/+$/, "") : "";
+  if (!base) return null;
+  return `${base}/${key}`;
+}
+
+function panelIsVisible(row) {
+  const value = row?.visible;
+  if (value === false || value === "false" || value === 0 || value === "0") return false;
+  return true;
+}
+
+function roundPanelPct(value) {
+  return Math.round(Number(value) * 1000) / 1000;
+}
+
+/**
+ * ステージ相対の位置と幅を、ステージ外に出ない範囲へ収める。
+ * 高さは列に持たない（画像比はクライアントが描画時に使う）。
+ */
+function clampPanelGeometry(input) {
+  const x = Number(input?.x_pct);
+  const y = Number(input?.y_pct);
+  const width = Number(input?.width_pct);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width)) {
+    return { ok: false, status: 400, error: "Invalid panel geometry" };
+  }
+  if (width <= 0) {
+    return { ok: false, status: 400, error: "Invalid panel width" };
+  }
+  let widthPct = Math.min(width, 100);
+  let xPct = Math.min(100, Math.max(0, x));
+  let yPct = Math.min(100, Math.max(0, y));
+  if (xPct + widthPct > 100) xPct = 100 - widthPct;
+  if (xPct < 0) {
+    xPct = 0;
+    widthPct = Math.min(widthPct, 100);
+  }
+  return {
+    ok: true,
+    x_pct: roundPanelPct(xPct),
+    y_pct: roundPanelPct(yPct),
+    width_pct: roundPanelPct(widthPct)
+  };
+}
+
+function normalizePanelTitle(raw) {
+  if (raw == null) return { ok: true, title: "" };
+  const title = String(raw).replace(/\r\n/g, "\n").trim();
+  if (title.length > PANEL_TITLE_MAX) {
+    return { ok: false, status: 400, error: "Title too long" };
+  }
+  return { ok: true, title };
+}
+
+function normalizePanelDescription(raw) {
+  if (raw == null) return { ok: true, description: "" };
+  const description = String(raw).replace(/\r\n/g, "\n").trim();
+  if (description.length > PANEL_DESCRIPTION_MAX) {
+    return { ok: false, status: 400, error: "Description too long" };
+  }
+  return { ok: true, description };
+}
+
+function normalizePanelZOrder(raw) {
+  if (typeof raw === "boolean" || raw == null || raw === "") {
+    return { ok: false, status: 400, error: "Invalid z_order" };
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) {
+    return { ok: false, status: 400, error: "Invalid z_order" };
+  }
+  return { ok: true, z_order: n };
+}
+
+/** 既存が無ければ 1。あるときは最大 + 1。 */
+function nextPanelZOrder(rows) {
+  let max = 0;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const z = Number(row?.z_order);
+    if (Number.isFinite(z) && z > max) max = z;
+  }
+  return max + 1;
+}
+
+function initialPanelPlacement(rows) {
+  return {
+    x_pct: PANEL_INITIAL_X_PCT,
+    y_pct: PANEL_INITIAL_Y_PCT,
+    width_pct: PANEL_INITIAL_WIDTH_PCT,
+    z_order: nextPanelZOrder(rows),
+    visible: true
+  };
+}
+
+function presentPanel(row, r2PublicUrl) {
+  if (!row || row.id == null) return null;
+  const key = row.image_key != null ? String(row.image_key) : "";
+  const x = Number(row.x_pct);
+  const y = Number(row.y_pct);
+  const width = Number(row.width_pct);
+  const z = Number(row.z_order);
+  return {
+    id: row.id,
+    title: row.title != null ? String(row.title) : "",
+    description: row.description != null ? String(row.description) : "",
+    x_pct: Number.isFinite(x) ? x : 0,
+    y_pct: Number.isFinite(y) ? y : 0,
+    width_pct: Number.isFinite(width) ? width : PANEL_INITIAL_WIDTH_PCT,
+    z_order: Number.isFinite(z) ? z : 0,
+    visible: panelIsVisible(row),
+    image_url: key ? panelImageUrlFromKey(key, r2PublicUrl) : null
+  };
+}
+
+/**
+ * PL には visible のパネルだけ。非表示は行ごと省き、URL・タイトル・説明文を含めない。
+ * 画像キーは GM にも返さない。
+ * closed の部屋はログモードにパネルが無いので空。
+ */
+function presentPanelsForViewer(rows, r2PublicUrl, isGm, room) {
+  if (!room || String(room.status) !== "open") return [];
+  const sorted = (Array.isArray(rows) ? rows : []).slice().sort((a, b) => {
+    const dz = Number(a?.z_order) - Number(b?.z_order);
+    if (dz) return dz;
+    return String(a?.created_at || "").localeCompare(String(b?.created_at || ""));
+  });
+  const out = [];
+  for (const row of sorted) {
+    if (!isGm && !panelIsVisible(row)) continue;
+    const presented = presentPanel(row, r2PublicUrl);
+    if (presented) out.push(presented);
+  }
+  return out;
 }
 
 /** ダイス公開範囲。'all' は secrets に置かず kind='dice' で返す。 */
@@ -809,6 +970,25 @@ module.exports = {
   presentBoardImages,
   presentSpotlight,
   isAddToBoardFlag,
+  PANEL_LIMIT,
+  PANEL_TITLE_MAX,
+  PANEL_DESCRIPTION_MAX,
+  PANEL_INITIAL_WIDTH_PCT,
+  PANEL_INITIAL_X_PCT,
+  PANEL_INITIAL_Y_PCT,
+  isSafePanelImageKey,
+  panelImageKeyBelongsToRoom,
+  buildPanelImageKey,
+  panelImageUrlFromKey,
+  panelIsVisible,
+  clampPanelGeometry,
+  normalizePanelTitle,
+  normalizePanelDescription,
+  normalizePanelZOrder,
+  nextPanelZOrder,
+  initialPanelPlacement,
+  presentPanel,
+  presentPanelsForViewer,
   DICE_VISIBILITIES,
   SECRET_RESPONSE_KEYS,
   SECRET_CHAT_RESPONSE_KEYS,

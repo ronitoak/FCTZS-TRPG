@@ -654,7 +654,7 @@ test("入口と SQL と画面は仕様の経路を持つ。ログでは音源 UI
   assert.match(sqlDoc, /CREATE TABLE IF NOT EXISTS public\.session_room_audio_tracks/);
   assert.match(sqlDoc, /ADD COLUMN IF NOT EXISTS bgm_playing boolean NOT NULL DEFAULT false/);
   assert.match(sqlDoc, /ADD COLUMN IF NOT EXISTS bgm_action text NOT NULL DEFAULT 'keep'/);
-  assert.match(sqlDoc, /本番に未適用です/);
+  assert.match(sqlDoc, /2026-12-09 に、ユーザーが Supabase Dashboard で適用しました/);
   assert.match(sqlDoc, /bgm_playing/);
   assert.match(htmlSource, /id="sr-audio-btn"/);
   assert.match(htmlSource, /音声を有効化/);

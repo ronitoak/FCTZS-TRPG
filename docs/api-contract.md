@@ -225,7 +225,7 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 
 卓を `PATCH /api/runs` で `status=done` にしたとき、対応 Room を `closed` にする（再オープンはしない）。直接アップロードのスポットが残っていれば、その R2 削除と列クリアも試みる。
 
-掲示とスポットの SQL は [`sql/session-board-spotlight-2026-12.sql.md`](./sql/session-board-spotlight-2026-12.sql.md)（2026-12-08 にユーザーが Supabase Dashboard で適用）。パネルの SQL は [`sql/session-room-panels-2026-12.sql.md`](./sql/session-room-panels-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。BGM・SE の SQL は [`sql/session-audio-2026-12.sql.md`](./sql/session-audio-2026-12.sql.md)（本番未適用。Dashboard で実行するまで音源エンドポイントは失敗する）。未適用でも既存の部屋 API は動き、その機能の新しいエンドポイントだけが失敗する。
+掲示とスポットの SQL は [`sql/session-board-spotlight-2026-12.sql.md`](./sql/session-board-spotlight-2026-12.sql.md)（2026-12-08 にユーザーが Supabase Dashboard で適用）。パネルの SQL は [`sql/session-room-panels-2026-12.sql.md`](./sql/session-room-panels-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。BGM・SE の SQL は [`sql/session-audio-2026-12.sql.md`](./sql/session-audio-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。未適用でも既存の部屋 API は動き、音源の新しいエンドポイントだけが失敗する。
 
 Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` / `session_room_board_images` / `session_room_panels` / `session_room_audio_tracks` を JWT + `room_id` フィルタで購読。スポットと BGM・SE の再生状態は `session_rooms` の列変更として届く（メッセージ行は作らない）。パネルと音源行の変更も `session_rooms.updated_at` を更新し、合図のあとスナップショットを再取得する（ドラッグ中の連続同期はしない）。非表示パネルは PL の SELECT に含まれない。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
 

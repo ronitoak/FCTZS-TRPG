@@ -100,7 +100,7 @@ session_rooms ──┬── session_scenes
 | **session_message_secrets** | 秘匿ダイス結果（jsonb）、秘匿発言の `body`、`visibility` / `visible_to_player_ids`。SELECT は GM・投稿者本人・開示先（`can_view_session_message_secret`）。Realtime 非掲載。SQL: `docs/sql/session-dice-visibility-2026-12.sql.md`（本番未適用）、`docs/sql/session-secret-chat-2026-12.sql.md`（2026-12-09 にユーザーが Supabase Dashboard で適用） |
 | **session_message_documents** | 資料 title/body。参加者 SELECT。Realtime 非掲載 |
 | **session_room_statuses** | 部屋内ステータス行スナップショット（シートへ書き戻さない） |
-| **session_room_panels** | ステージ上のパネル画像。1部屋30枚。PL の SELECT は visible のみ。部屋クローズで行と R2 を削除。SQL: `docs/sql/session-room-panels-2026-12.sql.md`（本番未適用） |
+| **session_room_panels** | ステージ上のパネル画像。1部屋30枚。PL の SELECT は visible のみ。部屋クローズで行と R2 を削除。SQL: `docs/sql/session-room-panels-2026-12.sql.md`（2026-12-09 にユーザーが Supabase Dashboard で適用。未適用でも既存の部屋機能は動き、パネルの新しいエンドポイントだけが失敗する） |
 | **system_attributes** | システム別属性マスタ |
 | **system_skill_bases** | システム別スキル基礎値マスタ |
 

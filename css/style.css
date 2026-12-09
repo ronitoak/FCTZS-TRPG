@@ -4528,12 +4528,14 @@ body.session-room-page {
 }
 
 .session-room-header {
-  height: 48px;
-  flex: 0 0 48px;
+  min-height: 48px;
+  height: auto;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 6px 12px;
   background: #252529;
   border-bottom: 1px solid #3f3f46;
   z-index: 40;
@@ -5680,6 +5682,135 @@ html.is-stage-float-dragging * {
   }
 }
 
+.session-room-audio-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.session-room-audio-bar[hidden] {
+  display: none !important;
+}
+
+.session-room-audio-now {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #3182ce;
+  font-size: 13px;
+}
+
+.session-room-audio-now[hidden] {
+  display: none !important;
+}
+
+.session-room-audio-enable {
+  background: #3182ce;
+  color: #fff;
+  border: 1px solid #3182ce;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.session-room-audio-enable[hidden] {
+  display: none !important;
+}
+
+.session-room-audio-volume-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #eee;
+}
+
+.session-room-audio-volume-label input[type="range"] {
+  width: 88px;
+  accent-color: #3182ce;
+}
+
+/* 初期位置はチャットと同じ右側。チャット（25）より前にしないと閉じるが押せない。 */
+.session-room-audio {
+  left: auto;
+  right: 12px;
+  z-index: 26;
+}
+
+.session-room-audio-heading {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  color: #eee;
+}
+
+.session-room-audio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.session-room-audio-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid #55555e;
+  border-radius: 8px;
+  background: #2b2b31;
+}
+
+.session-room-audio-row.is-playing {
+  border-color: #3182ce;
+}
+
+.session-room-audio-title {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.session-room-audio-row button {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid #55555e;
+  background: #34343a;
+  color: #eee;
+  cursor: pointer;
+}
+
+.session-room-scene-audio {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.session-room-scene-audio label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #eee;
+}
+
+.session-room-scene-audio select {
+  background: #34343a;
+  color: #eee;
+  border: 1px solid #55555e;
+  border-radius: 4px;
+  font-size: 12px;
+  max-width: 180px;
+}
+
 @media (max-width: 767px) {
   .session-room-board {
     left: 0 !important;
@@ -5691,6 +5822,13 @@ html.is-stage-float-dragging * {
     max-width: none;
     resize: none;
     border-radius: 0 0 10px 10px;
+  }
+
+  .session-room-audio {
+    top: auto !important;
+    bottom: 0 !important;
+    height: 46% !important;
+    border-radius: 10px 10px 0 0;
   }
 
   .session-room-board .session-room-chat-ctrl {

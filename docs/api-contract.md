@@ -195,14 +195,14 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 | Method | Path | 内容 |
 |--------|------|------|
 | POST | `/api/session-rooms/ensure` | `{ run_id }`。無ければ Room + 初期シーン「本編」＋ statuses スナップショット。done は新規作成せず 409 |
-| GET | `/api/session-rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404。`board_images`（参加者全員・URL 付き）と `spotlight`（表示中のみ `{ id, title, image_url }`、なければ null）と `panels` を同梱。`panels` は open の部屋だけ。PL には `visible` のパネルだけ（非表示は行ごと省き、URL・タイトル・説明文・キーを含めない）。GM は非表示も含む。画像キーは返さない。掲示テーブルやパネルテーブル未作成の環境ではその配列は空で、部屋の既存項目は返す |
-| POST | `/api/session-rooms/close` | GM のみ。`{ room_id }`。`status=closed`。表示中の直接アップロード分は R2 を削除しスポット列をクリア（失敗しても close は成功）。パネルの DB 行と R2 も削除する。R2 削除の失敗で close は失敗しない。closed のスナップショットにパネルは含まれない |
+| GET | `/api/session-rooms?run_id=` または `?id=` | 既存ルームのスナップショット。未作成は 404。`board_images`（参加者全員・URL 付き）と `spotlight`（表示中のみ `{ id, title, image_url }`、なければ null）と `panels` と `audio` を同梱。`panels` は open の部屋だけ。PL には `visible` のパネルだけ（非表示は行ごと省き、URL・タイトル・説明文・キーを含めない）。GM は非表示も含む。画像キーは返さない。`audio` は `{ bgm_tracks, se_tracks, bgm, se_event }`。音源キーは返さない。掲示・パネル・音源の表が未作成の環境ではその項目は空で、部屋の既存項目は返す |
+| POST | `/api/session-rooms/close` | GM のみ。`{ room_id }`。`status=closed`。表示中の直接アップロード分は R2 を削除しスポット列をクリア（失敗しても close は成功）。パネルと音源の DB 行と R2 も削除し、再生列は戻す。R2 削除の失敗で close は失敗しない。closed のスナップショットにパネルは含まれない |
 | POST | `/api/session-rooms/switch-scene` | GM のみ。`{ room_id, scene_id }`。RPC `switch_session_scene`（原子） |
 | GET | `/api/session-scenes?room_id=` | シーン一覧（PL は現在シーンのみ）。各行に `image_key` と組み立てた `image_url` |
 | POST | `/api/session-scenes` | GM のみ。`{ room_id, name, sort_order? }`（image_key はここでは受け付けない） |
 | POST | `/api/session-scenes/image` | GM・open のみ。multipart `room_id`/`scene_id`/`file`。PNG/JPEG/WebP・圧縮後 10MB。キー `scenes/<room>/<scene>/<uuid>.<ext>`。201 `{ scene_id, image_key, image_url }`。汎用 `/api/upload` は使わない |
 | DELETE | `/api/session-scenes/image?room_id=&scene_id=` | GM・open のみ。`image_key` を NULL にし旧 R2 オブジェクトを削除 |
-| PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない。専用 image エンドポイントを使う） |
+| PATCH | `/api/session-scenes?id=` | GM のみ。名前 / 並び（image_key は受け付けない。専用 image エンドポイントを使う）。`bgm_action`（`keep` / `play` / `stop`）と `bgm_track_id` と `se_track_id` は `edit_audio`。`play` は部屋の BGM 曲が必要。`keep` / `stop` の `bgm_track_id` は null |
 | DELETE | `/api/session-scenes?id=` | GM のみ。現在シーン削除時は最小 sort_order へ自動移動＋隠し system（残り無しは NULL）。削除成功後に旧 `image_key` の R2 も削除 |
 | GET | `/api/session-messages?room_id=` | ログ。`latest=1`（最新 N・未指定時の既定） / `latest=0`（先頭から昇順・Issue #11） / `before_seq`（過去方向） / `after_seq`（前方追従） / `limit`（上限 500） / `include_system`（closed のみ） / `kinds`（カンマ区切りの kind フィルター、例 `dice,secret_dice`。判定のみに `secret_chat` は含めない）。`after_seq` と `before_seq`／`latest=1` は排他。秘匿（secret_dice の結果、secret_chat の本文）は GM・投稿者本人・開示先だけ。終了後も公開範囲は維持。document は title のみ |
 | POST | `/api/session-messages` | 参加者。`kind=chat|document`（dice / secret_dice は専用エンドポイント。secret_chat はクライアントが送る kind ではなく、chat の visibility からサーバーが付ける）。chat は `visibility` が `all`（省略時）なら従来の `kind=chat`。`gm` / `selected` は `kind=secret_chat`（本文は secrets のみ。公開行の body は NULL）。`selected` の検証はダイスと同じ `invalid_visibility`。document は title/body を別表へ対で保存し、visibility は見ない |
@@ -212,6 +212,11 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 | POST | `/api/session-panels` | GM・open のみ（`edit_panels`）。multipart `room_id` / `title?` / `description?` / `file`。形式はシーン画像と同じ（PNG/JPEG/WebP、圧縮後 10MB、長辺 2560）。キー `panels/<room>/<uuid>.<ext>`。初期位置は x=35, y=35, 幅 30%。z_order は現在の最大+1。30枚超過は 400 `Panel limit reached`。201 `{ panel }`。掲示画像をパネルとしては置かない |
 | PATCH | `/api/session-panels` | GM・open のみ。JSON `{ room_id, panel_id, x_pct?, y_pct?, width_pct?, z_order?, visible?, title?, description? }`。位置と幅はステージ内にクランプ。タイトル 100 字、説明文 500 字。超過は切り捨てず 400。closed は 409 |
 | DELETE | `/api/session-panels` | GM・open のみ。JSON `{ room_id, panel_id }`。行と R2 を削除。R2 失敗は成功扱い |
+| POST | `/api/session-audio-tracks` | GM・open のみ（`edit_audio`）。multipart `room_id` / `kind`（`bgm` または `se`） / `title?` / `file`。mp3 / ogg / m4a / wav。変換しない。20MB 超は 413。kind ごとに 21 件目は 400 `Audio track limit reached`。キー `audio/<room>/<uuid>.<ext>`。201 `{ track: { id, kind, title, audio_url, created_at } }`。キーは返さない |
+| PATCH | `/api/session-audio-tracks` | GM・open のみ。JSON `{ room_id, track_id, title }`。タイトルは 100 字まで。超過は切り捨てず 400。空は許す |
+| DELETE | `/api/session-audio-tracks` | GM・open のみ。JSON `{ room_id, track_id }`。行と R2 を削除。再生中の BGM なら停止する。シーンの参照は null に戻す（BGM 参照を外すシーンの `bgm_action` は `keep`）。R2 失敗は成功扱い |
+| POST | `/api/session-rooms/bgm` | GM・open のみ。`{ room_id, action: "play" \| "stop" \| "pause", track_id? }`。`stop` は曲なし。`pause` は現在位置を `bgm_base_position_sec` に書いて `bgm_playing` を false。同じ曲の `play` は一時停止中ならその位置から、別の曲は 0 から。再生中の同じ曲への `play` は状態を変えない |
+| POST | `/api/session-rooms/se` | GM・open のみ。`{ room_id, track_id }`。SE を 1 回分の新しい `se_event_id` で発火する |
 | POST | `/api/session-board-images` | GM・open のみ（`edit_board`）。multipart `room_id` / `title?` / `file`。PNG/JPEG/WebP・10MB。キー `board/<room>/<uuid>.<ext>`。30件超過は 400 `Board image limit reached`。201 `{ board_image: { id, title, image_url, sort_order } }` |
 | PATCH | `/api/session-board-images` | GM・open のみ。JSON `{ room_id, board_image_id, title }`。タイトルは 100 字まで |
 | DELETE | `/api/session-board-images` | GM・open のみ。JSON `{ room_id, board_image_id }`。行と R2 を削除。表示中の掲示画像ならスポットも終了。R2 削除失敗は成功扱い |
@@ -220,9 +225,9 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 
 卓を `PATCH /api/runs` で `status=done` にしたとき、対応 Room を `closed` にする（再オープンはしない）。直接アップロードのスポットが残っていれば、その R2 削除と列クリアも試みる。
 
-掲示とスポットの SQL は [`sql/session-board-spotlight-2026-12.sql.md`](./sql/session-board-spotlight-2026-12.sql.md)（2026-12-08 にユーザーが Supabase Dashboard で適用）。パネルの SQL は [`sql/session-room-panels-2026-12.sql.md`](./sql/session-room-panels-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。未適用でも既存の部屋 API は動き、その機能の新しいエンドポイントだけが失敗する。
+掲示とスポットの SQL は [`sql/session-board-spotlight-2026-12.sql.md`](./sql/session-board-spotlight-2026-12.sql.md)（2026-12-08 にユーザーが Supabase Dashboard で適用）。パネルの SQL は [`sql/session-room-panels-2026-12.sql.md`](./sql/session-room-panels-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。BGM・SE の SQL は [`sql/session-audio-2026-12.sql.md`](./sql/session-audio-2026-12.sql.md)（本番未適用。Dashboard で実行するまで音源エンドポイントは失敗する）。未適用でも既存の部屋 API は動き、その機能の新しいエンドポイントだけが失敗する。
 
-Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` / `session_room_board_images` / `session_room_panels` を JWT + `room_id` フィルタで購読。スポットは `session_rooms` の列変更として届く（メッセージ行は作らない）。パネルの変更も `session_rooms.updated_at` を更新し、合図のあとスナップショットを再取得する（ドラッグ中の連続同期はしない）。非表示パネルは PL の SELECT に含まれない。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
+Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` / `session_room_board_images` / `session_room_panels` / `session_room_audio_tracks` を JWT + `room_id` フィルタで購読。スポットと BGM・SE の再生状態は `session_rooms` の列変更として届く（メッセージ行は作らない）。パネルと音源行の変更も `session_rooms.updated_at` を更新し、合図のあとスナップショットを再取得する（ドラッグ中の連続同期はしない）。非表示パネルは PL の SELECT に含まれない。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
 
 
 ## 互換のために残すレガシー入口

@@ -14,7 +14,8 @@
     "session_messages",
     "session_room_statuses",
     "session_room_board_images",
-    "session_room_panels"
+    "session_room_panels",
+    "session_room_audio_tracks"
   ]);
 
   function parseApiError(err) {
@@ -232,6 +233,35 @@
     return Utils.uploadSessionSpotlightImage(file, { roomId, title, addToBoard });
   }
 
+  async function uploadAudioTrack(file, { roomId, kind, title = "" } = {}) {
+    return Utils.uploadSessionAudioTrack(file, { roomId, kind, title });
+  }
+
+  async function updateAudioTrackTitle(roomId, trackId, title) {
+    return Utils.apiPatch("session-audio-tracks", {
+      room_id: roomId,
+      track_id: trackId,
+      title
+    });
+  }
+
+  async function deleteAudioTrack(roomId, trackId) {
+    return Utils.apiDeleteJson("session-audio-tracks", {
+      room_id: roomId,
+      track_id: trackId
+    });
+  }
+
+  async function setBgm(roomId, { action, trackId = null } = {}) {
+    const payload = { room_id: roomId, action };
+    if (trackId) payload.track_id = trackId;
+    return Utils.apiPost("session-rooms/bgm", payload);
+  }
+
+  async function fireSe(roomId, trackId) {
+    return Utils.apiPost("session-rooms/se", { room_id: roomId, track_id: trackId });
+  }
+
   async function patchStatus(roomId, characterId, label, value) {
     return Utils.apiPatch("session-room-statuses", {
       room_id: roomId,
@@ -297,6 +327,19 @@
       panelChannel.subscribe();
     }
 
+    // 音源表は別チャンネル。未作成でも部屋チャンネルの購読を落とさない。
+    // 再生状態そのものは session_rooms の列変更として届く。
+    let audioChannel = null;
+    if (typeof handlers.onAudio === "function") {
+      audioChannel = window.supabase.channel(`session-room-audio:${roomId}`);
+      audioChannel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "session_room_audio_tracks", filter },
+        (payload) => handlers.onAudio?.(payload)
+      );
+      audioChannel.subscribe();
+    }
+
     return {
       unsubscribe() {
         try {
@@ -316,6 +359,13 @@
             window.supabase.removeChannel(panelChannel);
           } catch (err) {
             console.warn("Panel realtime unsubscribe failed", err);
+          }
+        }
+        if (audioChannel) {
+          try {
+            window.supabase.removeChannel(audioChannel);
+          } catch (err) {
+            console.warn("Audio realtime unsubscribe failed", err);
           }
         }
       }
@@ -353,6 +403,11 @@
     startSpotlight,
     clearSpotlight,
     uploadSpotlightImage,
+    uploadAudioTrack,
+    updateAudioTrackTitle,
+    deleteAudioTrack,
+    setBgm,
+    fireSe,
     patchStatus,
     subscribeRoom
   });

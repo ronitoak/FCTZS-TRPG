@@ -1,6 +1,7 @@
 -- 卓・シナリオ向け「感想」テーブル
 -- Supabase Dashboard の SQL Editor で実行してください（エージェントはDBを直接操作しません）。
--- 閲覧の参加者判定は Worker が行い、公開 SELECT は付けません。
+-- 閲覧は公開です。ネタバレは表示操作まで本文を隠します。
+-- 公開の読み取りは Worker の Service Role 経由です。直接 REST の SELECT は本人の行のみで、公開 SELECT は付けません。
 -- run_id は任意（NULL = 特定卓なし／部活外などシナリオ単位の感想）。
 
 CREATE TABLE IF NOT EXISTS public.impressions (
@@ -35,7 +36,7 @@ CREATE INDEX IF NOT EXISTS impressions_scenario_null_run_idx
 
 ALTER TABLE public.impressions ENABLE ROW LEVEL SECURITY;
 
--- 直接クライアント向け: 本人の行のみ（一覧の参加者分は Worker + Service Role）
+-- 直接クライアント向け: 本人の行のみ（公開の読み取りは Worker の Service Role 経由）
 DROP POLICY IF EXISTS fctzs_impressions_select_own ON public.impressions;
 CREATE POLICY fctzs_impressions_select_own ON public.impressions
   FOR SELECT TO authenticated

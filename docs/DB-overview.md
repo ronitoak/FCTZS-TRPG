@@ -46,7 +46,7 @@ recruitments ── recruitment_applicants
   scenarios / players
 
 comments  … 任意対象 (run / session / recruitment / scenario / character / player / post)
-impressions … 卓単位の感想（参加者限定閲覧）
+impressions … 卓単位の感想（閲覧は公開）
 posts     … なりきりチャット投稿
 
 session_rooms ──┬── session_scenes
@@ -93,7 +93,7 @@ session_rooms ──┬── session_scenes
 | **recruitments** | 募集投稿 |
 | **recruitment_applicants** | 募集への応募 |
 | **comments** | 各画面へのコメント |
-| **impressions** | 卓（run）またはシナリオ単位の感想。`run_id` NULL 可。閲覧は参加者／通過者限定（Worker判定）。一覧は `impressions/` |
+| **impressions** | 卓（run）またはシナリオ単位の感想。`run_id` NULL 可。閲覧は公開。ネタバレは表示操作まで隠す。読み取りは Worker の Service Role 経由。一覧は `impressions/` |
 | **posts** | なりきりチャット投稿 |
 | **session_rooms** | セッションルーム。`runs` と 1:1（`run_id` UNIQUE）。`status` open/closed。SQL: `docs/sql/session-room-2026-12.sql.md` |
 | **session_scenes** | ルーム内シーン（名前・並び・`image_key`）。PL の SELECT は現在シーンのみ |

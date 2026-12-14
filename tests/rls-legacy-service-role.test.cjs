@@ -154,10 +154,10 @@ function charactersGetBlock() {
 
 test("旧中核14テーブルのRLS SQLは2ポリシーとロールバックを持つ", () => {
   assert.equal(LEGACY_TABLES.length, 14);
-  assert.match(sqlDoc, /未適用/);
+  assert.match(sqlDoc, /2026-12-09 にユーザーが Supabase Dashboard で適用/);
   assert.match(sqlDoc, /SQL Editor/);
   assert.ok(sqlDoc.includes(REMAINING_RISK));
-  assert.doesNotMatch(sqlDoc, /適用済み|適用しました/);
+  assert.doesNotMatch(sqlDoc, /未適用/);
 
   const apply = sqlDoc.slice(sqlDoc.indexOf("## SQL"), sqlDoc.indexOf("## 確認"));
   const rollback = sqlDoc.slice(sqlDoc.indexOf("## ロールバック"));
@@ -200,7 +200,7 @@ test("DB概要とAPI契約に案AのRLS方針を書く", () => {
     assert.match(doc, /rls-legacy-tables-2026-12\.sql\.md/);
     assert.match(doc, /fctzs_<table>_select_anon/);
     assert.match(doc, /fctzs_<table>_all_authenticated/);
-    assert.match(doc, /未適用/);
+    assert.match(doc, /2026-12-09 にユーザーが Supabase Dashboard で適用/);
     assert.ok(doc.includes(REMAINING_RISK));
     for (const table of LEGACY_TABLES) {
       assert.ok(doc.includes(table), `${table} が文書にありません`);

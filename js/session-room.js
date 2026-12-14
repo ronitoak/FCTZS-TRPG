@@ -911,7 +911,7 @@
     if (now) {
       now.hidden = !showTitle;
       if (state.seUiFlash) {
-        now.textContent = `SE: ${audioTrackTitle(state.seUiFlash)}`;
+        now.textContent = "鳴らした";
       } else {
         now.textContent = showTitle ? audioTrackTitle(bgm.title) : "";
       }
@@ -946,6 +946,7 @@
       const actions = editable
         ? (kind === "bgm"
           ? `<button type="button" data-audio-play="${id}">${playing ? "停止" : "再生"}</button>
+             ${playing ? `<button type="button" data-audio-pause="${id}">一時停止</button>` : ""}
              <button type="button" data-audio-rename="${id}">タイトル変更</button>
              <button type="button" data-audio-delete="${id}">削除</button>`
           : `<button type="button" data-audio-se="${id}">鳴らす</button>
@@ -1029,6 +1030,37 @@
     renderAudioChrome();
     renderAudioList();
     syncAudioPlayback();
+  }
+
+  /** 表示だけ先に切り替え、音は応答の bgm をスナップショットへ書いてから始める。 */
+  async function commitBgm(action, trackId) {
+    const prevUi = state.pendingBgmUi ? { ...state.pendingBgmUi } : null;
+    state.pendingBgmUi = SessionOptimistic.bgmUiFromIntent(roomAudio(), {
+      action,
+      trackId
+    });
+    renderAudioChrome();
+    renderAudioList();
+    try {
+      const res = await SessionRoomApi.setBgm(state.roomId, {
+        action,
+        trackId: action === "stop" ? null : trackId
+      });
+      if (res?.bgm && state.snapshot) {
+        const audio = state.snapshot.audio && typeof state.snapshot.audio === "object"
+          ? state.snapshot.audio
+          : {};
+        state.snapshot.audio = { ...audio, bgm: res.bgm };
+      }
+      state.pendingBgmUi = null;
+      syncRoomAudio();
+    } catch (err) {
+      state.pendingBgmUi = prevUi;
+      renderAudioChrome();
+      renderAudioList();
+      console.error(err);
+      Utils.showToast(audioErrorMessage(err, "BGM を操作できませんでした"), "error");
+    }
   }
 
   function applyAudioLayout() {
@@ -1437,8 +1469,12 @@
         state.messages = SessionOptimistic.removeMessageByClientNonce(state.messages, clientNonce);
         renderChatLog();
       }
-      const parsed = SessionRoomApi.parseApiError(err);
-      Utils.showToast(parsed.detail || parsed.error || "送信に失敗しました", "error");
+      if (isDice) {
+        const parsed = SessionRoomApi.parseApiError(err);
+        Utils.showToast(parsed.detail || parsed.error || "送信に失敗した", "error");
+      } else {
+        Utils.showToast("送信に失敗した", "error");
+      }
     } finally {
       if (sendBtn) sendBtn.disabled = false;
     }
@@ -1513,7 +1549,7 @@
 
   async function pullNewMessages() {
     if (!state.roomId) return;
-    const lastSeq = state.messages.reduce((max, m) => Math.max(max, Number(m.seq) || 0), 0);
+    const lastSeq = SessionRealtime.maxMessageSeq(state.messages);
     try {
       const res = await SessionRoomApi.fetchMessages(state.roomId, {
         afterSeq: lastSeq > 0 ? lastSeq : null,
@@ -1536,8 +1572,9 @@
   }
 
   async function loadOlderMessages() {
-    if (!state.messages.length) return;
-    const minSeq = Math.min(...state.messages.map((m) => Number(m.seq) || 0));
+    const confirmed = state.messages.filter((row) => row && row.optimistic_pending !== true);
+    if (!confirmed.length) return;
+    const minSeq = Math.min(...confirmed.map((row) => Number(row.seq) || 0));
     if (!Number.isFinite(minSeq) || minSeq <= 1) {
       Utils.showToast("これより前のログはありません", "info");
       return;
@@ -1622,7 +1659,11 @@
     if (state.isGm && Array.isArray(snap?.scenes)) state.gmScenes = snap.scenes.slice();
     state.writable = state.logMode ? false : Boolean(snap?.writable);
     if (!state.logMode) {
-      state.messages = Array.isArray(snap?.messages) ? snap.messages.slice() : [];
+      const pending = (state.messages || []).filter((row) => row && row.optimistic_pending === true);
+      const serverRows = Array.isArray(snap?.messages) ? snap.messages.slice() : [];
+      state.messages = pending.length
+        ? SessionRealtime.mergeMessages(pending, serverRows)
+        : serverRows;
     }
     return true;
   }
@@ -2651,52 +2692,39 @@
         await submitAudioAdd("se");
         return;
       }
+      const audioPause = t.closest?.("[data-audio-pause]");
+      if (audioPause) {
+        await commitBgm("pause", audioPause.getAttribute("data-audio-pause"));
+        return;
+      }
       const audioPlay = t.closest?.("[data-audio-play]");
       if (audioPlay) {
         const id = audioPlay.getAttribute("data-audio-play");
         const playing = effectiveBgmUi()?.playing && String(effectiveBgmUi().track_id) === String(id);
-        const action = playing ? "stop" : "play";
-        const prevUi = state.pendingBgmUi ? { ...state.pendingBgmUi } : null;
-        state.pendingBgmUi = SessionOptimistic.bgmUiFromIntent(roomAudio(), {
-          action,
-          trackId: playing ? null : id
-        });
-        renderAudioChrome();
-        renderAudioList();
-        try {
-          await SessionRoomApi.setBgm(state.roomId, {
-            action,
-            trackId: playing ? null : id
-          });
-          state.pendingBgmUi = null;
-          renderAudioChrome();
-          renderAudioList();
-        } catch (err) {
-          state.pendingBgmUi = prevUi;
-          renderAudioChrome();
-          renderAudioList();
-          console.error(err);
-          Utils.showToast(audioErrorMessage(err, "BGM を操作できませんでした"), "error");
-        }
+        await commitBgm(playing ? "stop" : "play", playing ? null : id);
         return;
       }
       const audioSe = t.closest?.("[data-audio-se]");
       if (audioSe) {
         const trackId = audioSe.getAttribute("data-audio-se");
-        const track = [...(roomAudio()?.bgm_tracks || []), ...(roomAudio()?.se_tracks || [])]
-          .find((row) => String(row.id) === String(trackId));
         const prevFlash = state.seUiFlash;
-        state.seUiFlash = track?.title || "";
+        state.seUiFlash = "鳴らした";
         renderAudioChrome();
         try {
-          await SessionRoomApi.fireSe(state.roomId, trackId);
+          const fired = await SessionRoomApi.fireSe(state.roomId, trackId);
           state.seUiFlash = null;
-          renderAudioChrome();
+          if (fired?.se_event && state.snapshot) {
+            const audio = state.snapshot.audio && typeof state.snapshot.audio === "object"
+              ? state.snapshot.audio
+              : {};
+            state.snapshot.audio = { ...audio, se_event: fired.se_event };
+          }
+          syncRoomAudio();
         } catch (err) {
           state.seUiFlash = prevFlash;
           renderAudioChrome();
           console.error(err);
-          Utils.showToast(audioErrorMessage(err, "SE を鳴らせませんでした"), "error");
+          Utils.showToast("鳴らせなかった", "error");
         }
         return;
       }
@@ -2816,7 +2844,7 @@
         state.roomClosing = true;
         if (confirmBtn) {
           confirmBtn.disabled = true;
-          confirmBtn.textContent = "クローズ中…";
+          confirmBtn.textContent = "クローズ中";
         }
         try {
           await SessionRoomApi.closeRoom(state.roomId);

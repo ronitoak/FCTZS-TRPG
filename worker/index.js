@@ -4710,6 +4710,8 @@ async function handlePost(request, env, ctx, url) {
       if (!charRes.ok) return jsonErr("Character creation failed", charRes.status, { detail: charText });
 
       const newCharId = JSON.parse(charText)[0].id;
+      // 本体は作成済み。部分失敗は 201 のまま warnings にパート名だけを載せる（Issue #85）。
+      const warnings = [];
 
       if (attributes?.length > 0) {
         const { res: attrRes, text: attrText } = await sbServiceFetch(
@@ -4723,6 +4725,7 @@ async function handlePost(request, env, ctx, url) {
         );
         if (!attrRes.ok) {
           console.warn("キャラクター能力値の保存に失敗:", attrText);
+          warnings.push("attributes");
         }
       }
       if (skills?.length > 0) {
@@ -4737,6 +4740,7 @@ async function handlePost(request, env, ctx, url) {
         );
         if (!skillRes.ok) {
           console.warn("キャラクター技能の保存に失敗:", skillText);
+          warnings.push("skills");
         }
       }
       // 登録時に計算した汎用ステータス／パラメータを永続化する（Issue #6）。
@@ -4775,6 +4779,7 @@ async function handlePost(request, env, ctx, url) {
           );
           if (!spRes.ok) {
             console.warn("キャラクター status/params の保存に失敗:", spText);
+            warnings.push("status_params");
           }
         }
       }
@@ -4793,7 +4798,9 @@ async function handlePost(request, env, ctx, url) {
         detailUrl: `${siteUrl}/character/detail.html?id=${encodeURIComponent(newCharId)}`
       });
 
-      return jsonOk({ id: newCharId }, 201);
+      const created = { id: newCharId };
+      if (warnings.length > 0) created.warnings = warnings;
+      return jsonOk(created, 201);
     }
 
     // 複合キーの重複を通常更新として扱う資源だけ、宣言済み経路でUpsertする。

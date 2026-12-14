@@ -11,6 +11,8 @@ const MESSAGE_KINDS = Object.freeze(["chat", "secret_chat", "dice", "secret_dice
 const ROOM_STATUSES = Object.freeze(["open", "closed"]);
 const DEFAULT_SCENE_NAME = "本編";
 const CHAT_BODY_MAX = 2000;
+/** client_nonce の上限。定義書は「文字列・長さ上限」のみで、具体値は 128 字（UUID が収まる）。 */
+const CLIENT_NONCE_MAX = 128;
 const DOCUMENT_TITLE_MAX = 100;
 const DOCUMENT_BODY_MAX = 20000;
 const SCENE_NAME_MAX = 80;
@@ -1030,6 +1032,9 @@ function presentMessageForViewer(message, secretResult, viewer, documentTitle = 
     system_scene_id: message.system_scene_id ?? null,
     created_at: message.created_at ?? null
   };
+  if (typeof message.client_nonce === "string" && message.client_nonce !== "") {
+    base.client_nonce = message.client_nonce;
+  }
 
   if (kind === "secret_dice") {
     const record = normalizeSecretRecord(secretResult);
@@ -1221,6 +1226,21 @@ function buildSystemSceneSwitchBody(sceneName) {
   return `場面を${name}に切り替えました`;
 }
 
+/**
+ * POST /api/session-messages の任意 client_nonce。
+ * 文字列と長さだけを見る。空は保存しない。権限判定には使わない。
+ */
+function normalizeClientNonce(raw) {
+  if (raw == null || raw === "") return { ok: true, clientNonce: null };
+  if (typeof raw !== "string") {
+    return { ok: false, error: "client_nonce must be a string" };
+  }
+  if (raw.length > CLIENT_NONCE_MAX) {
+    return { ok: false, error: "client_nonce too long" };
+  }
+  return { ok: true, clientNonce: raw };
+}
+
 function assertChatPayload(body) {
   const text = body != null ? String(body).trim() : "";
   if (!text) return { ok: false, error: "body required" };
@@ -1314,6 +1334,8 @@ module.exports = {
   ROOM_STATUSES,
   DEFAULT_SCENE_NAME,
   CHAT_BODY_MAX,
+  CLIENT_NONCE_MAX,
+  normalizeClientNonce,
   DOCUMENT_TITLE_MAX,
   DOCUMENT_BODY_MAX,
   SCENE_IMAGE_MAX_BYTES,

@@ -73,7 +73,11 @@
     seSyncReady: false,
     bgmSyncToken: "",
     bgmEl: null,
-    seEl: null
+    seEl: null,
+    gmScenes: [],
+    realtimeLive: false,
+    realtimeNeedsResync: false,
+    resyncing: false
   };
 
   const AUDIO_ENABLED_KEY = "fctzs_session_room_audio_enabled_v1";
@@ -1093,7 +1097,6 @@
       if (input) input.value = "";
       if (titleInput) titleInput.value = "";
       Utils.showToast(kind === "bgm" ? "BGM を追加しました" : "SE を追加しました", "success");
-      await refreshAudio();
     } catch (err) {
       console.error(err);
       Utils.showToast(audioErrorMessage(err, "音源の追加に失敗しました"), "error");
@@ -1306,6 +1309,32 @@
     if (open) renderVisibilityTargets();
   }
 
+  function r2PublicUrl() {
+    return String(window.FCTZS_CONFIG?.R2_PUBLIC_URL || "").replace(/\/+$/, "");
+  }
+
+  function adoptPostedMessage(message, clientNonce) {
+    if (!message || message.id == null) return;
+    const row = clientNonce && !message.client_nonce
+      ? { ...message, client_nonce: clientNonce }
+      : message;
+    const beforeCount = state.messages.length;
+    state.messages = SessionRealtime.mergeMessages(state.messages, [row]);
+    renderChatLog();
+    if (state.layout.minimized && !isMobile() && state.messages.length > beforeCount) {
+      state.unread += state.messages.length - beforeCount;
+      updateUnreadBadge();
+    }
+  }
+
+  function noteNewMessages(beforeCount) {
+    renderChatLog();
+    if (state.layout.minimized && !isMobile() && state.messages.length > beforeCount) {
+      state.unread += state.messages.length - beforeCount;
+      updateUnreadBadge();
+    }
+  }
+
   async function sendCurrentInput() {
     if (!state.writable) return;
     const input = $("sr-input");
@@ -1324,27 +1353,27 @@
     }
     const sendBtn = $("sr-send");
     if (sendBtn) sendBtn.disabled = true;
+    const clientNonce = isDice ? null : SessionRealtime.newClientNonce();
     try {
-      if (isDice) {
-        await SessionRoomApi.postDice(state.roomId, {
+      const posted = isDice
+        ? await SessionRoomApi.postDice(state.roomId, {
           command: text,
           visibility: visibilityChoice.visibility,
           visibleToPlayerIds: visibilityChoice.visibleToPlayerIds,
           senderCharacterId: speaker.senderCharacterId,
           speakerLabel: speaker.speakerLabel
-        });
-      } else {
-        await SessionRoomApi.postChat(state.roomId, {
+        })
+        : await SessionRoomApi.postChat(state.roomId, {
           body: text,
           visibility: visibilityChoice.visibility,
           visibleToPlayerIds: visibilityChoice.visibleToPlayerIds,
           senderCharacterId: speaker.senderCharacterId,
-          speakerLabel: speaker.speakerLabel
+          speakerLabel: speaker.speakerLabel,
+          clientNonce
         });
-      }
       if (input) input.value = "";
       resetDiceVisibility();
-      await pullNewMessages();
+      adoptPostedMessage(posted?.message, clientNonce);
     } catch (err) {
       console.error(err);
       const parsed = SessionRoomApi.parseApiError(err);
@@ -1389,15 +1418,17 @@
     const submitBtn = $("sr-doc-compose-submit");
     if (submitBtn) submitBtn.disabled = true;
     try {
-      await SessionRoomApi.postDocument(state.roomId, {
+      const clientNonce = SessionRealtime.newClientNonce();
+      const posted = await SessionRoomApi.postDocument(state.roomId, {
         title: checked.title,
         body: checked.body,
         senderCharacterId: speaker.senderCharacterId,
-        speakerLabel: speaker.speakerLabel
+        speakerLabel: speaker.speakerLabel,
+        clientNonce
       });
       $("sr-document-compose-modal")?.close();
       Utils.showToast("資料を投稿しました", "success");
-      await pullNewMessages();
+      adoptPostedMessage(posted?.message, clientNonce);
       await loadDocuments();
     } catch (err) {
       console.error(err);
@@ -1516,6 +1547,7 @@
     state.snapshot = snap;
     state.roomId = snap?.room?.id || null;
     state.isGm = Boolean(snap?.is_gm);
+    if (state.isGm && Array.isArray(snap?.scenes)) state.gmScenes = snap.scenes.slice();
     state.writable = state.logMode ? false : Boolean(snap?.writable);
     if (!state.logMode) {
       state.messages = Array.isArray(snap?.messages) ? snap.messages.slice() : [];
@@ -1620,82 +1652,271 @@
     }
   }
 
+  function realtimeActive() {
+    return Boolean(state.realtimeLive && !state.resyncing && state.snapshot);
+  }
+
+  function applyLocalScenePointer(sceneId, imageKey) {
+    if (!state.snapshot?.room) return;
+    state.snapshot.room.current_scene_id = sceneId;
+    state.snapshot.room.current_scene_image_key = imageKey ?? null;
+    state.snapshot.current_scene = SessionRealtime.currentSceneFromRoom(state.snapshot.room, {
+      isGm: state.isGm,
+      scenes: state.gmScenes,
+      r2PublicUrl: r2PublicUrl()
+    });
+    applySceneBackground();
+    if ($("sr-scenes-modal")?.open) paintScenesModal();
+  }
+
+  function applyRoomPayload(row) {
+    if (!row || !state.snapshot) return;
+    state.snapshot = SessionRealtime.applyRoomSnapshot(state.snapshot, row, {
+      isGm: state.isGm,
+      r2PublicUrl: r2PublicUrl()
+    });
+    if (state.isGm && Array.isArray(state.gmScenes) && state.gmScenes.length) {
+      state.snapshot.scenes = state.gmScenes.slice();
+      state.snapshot.current_scene = SessionRealtime.currentSceneFromRoom(state.snapshot.room, {
+        isGm: true,
+        scenes: state.gmScenes,
+        r2PublicUrl: r2PublicUrl()
+      });
+    }
+    if (String(row.status || state.snapshot.room?.status) === "closed") {
+      state.writable = false;
+    }
+    applyHeader();
+    applySceneBackground();
+    applyWritableUi();
+    renderBoard();
+    syncSpotlight();
+    syncRoomAudio();
+    if (state.isGm && $("sr-scenes-modal")?.open) paintScenesModal();
+  }
+
+  async function fillMessageGap(afterSeq) {
+    const res = await SessionRoomApi.fetchMessages(state.roomId, {
+      afterSeq,
+      limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT,
+      includeSystem: !state.writable && String(state.snapshot?.room?.status) === "closed"
+    });
+    const incoming = Array.isArray(res?.messages) ? res.messages : [];
+    if (!incoming.length) return;
+    const beforeCount = state.messages.length;
+    state.messages = SessionRealtime.mergeMessages(state.messages, incoming);
+    noteNewMessages(beforeCount);
+  }
+
+  async function mergeSecretMessage(messageId) {
+    const res = await SessionRoomApi.fetchMessage(state.roomId, messageId);
+    const incoming = Array.isArray(res?.messages) ? res.messages : [];
+    const match = incoming.find((row) => String(row?.id) === String(messageId));
+    if (!match) return;
+    state.messages = SessionRealtime.mergeMessages(state.messages, [match]);
+    renderChatLog();
+  }
+
+  async function fillDocumentTitle(messageId) {
+    const doc = await SessionRoomApi.fetchDocument(messageId);
+    const title = doc?.title != null ? String(doc.title) : "";
+    if (!title) return;
+    state.messages = SessionRealtime.mergeMessages(state.messages, [{
+      id: messageId,
+      kind: "document",
+      title,
+      body: null
+    }]);
+    renderChatLog();
+  }
+
+  async function onRealtimeMessage(payload) {
+    if (!realtimeActive()) return;
+    const change = SessionRealtime.realtimeChange(payload);
+    const plan = SessionRealtime.planMessageInsert(
+      change.row,
+      SessionRealtime.maxMessageSeq(state.messages)
+    );
+    if (plan.ignore) return;
+    if (plan.gap) {
+      try {
+        await fillMessageGap(plan.gap.afterSeq);
+      } catch (err) {
+        console.warn("message gap fill failed", err);
+      }
+    }
+    if (!realtimeActive()) return;
+    const arrivedFromApi = Boolean(plan.gap)
+      && state.messages.some((row) => String(row.id) === String(plan.message.id));
+    if (!arrivedFromApi) {
+      const beforeCount = state.messages.length;
+      state.messages = SessionRealtime.mergeMessages(state.messages, [plan.message]);
+      noteNewMessages(beforeCount);
+      if (plan.fetchSecret) {
+        try {
+          await mergeSecretMessage(plan.message.id);
+        } catch (err) {
+          console.warn("secret message fetch failed", err);
+        }
+      }
+    }
+    if (plan.fetchDocumentTitle) {
+      const row = state.messages.find((item) => String(item.id) === String(plan.message.id));
+      if (!row?.title) {
+        try {
+          await fillDocumentTitle(plan.message.id);
+        } catch (err) {
+          console.warn("document title fetch failed", err);
+        }
+      }
+    }
+    if (String(plan.message.kind) === "document") {
+      try {
+        await loadDocuments();
+      } catch (err) {
+        console.warn("document list refresh failed", err);
+      }
+    }
+  }
+
+  function onRealtimeStatus(payload) {
+    if (!realtimeActive()) return;
+    const change = SessionRealtime.realtimeChange(payload);
+    if (!change.row || change.event === "DELETE") return;
+    state.snapshot.statuses = SessionRealtime.applyStatusRow(state.snapshot.statuses, change.row);
+    renderCast();
+  }
+
+  function onRealtimePanel(payload) {
+    if (!realtimeActive()) return;
+    const change = SessionRealtime.realtimeChange(payload);
+    state.snapshot.panels = SessionRealtime.applyPanelChange(state.snapshot.panels, change, {
+      isGm: state.isGm,
+      r2PublicUrl: r2PublicUrl()
+    });
+    if (state.panelInteracting) return;
+    renderPanels();
+  }
+
+  function onRealtimeBoard(payload) {
+    if (!realtimeActive()) return;
+    const change = SessionRealtime.realtimeChange(payload);
+    state.snapshot.board_images = SessionRealtime.applyBoardChange(
+      state.snapshot.board_images,
+      change,
+      r2PublicUrl()
+    );
+    renderBoard();
+  }
+
+  function onRealtimeAudio(payload) {
+    if (!realtimeActive()) return;
+    const change = SessionRealtime.realtimeChange(payload);
+    state.snapshot.audio = SessionRealtime.applyAudioTrackChange(
+      state.snapshot.audio,
+      change,
+      r2PublicUrl()
+    );
+    syncRoomAudio();
+  }
+
+  function onRealtimeScene(payload) {
+    if (!realtimeActive() || !state.isGm) return;
+    const change = SessionRealtime.realtimeChange(payload);
+    state.gmScenes = SessionRealtime.applySceneChange(state.gmScenes, change, {
+      isGm: true,
+      r2PublicUrl: r2PublicUrl()
+    });
+    state.snapshot.scenes = state.gmScenes.slice();
+    state.snapshot.current_scene = SessionRealtime.currentSceneFromRoom(state.snapshot.room, {
+      isGm: true,
+      scenes: state.gmScenes,
+      r2PublicUrl: r2PublicUrl()
+    });
+    if ($("sr-scenes-modal")?.open) paintScenesModal();
+    applySceneBackground();
+  }
+
+  async function resyncFromApi() {
+    if (state.resyncing || !state.roomId) return;
+    state.resyncing = true;
+    state.realtimeLive = false;
+    try {
+      const ok = await reloadSnapshot({ preferEnsure: false });
+      if (!ok) return;
+      await loadSupportingData();
+      applyHeader();
+      applySceneBackground();
+      applyWritableUi();
+      renderCast();
+      renderChatLog();
+      renderBoard();
+      syncSpotlight();
+      renderPanels();
+      syncRoomAudio();
+      if (state.isGm && $("sr-scenes-modal")?.open) paintScenesModal();
+    } catch (err) {
+      console.warn("realtime resync failed", err);
+    } finally {
+      state.resyncing = false;
+      state.realtimeLive = true;
+    }
+  }
+
   function startRealtime() {
     if (state.subscription) {
       state.subscription.unsubscribe();
       state.subscription = null;
     }
-    if (!state.roomId) return;
+    if (!state.roomId || !window.SessionRealtime) return;
+    state.realtimeLive = true;
     state.subscription = SessionRoomApi.subscribeRoom(state.roomId, {
-      async onRoom() {
-        const ok = await reloadSnapshot({ preferEnsure: false });
-        if (!ok) return;
-        await loadSupportingData();
-        applyHeader();
-        applySceneBackground();
-        applyWritableUi();
-        renderCast();
-        renderChatLog();
-        renderBoard();
-        syncSpotlight();
-        renderPanels();
-        syncRoomAudio();
-      },
-      async onAudio() {
-        try {
-          await refreshAudio();
-        } catch (err) {
-          console.warn("audio refresh failed", err);
-        }
-      },
-      async onPanel() {
-        try {
-          await refreshPanels();
-        } catch (err) {
-          console.warn("panel refresh failed", err);
-        }
-      },
-      async onBoard() {
-        try {
-          await refreshBoardAndSpotlight();
-        } catch (err) {
-          console.warn("board refresh failed", err);
-        }
-      },
-      async onMessage() {
-        const known = new Set(state.messages.map((row) => String(row.id)));
-        await pullNewMessages();
-        const postedDocument = state.messages.some(
-          (row) => String(row.kind) === "document" && !known.has(String(row.id))
-        );
-        if (postedDocument) await loadDocuments();
-      },
-      async onStatus() {
-        try {
-          const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
-          if (snap?.statuses) {
-            state.snapshot.statuses = snap.statuses;
-            state.snapshot.writable = snap.writable;
-            state.writable = Boolean(snap.writable);
-            renderCast();
-            applyWritableUi();
+      onSubscribeStatus(status) {
+        if (status === "SUBSCRIBED") {
+          if (state.realtimeNeedsResync) {
+            state.realtimeNeedsResync = false;
+            resyncFromApi();
           }
-        } catch (err) {
-          console.warn("status refresh failed", err);
+          return;
         }
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          state.realtimeNeedsResync = true;
+          state.realtimeLive = false;
+        }
+      },
+      onRoom(payload) {
+        if (!realtimeActive()) return;
+        const change = SessionRealtime.realtimeChange(payload);
+        if (!change.row || change.event === "DELETE") return;
+        applyRoomPayload(change.row);
+      },
+      onAudio(payload) {
+        onRealtimeAudio(payload);
+      },
+      onPanel(payload) {
+        onRealtimePanel(payload);
+      },
+      onBoard(payload) {
+        onRealtimeBoard(payload);
+      },
+      onScene(payload) {
+        onRealtimeScene(payload);
+      },
+      onMessage(payload) {
+        onRealtimeMessage(payload);
+      },
+      onStatus(payload) {
+        onRealtimeStatus(payload);
       }
     });
   }
 
-  async function renderScenesModal() {
+  function paintScenesModal() {
     if (!state.isGm) return;
     const list = $("sr-scenes-list");
     if (!list) return;
-    list.innerHTML = `<p class="u-muted">読み込み中…</p>`;
-    try {
-      const res = await SessionRoomApi.listScenes(state.roomId);
-      const scenes = Array.isArray(res?.scenes) ? res.scenes : [];
-      const currentId = String(state.snapshot?.room?.current_scene_id || "");
+    const scenes = Array.isArray(state.gmScenes) ? state.gmScenes : [];
+    const currentId = String(state.snapshot?.room?.current_scene_id || "");
       if (!scenes.length) {
         list.innerHTML = `<p class="u-muted">シーンがありません</p>`;
         return;
@@ -1732,6 +1953,17 @@
             </div>
           </div>`;
         }).join("");
+  }
+
+  async function renderScenesModal() {
+    if (!state.isGm) return;
+    const list = $("sr-scenes-list");
+    if (!list) return;
+    list.innerHTML = `<p class="u-muted">読み込み中…</p>`;
+    try {
+      const res = await SessionRoomApi.listScenes(state.roomId);
+      state.gmScenes = Array.isArray(res?.scenes) ? res.scenes : [];
+      paintScenesModal();
     } catch (err) {
       console.error(err);
       list.innerHTML = `<p class="u-muted">シーン一覧の取得に失敗しました</p>`;
@@ -1751,7 +1983,6 @@
       if ($("sr-board-file")) $("sr-board-file").value = "";
       if ($("sr-board-title")) $("sr-board-title").value = "";
       Utils.showToast("掲示に追加しました", "success");
-      await refreshBoardAndSpotlight();
     } catch (err) {
       console.error(err);
       Utils.showToast(boardErrorMessage(err, "掲示への追加に失敗しました"), "error");
@@ -1766,7 +1997,6 @@
       $("sr-board-title-modal")?.close();
       state.boardTitleTargetId = null;
       Utils.showToast("タイトルを変更しました", "success");
-      await refreshBoardAndSpotlight();
     } catch (err) {
       console.error(err);
       Utils.showToast(boardErrorMessage(err, "タイトルの変更に失敗しました"), "error");
@@ -1779,7 +2009,6 @@
     try {
       await SessionRoomApi.deleteBoardImage(state.roomId, boardImageId);
       Utils.showToast("掲示から削除しました", "success");
-      await refreshBoardAndSpotlight();
     } catch (err) {
       console.error(err);
       Utils.showToast(boardErrorMessage(err, "削除に失敗しました"), "error");
@@ -1791,7 +2020,6 @@
     try {
       await SessionRoomApi.startSpotlight(state.roomId, boardImageId);
       Utils.showToast("スポット表示を開始しました", "success");
-      await refreshBoardAndSpotlight();
     } catch (err) {
       console.error(err);
       Utils.showToast(boardErrorMessage(err, "スポット表示を開始できませんでした"), "error");
@@ -1815,7 +2043,6 @@
       });
       $("sr-spotlight-upload-modal")?.close();
       Utils.showToast("スポット表示を開始しました", "success");
-      await refreshBoardAndSpotlight();
     } catch (err) {
       console.error(err);
       Utils.showToast(boardErrorMessage(err, "スポット表示を開始できませんでした"), "error");
@@ -1827,7 +2054,6 @@
     try {
       await SessionRoomApi.clearSpotlight(state.roomId);
       Utils.showToast("スポット表示を終了しました", "success");
-      await refreshBoardAndSpotlight();
     } catch (err) {
       console.error(err);
       Utils.showToast(boardErrorMessage(err, "スポット表示を終了できませんでした"), "error");
@@ -1921,7 +2147,7 @@
     try {
       await SessionRoomApi.patchPanel(state.roomId, panelId, percents);
       state.panelInteracting = false;
-      await refreshPanels();
+      renderPanels();
     } catch (err) {
       state.panelInteracting = false;
       throw err;
@@ -2110,7 +2336,6 @@
       : StageFloat.nextPanelZOrder(panels, panelId);
     try {
       await SessionRoomApi.patchPanel(state.roomId, panelId, { z_order: zOrder });
-      await refreshPanels();
     } catch (err) {
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "重なり順を変えられませんでした"), "error");
@@ -2123,7 +2348,6 @@
     if (!panel) return;
     try {
       await SessionRoomApi.patchPanel(state.roomId, panelId, { visible: panel.visible === false });
-      await refreshPanels();
     } catch (err) {
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "表示を切り替えられませんでした"), "error");
@@ -2137,7 +2361,6 @@
       await SessionRoomApi.deletePanel(state.roomId, panelId);
       if (String(state.selectedPanelId) === String(panelId)) state.selectedPanelId = null;
       Utils.showToast("パネルを削除しました", "success");
-      await refreshPanels();
     } catch (err) {
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "パネルを削除できませんでした"), "error");
@@ -2186,7 +2409,6 @@
         $("sr-panel-add-modal")?.close();
         state.panelEditId = null;
         Utils.showToast("パネルを更新しました", "success");
-        await refreshPanels();
       } catch (err) {
         console.error(err);
         Utils.showToast(panelErrorMessage(err, "パネルを更新できませんでした"), "error");
@@ -2210,7 +2432,6 @@
       if ($("sr-panel-file")) $("sr-panel-file").value = "";
       state.panelEditId = null;
       Utils.showToast("パネルを追加しました", "success");
-      await refreshPanels();
     } catch (err) {
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "パネルを追加できませんでした"), "error");
@@ -2311,7 +2532,6 @@
             action: playing ? "stop" : "play",
             trackId: playing ? null : id
           });
-          await refreshAudio();
         } catch (err) {
           console.error(err);
           Utils.showToast(audioErrorMessage(err, "BGM を操作できませんでした"), "error");
@@ -2322,7 +2542,6 @@
       if (audioSe) {
         try {
           await SessionRoomApi.fireSe(state.roomId, audioSe.getAttribute("data-audio-se"));
-          await refreshAudio();
         } catch (err) {
           console.error(err);
           Utils.showToast(audioErrorMessage(err, "SE を鳴らせませんでした"), "error");
@@ -2339,7 +2558,6 @@
         if (next == null) return;
         try {
           await SessionRoomApi.updateAudioTrackTitle(state.roomId, id, next);
-          await refreshAudio();
         } catch (err) {
           console.error(err);
           Utils.showToast(audioErrorMessage(err, "タイトルを変更できませんでした"), "error");
@@ -2351,7 +2569,6 @@
         if (!confirm("この音源を削除しますか？")) return;
         try {
           await SessionRoomApi.deleteAudioTrack(state.roomId, audioDelete.getAttribute("data-audio-delete"));
-          await refreshAudio();
         } catch (err) {
           console.error(err);
           Utils.showToast(audioErrorMessage(err, "音源を削除できませんでした"), "error");
@@ -2491,20 +2708,19 @@
         try {
           if (action === "switch") {
             await SessionRoomApi.switchScene(state.roomId, sceneId);
-            await reloadSnapshot();
-            applySceneBackground();
-            applyHeader();
-            syncRoomAudio();
-            await renderScenesModal();
+            const scene = state.gmScenes.find((row) => String(row.id) === String(sceneId));
+            if (scene) applyLocalScenePointer(scene.id, scene.image_key ?? null);
+            else if ($("sr-scenes-modal")?.open) paintScenesModal();
           } else if (action === "rename") {
             const next = prompt("新しいシーン名", sceneRow.querySelector("strong")?.textContent || "");
             if (next == null) return;
             const name = next.trim();
             if (!name) return;
             await SessionRoomApi.patchScene(sceneId, { name });
-            await renderScenesModal();
+            const scene = state.gmScenes.find((row) => String(row.id) === String(sceneId));
+            if (scene) scene.name = name;
+            paintScenesModal();
             if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
-              await reloadSnapshot();
               applySceneBackground();
             }
           } else if (action === "upload") {
@@ -2512,18 +2728,21 @@
             $("sr-scene-image-input")?.click();
           } else if (action === "clear-image") {
             await SessionRoomApi.clearSceneImage({ roomId: state.roomId, sceneId });
-            await renderScenesModal();
+            const scene = state.gmScenes.find((row) => String(row.id) === String(sceneId));
+            if (scene) {
+              scene.image_key = null;
+              scene.image_url = null;
+            }
             if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
-              await reloadSnapshot();
-              applySceneBackground();
+              applyLocalScenePointer(sceneId, null);
+            } else {
+              paintScenesModal();
             }
           } else if (action === "delete") {
             if (!confirm("このシーンを削除しますか？")) return;
             await SessionRoomApi.deleteScene(sceneId);
-            await reloadSnapshot();
-            applySceneBackground();
-            syncRoomAudio();
-            await renderScenesModal();
+            state.gmScenes = state.gmScenes.filter((row) => String(row.id) !== String(sceneId));
+            paintScenesModal();
           } else if (action === "up" || action === "down") {
             const res = await SessionRoomApi.listScenes(state.roomId);
             const scenes = (res?.scenes || []).slice().sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
@@ -2690,10 +2909,15 @@
         return;
       }
       Utils.showToast("シーン画像を更新しました", "success");
-      await renderScenesModal();
+      const scene = state.gmScenes.find((row) => String(row.id) === String(sceneId));
+      if (scene) {
+        scene.image_key = result.image_key || null;
+        scene.image_url = result.image_url || null;
+      }
       if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
-        await reloadSnapshot();
-        applySceneBackground();
+        applyLocalScenePointer(sceneId, result.image_key || null);
+      } else {
+        paintScenesModal();
       }
     });
 

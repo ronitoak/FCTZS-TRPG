@@ -222,22 +222,18 @@
       const session = (await window.supabase?.auth?.getSession())?.data?.session;
       if (!session) {
         formRoot.innerHTML = loginPromptHtml();
-        list.innerHTML = "";
-        msg.textContent = "";
         if (formMsg) formMsg.textContent = "";
-        syncPostDetailsOpen();
-        return;
       }
 
       const filters = readFilters();
       const data = await Utils.apiGet("impressions/feed", buildFeedQuery(filters));
       const items = Array.isArray(data?.items) ? data.items : [];
 
-      renderPostForm();
+      if (session) {
+        renderPostForm();
+      }
       syncPostDetailsOpen();
-      msg.textContent = items.length === 0
-        ? "表示できる感想はありません（未通過シナリオの他者投稿は見えません）。"
-        : "";
+      msg.textContent = "";
 
       list.innerHTML = "";
       if (items.length === 0) {

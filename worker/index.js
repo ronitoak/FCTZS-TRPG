@@ -1351,6 +1351,25 @@ function jsonErr(message, status, extra = null) {
   return new Response(JSON.stringify(body), { status, headers: jsonHeaders });
 }
 
+/** シーン切替応答。PL は rooms の image_key と再生列を再取得せずに使う。 */
+function sessionSwitchRoomPayload(room) {
+  if (!room || typeof room !== "object") return null;
+  return {
+    id: room.id,
+    run_id: room.run_id,
+    current_scene_id: room.current_scene_id ?? null,
+    current_scene_image_key: room.current_scene_image_key ?? null,
+    status: room.status,
+    bgm_track_id: room.bgm_track_id ?? null,
+    bgm_playing: room.bgm_playing ?? false,
+    bgm_started_at: room.bgm_started_at ?? null,
+    bgm_base_position_sec: room.bgm_base_position_sec ?? 0,
+    se_event_id: room.se_event_id ?? null,
+    se_track_id: room.se_track_id ?? null,
+    se_event_at: room.se_event_at ?? null
+  };
+}
+
 // path・query・返却形式が完全に同じGETだけを宣言表へ寄せる。
 const FIXED_GET_PROXY_ROUTES = Object.freeze({
   "/api/sessions": `/rest/v1/${SUPABASE_TABLES.sessions}?select=${SESSION_LIST_SELECT}`
@@ -3237,6 +3256,7 @@ async function handleGet(request, env, url) {
       if (linked.response) return linked.response;
       const roomId = url.searchParams.get("room_id");
       if (!roomId) return jsonErr("room_id required", 400);
+      const messageId = String(url.searchParams.get("message_id") || "").trim();
       const afterSeq = Number(url.searchParams.get("after_seq") || 0);
       const beforeSeqParam = url.searchParams.get("before_seq");
       const beforeSeq = beforeSeqParam != null && beforeSeqParam !== ""
@@ -3273,16 +3293,19 @@ async function handleGet(request, env, url) {
       // 初期表示・遡及は latest / before_seq。前方追従は after_seq（Issue #9 §6.5）
       // latest=0 は先頭から昇順（Issue #11 ログ閲覧）
       const hasBefore = beforeSeq != null && Number.isFinite(beforeSeq) && beforeSeq > 0;
-      const latest = latestParsed === false
+      const latest = messageId
         ? false
-        : (latestParsed === true || (afterSeq <= 0 && !hasBefore));
+        : (latestParsed === false
+          ? false
+          : (latestParsed === true || (afterSeq <= 0 && !hasBefore)));
       const messagesResult = await SessionRoomApi.fetchMessages(sbServiceFetch, env, tables, gate.room.id, {
-        afterSeq,
-        beforeSeq,
+        afterSeq: messageId ? 0 : afterSeq,
+        beforeSeq: messageId ? null : beforeSeq,
         latest,
-        limit,
+        limit: messageId ? 1 : limit,
         includeSystem,
-        kinds
+        kinds,
+        messageId: messageId || null
       });
       if (messagesResult.error) return sessionRoomError(messagesResult.error);
       // 秘匿は GM 限定ではなく、GM・振った本人・開示先にマージする。Realtime は secrets を配信しない。
@@ -3768,11 +3791,19 @@ async function handlePost(request, env, ctx, url) {
           {
             method: "PATCH",
             headers: { Prefer: "return=representation" },
-            body: { current_scene_id: scene.id, updated_at: new Date().toISOString() }
+            body: {
+              current_scene_id: scene.id,
+              current_scene_image_key: scene.image_key ?? null,
+              updated_at: new Date().toISOString()
+            }
           }
         );
         if (!upRes.ok) return jsonErr("Scene switch failed", upRes.status, { detail: upText });
-        const updatedRoom = JSON.parse(upText)?.[0] || { ...gate.room, current_scene_id: scene.id };
+        const updatedRoom = JSON.parse(upText)?.[0] || {
+          ...gate.room,
+          current_scene_id: scene.id,
+          current_scene_image_key: scene.image_key ?? null
+        };
         const messageInsert = await SessionRoomApi.insertMessage(sbServiceFetch, env, tables, {
           room_id: gate.room.id,
           kind: "system",
@@ -3798,26 +3829,14 @@ async function handlePost(request, env, ctx, url) {
         if (audioApplied.error) return sessionRoomError(audioApplied.error);
         const roomAfterAudio = audioApplied.room || updatedRoom;
         return jsonOk({
-          room: {
-            id: roomAfterAudio.id,
-            run_id: roomAfterAudio.run_id,
-            current_scene_id: roomAfterAudio.current_scene_id,
-            status: roomAfterAudio.status
-          },
+          room: sessionSwitchRoomPayload(roomAfterAudio),
           current_scene: scene,
           message: SessionRoom.presentMessageForViewer(messageInsert.message, null, true)
         });
       }
       const result = switched.result || {};
       return jsonOk({
-        room: result.room
-          ? {
-            id: result.room.id,
-            run_id: result.room.run_id,
-            current_scene_id: result.room.current_scene_id,
-            status: result.room.status
-          }
-          : null,
+        room: result.room ? sessionSwitchRoomPayload(result.room) : null,
         current_scene: result.scene || null,
         message: result.message
           ? SessionRoom.presentMessageForViewer(result.message, null, true)
@@ -4252,6 +4271,9 @@ async function handlePost(request, env, ctx, url) {
         ? String(body.sender_character_id)
         : null;
       const speakerLabel = body?.speaker_label != null ? String(body.speaker_label) : null;
+      const nonceCheck = SessionRoom.normalizeClientNonce(body?.client_nonce);
+      if (!nonceCheck.ok) return jsonErr(nonceCheck.error, 400);
+      const clientNonce = nonceCheck.clientNonce;
 
       if (kind === "document") {
         const docCheck = SessionRoom.assertDocumentPayload(body?.title, body?.body);
@@ -4262,7 +4284,8 @@ async function handlePost(request, env, ctx, url) {
           senderCharacterId,
           speakerLabel,
           title: docCheck.title,
-          body: docCheck.body
+          body: docCheck.body,
+          clientNonce
         });
         if (posted.error) return sessionRoomError(posted.error);
         return jsonOk({
@@ -4286,7 +4309,8 @@ async function handlePost(request, env, ctx, url) {
         visibleToPlayerIds: body?.visible_to_player_ids,
         participantIds: SessionRoom.participantIdsForRun(gate.run, gate.memberIds),
         senderCharacterId,
-        speakerLabel
+        speakerLabel,
+        clientNonce
       });
       if (posted.error) return sessionRoomError(posted.error);
       return jsonOk({ message: posted.message }, 201);

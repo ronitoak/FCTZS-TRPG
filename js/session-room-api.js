@@ -15,7 +15,8 @@
     "session_room_statuses",
     "session_room_board_images",
     "session_room_panels",
-    "session_room_audio_tracks"
+    "session_room_audio_tracks",
+    "session_scenes"
   ]);
 
   function parseApiError(err) {
@@ -103,12 +104,23 @@
     return Utils.apiGet(`session-messages?${params.toString()}`);
   }
 
+  /** 秘匿行の到着後、その1件だけを取る。 */
+  async function fetchMessage(roomId, messageId) {
+    const params = new URLSearchParams();
+    params.set("room_id", roomId);
+    params.set("message_id", messageId);
+    params.set("limit", "1");
+    params.set("latest", "0");
+    return Utils.apiGet(`session-messages?${params.toString()}`);
+  }
+
   async function postChat(roomId, {
     body,
     senderCharacterId = null,
     speakerLabel = null,
     visibility = "all",
-    visibleToPlayerIds = []
+    visibleToPlayerIds = [],
+    clientNonce = null
   }) {
     const payload = {
       room_id: roomId,
@@ -123,6 +135,7 @@
         ? visibleToPlayerIds.map((id) => String(id)).filter(Boolean)
         : [];
     }
+    if (typeof clientNonce === "string" && clientNonce !== "") payload.client_nonce = clientNonce;
     return Utils.apiPost("session-messages", payload);
   }
 
@@ -130,16 +143,19 @@
     title,
     body,
     senderCharacterId = null,
-    speakerLabel = null
+    speakerLabel = null,
+    clientNonce = null
   }) {
-    return Utils.apiPost("session-messages", {
+    const payload = {
       room_id: roomId,
       kind: "document",
       title,
       body,
       sender_character_id: senderCharacterId,
       speaker_label: speakerLabel
-    });
+    };
+    if (typeof clientNonce === "string" && clientNonce !== "") payload.client_nonce = clientNonce;
+    return Utils.apiPost("session-messages", payload);
   }
 
   async function postDice(roomId, {
@@ -272,7 +288,8 @@
   }
 
   /**
-   * Realtime 購読。payload は最小限なので、呼び出し側で再取得する。
+   * Realtime 購読。公開行のペイロードを呼び出し側がそのまま適用する。
+   * secrets / documents は購読しない。
    * @returns {{ unsubscribe: () => void }}
    */
   function subscribeRoom(roomId, handlers = {}) {
@@ -327,6 +344,18 @@
       panelChannel.subscribe();
     }
 
+    // シーン行は GM の RLS にだけ乗る。PL には届かない。
+    let sceneChannel = null;
+    if (typeof handlers.onScene === "function") {
+      sceneChannel = window.supabase.channel(`session-room-scenes:${roomId}`);
+      sceneChannel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "session_scenes", filter },
+        (payload) => handlers.onScene?.(payload)
+      );
+      sceneChannel.subscribe();
+    }
+
     // 音源表は別チャンネル。未作成でも部屋チャンネルの購読を落とさない。
     // 再生状態そのものは session_rooms の列変更として届く。
     let audioChannel = null;
@@ -368,6 +397,13 @@
             console.warn("Audio realtime unsubscribe failed", err);
           }
         }
+        if (sceneChannel) {
+          try {
+            window.supabase.removeChannel(sceneChannel);
+          } catch (err) {
+            console.warn("Scene realtime unsubscribe failed", err);
+          }
+        }
       }
     };
   }
@@ -389,6 +425,7 @@
     uploadSceneImage,
     clearSceneImage,
     fetchMessages,
+    fetchMessage,
     postChat,
     postDocument,
     postDice,

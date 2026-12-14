@@ -649,7 +649,8 @@ async function fetchMessages(sbServiceFetch, env, tables, roomId, {
   latest = false,
   limit = 200,
   includeSystem = false,
-  kinds = null
+  kinds = null,
+  messageId = null
 } = {}) {
   const capped = Math.min(Math.max(Number(limit) || 200, 1), 500);
   const after = Math.max(Number(afterSeq) || 0, 0);
@@ -664,6 +665,8 @@ async function fetchMessages(sbServiceFetch, env, tables, roomId, {
     : [];
 
   let path = `/rest/v1/${tables.sessionMessages}?select=*&room_id=eq.${encodeURIComponent(roomId)}&limit=${capped}`;
+  const oneId = messageId != null ? String(messageId).trim() : "";
+  if (oneId) path += `&id=eq.${encodeURIComponent(oneId)}`;
   if (kindList.length) {
     // kinds 指定時はサーバー側で kind 条件を効かせる（Issue #11 判定のみ）
     path += `&kind=in.(${kindList.map(encodeURIComponent).join(",")})`;
@@ -1000,7 +1003,8 @@ async function postChatMessage(sbServiceFetch, env, tables, {
   visible_to_player_ids = undefined,
   participantIds = null,
   senderCharacterId = null,
-  speakerLabel = null
+  speakerLabel = null,
+  clientNonce = null
 }) {
   if (!SR.roleCan(role, "post_chat")) {
     return { error: { status: 403, message: "Forbidden" } };
@@ -1034,8 +1038,11 @@ async function postChatMessage(sbServiceFetch, env, tables, {
     };
   }
 
+  const nonce = SR.normalizeClientNonce(clientNonce);
+  if (!nonce.ok) return { error: { status: 400, message: nonce.error } };
+
   const isSecret = normalized.visibility !== "all";
-  const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+  const messageRow = {
     room_id: room.id,
     kind: isSecret ? "secret_chat" : "chat",
     body: isSecret ? null : chatCheck.body,
@@ -1045,7 +1052,9 @@ async function postChatMessage(sbServiceFetch, env, tables, {
     dice_command: null,
     dice_result: null,
     system_scene_id: null
-  });
+  };
+  if (nonce.clientNonce != null) messageRow.client_nonce = nonce.clientNonce;
+  const messageInsert = await insertMessage(sbServiceFetch, env, tables, messageRow);
   if (messageInsert.error) return messageInsert;
 
   let secretRecord = null;
@@ -1089,9 +1098,12 @@ async function postDocumentMessage(sbServiceFetch, env, tables, {
   senderCharacterId = null,
   speakerLabel = null,
   title,
-  body
+  body,
+  clientNonce = null
 }) {
-  const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
+  const nonce = SR.normalizeClientNonce(clientNonce);
+  if (!nonce.ok) return { error: { status: 400, message: nonce.error } };
+  const messageRow = {
     room_id: roomId,
     kind: "document",
     body: null,
@@ -1101,7 +1113,9 @@ async function postDocumentMessage(sbServiceFetch, env, tables, {
     dice_command: null,
     dice_result: null,
     system_scene_id: null
-  });
+  };
+  if (nonce.clientNonce != null) messageRow.client_nonce = nonce.clientNonce;
+  const messageInsert = await insertMessage(sbServiceFetch, env, tables, messageRow);
   if (messageInsert.error) return messageInsert;
   const message = messageInsert.message;
   const docInsert = await insertDocument(sbServiceFetch, env, tables, {
@@ -1487,11 +1501,19 @@ async function deleteSceneWithCurrentMove(sbServiceFetch, env, tables, {
       {
         method: "PATCH",
         headers: { Prefer: "return=representation" },
-        body: { current_scene_id: nextId, updated_at: new Date().toISOString() }
+        body: {
+          current_scene_id: nextId,
+          current_scene_image_key: nextScene ? (nextScene.image_key ?? null) : null,
+          updated_at: new Date().toISOString()
+        }
       }
     );
     if (!upRes.ok) return { error: { status: upRes.status, detail: upText } };
-    updatedRoom = parseOne(upText) || { ...room, current_scene_id: nextId };
+    updatedRoom = parseOne(upText) || {
+      ...room,
+      current_scene_id: nextId,
+      current_scene_image_key: nextScene ? (nextScene.image_key ?? null) : null
+    };
 
     const sceneName = nextScene ? nextScene.name : null;
     const messageInsert = await insertMessage(sbServiceFetch, env, tables, {
@@ -1602,9 +1624,17 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
       publicBase
     )
     || null;
-  const currentForViewer = currentScene
+  let currentForViewer = currentScene
     ? (isGm || String(currentScene.id) === String(room.current_scene_id) ? currentScene : null)
     : null;
+  if (currentForViewer && Object.prototype.hasOwnProperty.call(room, "current_scene_image_key")) {
+    const key = room.current_scene_image_key != null ? String(room.current_scene_image_key).trim() : "";
+    currentForViewer = {
+      ...currentForViewer,
+      image_key: key || null,
+      image_url: key ? SR.sceneImageUrlFromKey(key, publicBase) : null
+    };
+  }
 
   // 掲示テーブル未作成の環境では空にする。部屋の既存取得は落とさない。
   const boardResult = await fetchBoardImages(sbServiceFetch, env, tables, room.id);
@@ -1629,6 +1659,9 @@ async function buildRoomSnapshot(sbServiceFetch, env, tables, {
         id: room.id,
         run_id: room.run_id,
         current_scene_id: room.current_scene_id,
+        current_scene_image_key: Object.prototype.hasOwnProperty.call(room, "current_scene_image_key")
+          ? (room.current_scene_image_key ?? null)
+          : null,
         status: room.status,
         created_at: room.created_at,
         updated_at: room.updated_at

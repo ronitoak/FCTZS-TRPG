@@ -4977,6 +4977,37 @@ html.is-stage-float-dragging * {
 .session-room-line-dice.is-critical { color: #ffd76a; }
 .session-room-line-dice.is-fumble { color: #ffb3c2; }
 .session-room-line-secret { color: #c6c6cc; font-style: italic; }
+.session-room-line-pending {
+  margin-left: 6px;
+  font-size: 0.75rem;
+  font-weight: normal;
+  color: #a8b4ff;
+  font-style: normal;
+}
+.session-room-line.is-pending,
+.session-room-doc-card.is-pending {
+  opacity: 0.88;
+}
+.session-room-panel-placing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 48px;
+  background: rgba(20, 20, 28, 0.72);
+  color: #c6c6cc;
+  font-size: 0.85rem;
+  border: 1px dashed rgba(200, 200, 210, 0.35);
+  border-radius: 4px;
+}
+.session-room-scene-row.is-pending strong::after {
+  content: "（保存中）";
+  margin-left: 6px;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: #a8b4ff;
+}
 .session-room-line.is-system {
   text-align: center;
   margin: 14px 0;

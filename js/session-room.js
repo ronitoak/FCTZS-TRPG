@@ -77,7 +77,10 @@
     gmScenes: [],
     realtimeLive: false,
     realtimeNeedsResync: false,
-    resyncing: false
+    resyncing: false,
+    pendingBgmUi: null,
+    seUiFlash: null,
+    roomClosing: false
   };
 
   const AUDIO_ENABLED_KEY = "fctzs_session_room_audio_enabled_v1";
@@ -363,30 +366,40 @@
   }
 
   async function sendStatusValue(characterId, label, value) {
-    const previous = (state.snapshot?.statuses || []).find(
-      (row) => String(row.character_id) === String(characterId) && String(row.label) === String(label)
+    const list = state.snapshot?.statuses || [];
+    const previous = SessionOptimistic.findStatus(list, characterId, label);
+    const prevValue = previous ? previous.value : null;
+    state.snapshot.statuses = SessionOptimistic.patchStatusValue(list, characterId, label, value);
+    renderCast();
+    const input = document.querySelector(
+      `#sr-status-rows .session-room-status-row[data-label="${CSS.escape(label)}"] .session-room-status-input`
     );
+    if (input) input.value = String(value);
     try {
       const res = await SessionRoomApi.patchStatus(state.roomId, characterId, label, value);
       if (res?.status) {
-        const list = state.snapshot.statuses || [];
-        const idx = list.findIndex(
-          (row) => String(row.character_id) === String(characterId) && String(row.label) === String(label)
-        );
-        if (idx >= 0) list[idx] = { ...list[idx], ...res.status };
-        else list.push(res.status);
-        state.snapshot.statuses = list;
+        state.snapshot.statuses = SessionRealtime.applyStatusRow(state.snapshot.statuses, res.status);
         renderCast();
+        const confirmed = document.querySelector(
+          `#sr-status-rows .session-room-status-row[data-label="${CSS.escape(label)}"] .session-room-status-input`
+        );
+        if (confirmed) confirmed.value = String(res.status.value);
       }
     } catch (err) {
       console.error(err);
       Utils.showToast("ステータスの更新に失敗しました", "error");
       if (previous) {
-        const input = document.querySelector(
-          `#sr-status-rows .session-room-status-row[data-label="${CSS.escape(label)}"] .session-room-status-input`
+        state.snapshot.statuses = SessionRealtime.applyStatusRow(state.snapshot.statuses, previous);
+      } else {
+        state.snapshot.statuses = SessionOptimistic.patchStatusValue(
+          state.snapshot.statuses || [],
+          characterId,
+          label,
+          prevValue != null ? prevValue : 0
         );
-        if (input) input.value = String(previous.value);
       }
+      renderCast();
+      if (input) input.value = String(previous ? previous.value : prevValue);
     }
   }
 
@@ -830,6 +843,11 @@
     return state.logMode ? null : (state.snapshot?.audio || null);
   }
 
+  function effectiveBgmUi() {
+    if (state.pendingBgmUi) return state.pendingBgmUi;
+    return roomAudio()?.bgm || {};
+  }
+
   function audioTrackTitle(title) {
     const text = title != null ? String(title).trim() : "";
     return text || "（無題）";
@@ -887,13 +905,16 @@
   function renderAudioChrome() {
     const bar = $("sr-audio-bar");
     if (bar) bar.hidden = Boolean(state.logMode);
-    const audio = roomAudio();
-    const bgm = audio?.bgm;
+    const bgm = effectiveBgmUi();
     const now = $("sr-audio-now");
-    const showTitle = Boolean(bgm?.playing);
+    const showTitle = Boolean(bgm?.playing) || Boolean(state.seUiFlash);
     if (now) {
       now.hidden = !showTitle;
-      now.textContent = showTitle ? audioTrackTitle(bgm.title) : "";
+      if (state.seUiFlash) {
+        now.textContent = `SE: ${audioTrackTitle(state.seUiFlash)}`;
+      } else {
+        now.textContent = showTitle ? audioTrackTitle(bgm.title) : "";
+      }
     }
     const enable = $("sr-audio-enable");
     if (enable) enable.hidden = state.logMode || state.audioEnabled;
@@ -916,8 +937,7 @@
       listEl.innerHTML = `<p class="session-room-board-empty">まだありません</p>`;
       return;
     }
-    const audio = roomAudio();
-    const playingId = audio?.bgm?.playing ? String(audio.bgm.track_id || "") : "";
+    const playingId = effectiveBgmUi()?.playing ? String(effectiveBgmUi().track_id || "") : "";
     const editable = canEditAudio();
     listEl.innerHTML = rows.map((track) => {
       const id = Utils.escapeHtml(track.id);
@@ -1315,16 +1335,19 @@
 
   function adoptPostedMessage(message, clientNonce) {
     if (!message || message.id == null) return;
-    const row = clientNonce && !message.client_nonce
-      ? { ...message, client_nonce: clientNonce }
-      : message;
     const beforeCount = state.messages.length;
-    state.messages = SessionRealtime.mergeMessages(state.messages, [row]);
+    state.messages = SessionOptimistic.adoptServerMessage(state.messages, message, clientNonce);
     renderChatLog();
     if (state.layout.minimized && !isMobile() && state.messages.length > beforeCount) {
       state.unread += state.messages.length - beforeCount;
       updateUnreadBadge();
     }
+  }
+
+  function pushOptimisticMessage(row) {
+    const beforeCount = state.messages.length;
+    state.messages = SessionRealtime.mergeMessages(state.messages, [row]);
+    noteNewMessages(beforeCount);
   }
 
   function noteNewMessages(beforeCount) {
@@ -1354,6 +1377,30 @@
     const sendBtn = $("sr-send");
     if (sendBtn) sendBtn.disabled = true;
     const clientNonce = isDice ? null : SessionRealtime.newClientNonce();
+    const diceLocalId = isDice ? SessionOptimistic.newLocalId() : null;
+    if (isDice) {
+      pushOptimisticMessage(SessionOptimistic.buildPendingDice({
+        localId: diceLocalId,
+        command: text,
+        visibility: visibilityChoice.visibility,
+        speakerLabel: speaker.speakerLabel,
+        senderPlayerId: state.playerId,
+        senderCharacterId: speaker.senderCharacterId,
+        messages: state.messages
+      }));
+    } else {
+      pushOptimisticMessage(SessionOptimistic.buildPendingChat({
+        clientNonce,
+        body: text,
+        visibility: visibilityChoice.visibility,
+        speakerLabel: speaker.speakerLabel,
+        senderPlayerId: state.playerId,
+        senderCharacterId: speaker.senderCharacterId,
+        messages: state.messages
+      }));
+    }
+    if (input) input.value = "";
+    resetDiceVisibility();
     try {
       const posted = isDice
         ? await SessionRoomApi.postDice(state.roomId, {
@@ -1371,11 +1418,25 @@
           speakerLabel: speaker.speakerLabel,
           clientNonce
         });
-      if (input) input.value = "";
-      resetDiceVisibility();
-      adoptPostedMessage(posted?.message, clientNonce);
+      if (isDice) {
+        state.messages = SessionOptimistic.adoptDiceMessage(
+          state.messages,
+          diceLocalId,
+          posted?.message
+        );
+        renderChatLog();
+      } else {
+        adoptPostedMessage(posted?.message, clientNonce);
+      }
     } catch (err) {
       console.error(err);
+      if (isDice) {
+        state.messages = SessionOptimistic.removeMessageById(state.messages, SessionOptimistic.localRowId(diceLocalId));
+        renderChatLog();
+      } else {
+        state.messages = SessionOptimistic.removeMessageByClientNonce(state.messages, clientNonce);
+        renderChatLog();
+      }
       const parsed = SessionRoomApi.parseApiError(err);
       Utils.showToast(parsed.detail || parsed.error || "送信に失敗しました", "error");
     } finally {
@@ -1417,8 +1478,17 @@
     const speaker = resolveSpeakerPayload();
     const submitBtn = $("sr-doc-compose-submit");
     if (submitBtn) submitBtn.disabled = true;
+    const clientNonce = SessionRealtime.newClientNonce();
+    pushOptimisticMessage(SessionOptimistic.buildPendingDocument({
+      clientNonce,
+      title: checked.title,
+      speakerLabel: speaker.speakerLabel,
+      senderPlayerId: state.playerId,
+      senderCharacterId: speaker.senderCharacterId,
+      messages: state.messages
+    }));
+    $("sr-document-compose-modal")?.close();
     try {
-      const clientNonce = SessionRealtime.newClientNonce();
       const posted = await SessionRoomApi.postDocument(state.roomId, {
         title: checked.title,
         body: checked.body,
@@ -1426,13 +1496,15 @@
         speakerLabel: speaker.speakerLabel,
         clientNonce
       });
-      $("sr-document-compose-modal")?.close();
       Utils.showToast("資料を投稿しました", "success");
       adoptPostedMessage(posted?.message, clientNonce);
       await loadDocuments();
     } catch (err) {
       console.error(err);
+      state.messages = SessionOptimistic.removeMessageByClientNonce(state.messages, clientNonce);
+      renderChatLog();
       const parsed = SessionRoomApi.parseApiError(err);
+      Utils.showToast(parsed.detail || parsed.error || "資料の投稿に失敗しました", "error");
       setDocumentComposeError(parsed.detail || parsed.error || "資料の投稿に失敗しました");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
@@ -1452,7 +1524,7 @@
       const incoming = Array.isArray(res?.messages) ? res.messages : [];
       if (!incoming.length) return;
       const beforeCount = state.messages.length;
-      state.messages = SessionRoomChat.mergeMessages(state.messages, incoming);
+      state.messages = SessionRealtime.mergeMessages(state.messages, incoming);
       renderChatLog();
       if (state.layout.minimized && !isMobile() && state.messages.length > beforeCount) {
         state.unread += state.messages.length - beforeCount;
@@ -1671,6 +1743,7 @@
 
   function applyRoomPayload(row) {
     if (!row || !state.snapshot) return;
+    state.pendingBgmUi = null;
     state.snapshot = SessionRealtime.applyRoomSnapshot(state.snapshot, row, {
       isGm: state.isGm,
       r2PublicUrl: r2PublicUrl()
@@ -1928,7 +2001,8 @@
           const isCurrent = String(scene.id) === currentId;
           const disabled = !state.writable ? "disabled" : "";
           const tracks = roomAudio() || {};
-          return `<div class="session-room-scene-row${isCurrent ? " is-current" : ""}" data-scene-id="${Utils.escapeHtml(scene.id)}">
+          const pendingClass = scene.optimistic_pending ? " is-pending" : "";
+          return `<div class="session-room-scene-row${isCurrent ? " is-current" : ""}${pendingClass}" data-scene-id="${Utils.escapeHtml(scene.id)}">
             <div class="session-room-scene-row-main">
               <strong>${Utils.escapeHtml(scene.name || "（無題）")}</strong>
               ${isCurrent ? '<span class="session-room-scene-current">現在</span>' : ""}
@@ -2144,11 +2218,20 @@
       width: stage.clientWidth,
       height: stage.clientHeight
     });
+    const before = panelList().find((row) => String(row.id) === String(panelId));
+    const patch = { ...percents };
+    if (before && state.snapshot) {
+      state.snapshot.panels = SessionOptimistic.patchPanelInList(panelList(), panelId, patch);
+    }
     try {
       await SessionRoomApi.patchPanel(state.roomId, panelId, percents);
       state.panelInteracting = false;
       renderPanels();
     } catch (err) {
+      if (before && state.snapshot) {
+        state.snapshot.panels = SessionOptimistic.patchPanelInList(panelList(), panelId, before);
+        renderPanels();
+      }
       state.panelInteracting = false;
       throw err;
     }
@@ -2207,8 +2290,12 @@
         canEdit: editable,
         selected: String(state.selectedPanelId) === String(panel.id)
       });
-      const src = Utils.sanitizeUrlForAttr(panel.image_url || "");
+      const placing = Boolean(panel.optimistic_placing);
+      const src = placing ? "" : Utils.sanitizeUrlForAttr(panel.image_url || "");
       const alt = Utils.escapeHtml(String(panel.title || "").trim() || "パネル");
+      const placingHtml = placing
+        ? `<div class="session-room-panel-placing" aria-label="配置中">配置中…</div>`
+        : "";
       const classes = [
         "session-room-panel",
         flags.dimmed ? "is-hidden" : "",
@@ -2237,7 +2324,7 @@
         : "";
       return `<div class="${classes}" data-panel-id="${id}">
         <div class="session-room-panel-hit" data-panel-hit="${id}">
-          <img class="session-room-panel-image" alt="${alt}"${src ? ` src="${src}"` : ""} draggable="false">
+          ${placing ? placingHtml : `<img class="session-room-panel-image" alt="${alt}"${src ? ` src="${src}"` : ""} draggable="false">`}
         </div>
         ${mark}
         ${tip}
@@ -2331,12 +2418,19 @@
   async function changePanelZ(panelId, direction) {
     if (!canEditPanels() || !panelId) return;
     const panels = panelList();
+    const panel = panels.find((row) => String(row.id) === String(panelId));
+    if (!panel) return;
     const zOrder = direction === "back"
       ? StageFloat.panelZOrderToBack(panels)
       : StageFloat.nextPanelZOrder(panels, panelId);
+    const before = { ...panel };
+    state.snapshot.panels = SessionOptimistic.patchPanelInList(panels, panelId, { z_order: zOrder });
+    renderPanels();
     try {
       await SessionRoomApi.patchPanel(state.roomId, panelId, { z_order: zOrder });
     } catch (err) {
+      state.snapshot.panels = SessionOptimistic.patchPanelInList(panelList(), panelId, before);
+      renderPanels();
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "重なり順を変えられませんでした"), "error");
     }
@@ -2346,9 +2440,15 @@
     if (!canEditPanels() || !panelId) return;
     const panel = panelList().find((row) => String(row.id) === String(panelId));
     if (!panel) return;
+    const nextVisible = panel.visible === false;
+    const before = { ...panel };
+    state.snapshot.panels = SessionOptimistic.patchPanelInList(panelList(), panelId, { visible: nextVisible });
+    renderPanels();
     try {
-      await SessionRoomApi.patchPanel(state.roomId, panelId, { visible: panel.visible === false });
+      await SessionRoomApi.patchPanel(state.roomId, panelId, { visible: nextVisible });
     } catch (err) {
+      state.snapshot.panels = SessionOptimistic.patchPanelInList(panelList(), panelId, before);
+      renderPanels();
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "表示を切り替えられませんでした"), "error");
     }
@@ -2357,11 +2457,16 @@
   async function removePanel(panelId) {
     if (!canEditPanels() || !panelId) return;
     if (!confirm("このパネルを削除しますか？")) return;
+    const beforePanels = panelList().map((row) => ({ ...row }));
+    state.snapshot.panels = SessionOptimistic.removePanelById(panelList(), panelId);
+    if (String(state.selectedPanelId) === String(panelId)) state.selectedPanelId = null;
+    renderPanels();
     try {
       await SessionRoomApi.deletePanel(state.roomId, panelId);
-      if (String(state.selectedPanelId) === String(panelId)) state.selectedPanelId = null;
       Utils.showToast("パネルを削除しました", "success");
     } catch (err) {
+      state.snapshot.panels = beforePanels;
+      renderPanels();
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "パネルを削除できませんでした"), "error");
     }
@@ -2404,12 +2509,20 @@
       return;
     }
     if (state.panelEditId) {
+      const panelId = state.panelEditId;
+      const before = panelList().find((row) => String(row.id) === String(panelId));
+      state.snapshot.panels = SessionOptimistic.patchPanelInList(panelList(), panelId, { title, description });
+      renderPanels();
       try {
         await SessionRoomApi.patchPanel(state.roomId, state.panelEditId, { title, description });
         $("sr-panel-add-modal")?.close();
         state.panelEditId = null;
         Utils.showToast("パネルを更新しました", "success");
       } catch (err) {
+        if (before) {
+          state.snapshot.panels = SessionOptimistic.patchPanelInList(panelList(), panelId, before);
+          renderPanels();
+        }
         console.error(err);
         Utils.showToast(panelErrorMessage(err, "パネルを更新できませんでした"), "error");
       }
@@ -2420,19 +2533,34 @@
       Utils.showToast("画像を選んでください", "error");
       return;
     }
+    const localId = SessionOptimistic.newLocalId();
+    state.snapshot.panels = [
+      ...panelList(),
+      SessionOptimistic.buildPlacingPanel({
+        localId,
+        title,
+        description,
+        panels: panelList()
+      })
+    ];
+    renderPanels();
+    $("sr-panel-add-modal")?.close();
+    if ($("sr-panel-title")) $("sr-panel-title").value = "";
+    if ($("sr-panel-description")) $("sr-panel-description").value = "";
+    if ($("sr-panel-file")) $("sr-panel-file").value = "";
+    state.panelEditId = null;
     try {
       await SessionRoomApi.uploadPanel(file, {
         roomId: state.roomId,
         title,
         description
       });
-      $("sr-panel-add-modal")?.close();
-      if ($("sr-panel-title")) $("sr-panel-title").value = "";
-      if ($("sr-panel-description")) $("sr-panel-description").value = "";
-      if ($("sr-panel-file")) $("sr-panel-file").value = "";
-      state.panelEditId = null;
+      state.snapshot.panels = SessionOptimistic.removeLocalPanel(panelList(), localId);
+      renderPanels();
       Utils.showToast("パネルを追加しました", "success");
     } catch (err) {
+      state.snapshot.panels = SessionOptimistic.removeLocalPanel(panelList(), localId);
+      renderPanels();
       console.error(err);
       Utils.showToast(panelErrorMessage(err, "パネルを追加できませんでした"), "error");
     }
@@ -2526,13 +2654,27 @@
       const audioPlay = t.closest?.("[data-audio-play]");
       if (audioPlay) {
         const id = audioPlay.getAttribute("data-audio-play");
-        const playing = roomAudio()?.bgm?.playing && String(roomAudio().bgm.track_id) === String(id);
+        const playing = effectiveBgmUi()?.playing && String(effectiveBgmUi().track_id) === String(id);
+        const action = playing ? "stop" : "play";
+        const prevUi = state.pendingBgmUi ? { ...state.pendingBgmUi } : null;
+        state.pendingBgmUi = SessionOptimistic.bgmUiFromIntent(roomAudio(), {
+          action,
+          trackId: playing ? null : id
+        });
+        renderAudioChrome();
+        renderAudioList();
         try {
           await SessionRoomApi.setBgm(state.roomId, {
-            action: playing ? "stop" : "play",
+            action,
             trackId: playing ? null : id
           });
+          state.pendingBgmUi = null;
+          renderAudioChrome();
+          renderAudioList();
         } catch (err) {
+          state.pendingBgmUi = prevUi;
+          renderAudioChrome();
+          renderAudioList();
           console.error(err);
           Utils.showToast(audioErrorMessage(err, "BGM を操作できませんでした"), "error");
         }
@@ -2540,9 +2682,19 @@
       }
       const audioSe = t.closest?.("[data-audio-se]");
       if (audioSe) {
+        const trackId = audioSe.getAttribute("data-audio-se");
+        const track = [...(roomAudio()?.bgm_tracks || []), ...(roomAudio()?.se_tracks || [])]
+          .find((row) => String(row.id) === String(trackId));
+        const prevFlash = state.seUiFlash;
+        state.seUiFlash = track?.title || "";
+        renderAudioChrome();
         try {
-          await SessionRoomApi.fireSe(state.roomId, audioSe.getAttribute("data-audio-se"));
+          await SessionRoomApi.fireSe(state.roomId, trackId);
+          state.seUiFlash = null;
+          renderAudioChrome();
         } catch (err) {
+          state.seUiFlash = prevFlash;
+          renderAudioChrome();
           console.error(err);
           Utils.showToast(audioErrorMessage(err, "SE を鳴らせませんでした"), "error");
         }
@@ -2658,6 +2810,14 @@
         return;
       }
       if (t.id === "sr-close-confirm") {
+        if (state.roomClosing) return;
+        const confirmBtn = $("sr-close-confirm");
+        const prevLabel = confirmBtn?.textContent || "";
+        state.roomClosing = true;
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = "クローズ中…";
+        }
         try {
           await SessionRoomApi.closeRoom(state.roomId);
           $("sr-close-modal")?.close();
@@ -2674,6 +2834,12 @@
         } catch (err) {
           console.error(err);
           Utils.showToast("部屋を閉じられませんでした", "error");
+        } finally {
+          state.roomClosing = false;
+          if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = prevLabel || "閉じる";
+          }
         }
         return;
       }
@@ -2690,11 +2856,28 @@
           Utils.showToast("シーン名を入力してください", "error");
           return;
         }
+        const localId = SessionOptimistic.newLocalId();
+        const sortOrder = SessionOptimistic.sortedScenes(state.gmScenes)
+          .reduce((max, row) => Math.max(max, Number(row.sort_order) || 0), -1) + 1;
+        state.gmScenes = [
+          ...state.gmScenes,
+          SessionOptimistic.buildPendingScene({ localId, name, sortOrder })
+        ];
+        if ($("sr-scene-new-name")) $("sr-scene-new-name").value = "";
+        paintScenesModal();
         try {
-          await SessionRoomApi.createScene(state.roomId, name);
-          if ($("sr-scene-new-name")) $("sr-scene-new-name").value = "";
-          await renderScenesModal();
+          const res = await SessionRoomApi.createScene(state.roomId, name);
+          if (res?.scene) {
+            state.gmScenes = SessionOptimistic.replaceLocalScene(state.gmScenes, localId, res.scene);
+            state.snapshot.scenes = state.gmScenes.slice();
+          } else {
+            await renderScenesModal();
+          }
+          paintScenesModal();
         } catch (err) {
+          state.gmScenes = SessionOptimistic.removeLocalScene(state.gmScenes, localId);
+          state.snapshot.scenes = state.gmScenes.slice();
+          paintScenesModal();
           console.error(err);
           Utils.showToast("シーンの追加に失敗しました", "error");
         }
@@ -2707,53 +2890,140 @@
         const action = t.getAttribute("data-action");
         try {
           if (action === "switch") {
-            await SessionRoomApi.switchScene(state.roomId, sceneId);
+            if (SessionOptimistic.isLocalRowId(sceneId)) return;
             const scene = state.gmScenes.find((row) => String(row.id) === String(sceneId));
+            const prevPointer = SessionOptimistic.captureRoomScenePointer(state.snapshot?.room);
             if (scene) applyLocalScenePointer(scene.id, scene.image_key ?? null);
-            else if ($("sr-scenes-modal")?.open) paintScenesModal();
+            try {
+              await SessionRoomApi.switchScene(state.roomId, sceneId);
+            } catch (err) {
+              state.snapshot.room = {
+                ...state.snapshot.room,
+                ...prevPointer
+              };
+              state.snapshot.current_scene = SessionRealtime.currentSceneFromRoom(state.snapshot.room, {
+                isGm: state.isGm,
+                scenes: state.gmScenes,
+                r2PublicUrl: r2PublicUrl()
+              });
+              applySceneBackground();
+              paintScenesModal();
+              throw err;
+            }
           } else if (action === "rename") {
+            if (SessionOptimistic.isLocalRowId(sceneId)) return;
             const next = prompt("新しいシーン名", sceneRow.querySelector("strong")?.textContent || "");
             if (next == null) return;
             const name = next.trim();
             if (!name) return;
-            await SessionRoomApi.patchScene(sceneId, { name });
-            const scene = state.gmScenes.find((row) => String(row.id) === String(sceneId));
-            if (scene) scene.name = name;
+            const prevName = state.gmScenes.find((row) => String(row.id) === String(sceneId))?.name || "";
+            state.gmScenes = SessionOptimistic.patchSceneField(state.gmScenes, sceneId, { name });
+            state.snapshot.scenes = state.gmScenes.slice();
             paintScenesModal();
             if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
               applySceneBackground();
+            }
+            try {
+              await SessionRoomApi.patchScene(sceneId, { name });
+            } catch (err) {
+              state.gmScenes = SessionOptimistic.patchSceneField(state.gmScenes, sceneId, { name: prevName });
+              state.snapshot.scenes = state.gmScenes.slice();
+              paintScenesModal();
+              if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
+                applySceneBackground();
+              }
+              throw err;
             }
           } else if (action === "upload") {
             state.imageInputSceneId = sceneId;
             $("sr-scene-image-input")?.click();
           } else if (action === "clear-image") {
-            await SessionRoomApi.clearSceneImage({ roomId: state.roomId, sceneId });
+            if (SessionOptimistic.isLocalRowId(sceneId)) return;
             const scene = state.gmScenes.find((row) => String(row.id) === String(sceneId));
+            const prevKey = scene?.image_key ?? null;
+            const prevUrl = scene?.image_url ?? null;
             if (scene) {
               scene.image_key = null;
               scene.image_url = null;
             }
-            if (String(state.snapshot?.room?.current_scene_id) === String(sceneId)) {
-              applyLocalScenePointer(sceneId, null);
-            } else {
-              paintScenesModal();
+            const wasCurrent = String(state.snapshot?.room?.current_scene_id) === String(sceneId);
+            const prevPointer = wasCurrent
+              ? SessionOptimistic.captureRoomScenePointer(state.snapshot?.room)
+              : null;
+            if (wasCurrent) applyLocalScenePointer(sceneId, null);
+            else paintScenesModal();
+            try {
+              await SessionRoomApi.clearSceneImage({ roomId: state.roomId, sceneId });
+            } catch (err) {
+              if (scene) {
+                scene.image_key = prevKey;
+                scene.image_url = prevUrl;
+              }
+              if (wasCurrent && prevPointer) {
+                state.snapshot.room = { ...state.snapshot.room, ...prevPointer };
+                state.snapshot.current_scene = SessionRealtime.currentSceneFromRoom(state.snapshot.room, {
+                  isGm: state.isGm,
+                  scenes: state.gmScenes,
+                  r2PublicUrl: r2PublicUrl()
+                });
+                applySceneBackground();
+              } else {
+                paintScenesModal();
+              }
+              throw err;
             }
           } else if (action === "delete") {
             if (!confirm("このシーンを削除しますか？")) return;
-            await SessionRoomApi.deleteScene(sceneId);
-            state.gmScenes = state.gmScenes.filter((row) => String(row.id) !== String(sceneId));
+            if (SessionOptimistic.isLocalRowId(sceneId)) return;
+            const beforeScenes = state.gmScenes.map((row) => ({ ...row }));
+            state.gmScenes = SessionOptimistic.removeSceneById(state.gmScenes, sceneId);
+            state.snapshot.scenes = state.gmScenes.slice();
             paintScenesModal();
+            try {
+              const res = await SessionRoomApi.deleteScene(sceneId);
+              const room = res?.room;
+              const currentScene = res?.current_scene;
+              if (room && String(room.current_scene_id || "") !== String(state.snapshot?.room?.current_scene_id || "")) {
+                state.snapshot.room = {
+                  ...state.snapshot.room,
+                  current_scene_id: room.current_scene_id ?? null,
+                  current_scene_image_key: currentScene?.image_key ?? room.current_scene_image_key ?? null
+                };
+                state.snapshot.current_scene = SessionRealtime.currentSceneFromRoom(state.snapshot.room, {
+                  isGm: true,
+                  scenes: state.gmScenes,
+                  r2PublicUrl: r2PublicUrl()
+                });
+                applySceneBackground();
+              }
+              paintScenesModal();
+            } catch (err) {
+              state.gmScenes = beforeScenes;
+              state.snapshot.scenes = state.gmScenes.slice();
+              paintScenesModal();
+              throw err;
+            }
           } else if (action === "up" || action === "down") {
-            const res = await SessionRoomApi.listScenes(state.roomId);
-            const scenes = (res?.scenes || []).slice().sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+            const scenes = SessionOptimistic.sortedScenes(state.gmScenes);
             const idx = scenes.findIndex((s) => String(s.id) === String(sceneId));
             const swapIdx = action === "up" ? idx - 1 : idx + 1;
             if (idx < 0 || swapIdx < 0 || swapIdx >= scenes.length) return;
             const a = scenes[idx];
             const b = scenes[swapIdx];
-            await SessionRoomApi.patchScene(a.id, { sort_order: Number(b.sort_order) });
-            await SessionRoomApi.patchScene(b.id, { sort_order: Number(a.sort_order) });
-            await renderScenesModal();
+            if (SessionOptimistic.isLocalRowId(a.id) || SessionOptimistic.isLocalRowId(b.id)) return;
+            const before = state.gmScenes.map((row) => ({ ...row }));
+            state.gmScenes = SessionOptimistic.swapSceneSortOrder(state.gmScenes, a.id, b.id);
+            state.snapshot.scenes = state.gmScenes.slice();
+            paintScenesModal();
+            try {
+              await SessionRoomApi.patchScene(a.id, { sort_order: Number(b.sort_order) });
+              await SessionRoomApi.patchScene(b.id, { sort_order: Number(a.sort_order) });
+            } catch (err) {
+              state.gmScenes = before;
+              state.snapshot.scenes = state.gmScenes.slice();
+              paintScenesModal();
+              throw err;
+            }
           }
         } catch (err) {
           console.error(err);

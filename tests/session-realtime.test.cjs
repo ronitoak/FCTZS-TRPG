@@ -242,6 +242,26 @@ test("参加者の messages から system を除く。ステータスは値を�
   assert.equal(statuses[0].max_value, 10);
 });
 
+test("サーバー行で確定したら optimistic_pending を残さない", () => {
+  const pending = {
+    id: "local:x",
+    client_nonce: "n",
+    kind: "chat",
+    body: "a",
+    optimistic_pending: true,
+    seq: 1
+  };
+  const merged = RT.mergeMessages([pending], [{
+    id: "real",
+    client_nonce: "n",
+    kind: "chat",
+    body: "a",
+    seq: 2
+  }]);
+  assert.equal(merged[0].id, "real");
+  assert.equal(merged[0].optimistic_pending, undefined);
+});
+
 test("client_nonce が同じ楽観行はサーバー行に置き換わり、二重にならない", () => {
   const pending = [{
     id: "local-1",

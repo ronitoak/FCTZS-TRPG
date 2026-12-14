@@ -175,6 +175,11 @@
       if (title != null && String(title) !== "") merged.title = title;
       merged.body = null;
     }
+    const nextId = next.id != null ? String(next.id) : "";
+    if (nextId && !nextId.startsWith("local:")) {
+      delete merged.optimistic_pending;
+      delete merged.optimistic_placing;
+    }
     return merged;
   }
 

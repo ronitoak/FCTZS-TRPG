@@ -169,6 +169,11 @@
     return `<time class="session-room-line-time" datetime="${Utils.escapeHtml(String(message.created_at || ""))}">${Utils.escapeHtml(label)}</time>`;
   }
 
+  function pendingStampHtml(message) {
+    if (!message?.optimistic_pending) return "";
+    return `<span class="session-room-line-pending">送信中</span>`;
+  }
+
   function renderMessageHtml(message, {
     myPlayerId = null,
     showTime = false,
@@ -187,9 +192,10 @@
       const bodyHtml = hidden
         ? `<div class="session-room-line-secret">秘匿</div>`
         : `<div class="session-room-line-body">${Utils.renderMultilineText(message.body || "")}</div>`;
-      return `<div class="session-room-line${mine ? " is-mine" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
+      return `<div class="session-room-line${mine ? " is-mine" : ""}${message.optimistic_pending ? " is-pending" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
         <div class="session-room-line-meta">
           <span class="session-room-line-name ${nameClass}">${Utils.escapeHtml(speaker || "地の文")}</span>
+          ${pendingStampHtml(message)}
           ${stamp}
         </div>
         ${bodyHtml}
@@ -198,8 +204,11 @@
 
     if (kind === "dice" || kind === "secret_dice") {
       const cmd = Utils.escapeHtml(message.dice_command || "");
+      const pending = Boolean(message.optimistic_pending);
       let resultHtml = "";
-      if (kind === "secret_dice") {
+      if (pending) {
+        resultHtml = "";
+      } else if (kind === "secret_dice") {
         // 結果の有無は API が可視ルールで決める。GM 以外（本人・開示先）にも出る。
         if (message.dice_result) {
           const tone = diceResultToneClass(message.dice_result);
@@ -211,9 +220,10 @@
         const tone = diceResultToneClass(message.dice_result);
         resultHtml = `<div class="session-room-line-dice${tone}">${Utils.escapeHtml(formatDiceResult(message.dice_result))}</div>`;
       }
-      return `<div class="session-room-line${mine ? " is-mine" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
+      return `<div class="session-room-line${mine ? " is-mine" : ""}${pending ? " is-pending" : ""}" data-seq="${Utils.escapeHtml(String(message.seq))}">
         <div class="session-room-line-meta">
           <span class="session-room-line-name ${nameClass}">${Utils.escapeHtml(speaker || "地の文")}</span>
+          ${pendingStampHtml(message)}
           ${stamp}
         </div>
         <div class="session-room-line-cmd">${cmd}</div>
@@ -223,10 +233,13 @@
 
     if (kind === "document") {
       const title = Utils.escapeHtml(message.title || "資料");
-      return `<button type="button" class="session-room-doc-card" data-message-id="${Utils.escapeHtml(String(message.id))}" data-seq="${Utils.escapeHtml(String(message.seq))}">
+      const pending = Boolean(message.optimistic_pending);
+      const disabled = pending ? " disabled" : "";
+      return `<button type="button" class="session-room-doc-card${pending ? " is-pending" : ""}" data-message-id="${Utils.escapeHtml(String(message.id))}" data-seq="${Utils.escapeHtml(String(message.seq))}"${disabled}>
         <div class="session-room-line-meta">
           <span class="session-room-doc-badge">資料</span>
           <span class="session-room-doc-title">${title}</span>
+          ${pendingStampHtml(message)}
           ${stamp}
         </div>
         <span class="session-room-doc-by">${Utils.escapeHtml(speaker || "")}</span>

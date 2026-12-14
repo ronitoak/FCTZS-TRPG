@@ -1502,6 +1502,31 @@ dialog.modal::backdrop {
 .toast.success { border-left: 4px solid var(--success-color); }
 .toast.error { border-left: 4px solid var(--danger-color); }
 .toast.info { border-left: 4px solid var(--primary-color); }
+.toast.warning { border-left: 4px solid #d69e2e; }
+
+.character-create-warnings {
+    margin: 0 0 16px;
+    padding: 12px 16px;
+    border: 1px solid #d69e2e;
+    border-left: 4px solid #d69e2e;
+    border-radius: var(--radius);
+    background: #fffaf0;
+}
+.character-create-warnings p {
+    margin: 0 0 8px;
+}
+.character-create-warnings p:last-child {
+    margin-bottom: 0;
+}
+.character-save-alert {
+    margin: 0 0 12px;
+    padding: 12px 16px;
+    border: 1px solid var(--danger-color);
+    border-radius: var(--radius);
+    background: #fff5f5;
+    color: var(--danger-color);
+    font-weight: bold;
+}
 
 /* ==========================================
    9. BBS (なりチャ)

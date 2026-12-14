@@ -435,6 +435,46 @@ Utils.domReady(async () => {
     // ボタンへのイベント登録
     document.getElementById('btn-add-custom-skill').addEventListener('click', () => addCustomSkillRow());
 
+    const CREATE_WARNING_LABELS = {
+        attributes: "能力値",
+        skills: "技能",
+        status_params: "ステータス・パラメータ"
+    };
+
+    // 部分失敗時は詳細へ自動遷移せず、失敗パートと再保存の案内を画面に残す（Issue #85）。
+    function showCharacterCreateWarnings(characterId, warnings) {
+        const failedNames = ["attributes", "skills", "status_params"]
+            .filter((key) => warnings.includes(key))
+            .map((key) => CREATE_WARNING_LABELS[key]);
+        let box = document.getElementById("character-create-warnings");
+        if (!box) {
+            box = document.createElement("div");
+            box.id = "character-create-warnings";
+            box.className = "character-create-warnings";
+            box.setAttribute("role", "alert");
+            form.insertBefore(box, form.firstChild);
+        }
+        box.replaceChildren();
+        if (failedNames.length > 0) {
+            const names = document.createElement("p");
+            names.textContent = failedNames.join("／");
+            box.append(names);
+        }
+        const guide = document.createElement("p");
+        guide.textContent = "キャラクターは作成済み。詳細画面の編集から再保存してください。";
+        box.append(guide);
+        if (characterId) {
+            const linkWrap = document.createElement("p");
+            const link = document.createElement("a");
+            link.href = `detail.html?id=${encodeURIComponent(characterId)}`;
+            link.textContent = "詳細画面";
+            linkWrap.append(link);
+            box.append(linkWrap);
+        }
+        box.hidden = false;
+        box.scrollIntoView({ block: "nearest" });
+    }
+
     // --- 送信処理（一本化） ---
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -548,6 +588,11 @@ Utils.domReady(async () => {
         try {
             const result = await Utils.apiPost("character_full", payload);
             const row = Array.isArray(result) ? result[0] : result;
+            const warnings = Array.isArray(row?.warnings) ? row.warnings : [];
+            if (row?.id && warnings.length > 0) {
+                showCharacterCreateWarnings(row.id, warnings);
+                return;
+            }
             if (row?.id) location.href = `detail.html?id=${row.id}`;
         } catch (err) {
             console.error(err);

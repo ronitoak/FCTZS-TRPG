@@ -714,8 +714,11 @@ async function saveAttributes(payload) {
     try {
         await Utils.apiPost("character_attributes", payload);
         // 能力値変更後は派生ステータスの最大値を再計算し、status/params 正本へ反映する。
-        await syncStatusParamsAfterAttributeSave(payload);
+        const statusSyncFailed = await syncStatusParamsAfterAttributeSave(payload) === false;
         Utils.showToast("更新しました", "success");
+        if (statusSyncFailed) {
+            Utils.showToast("能力値変更に伴う status/params 同期に失敗", "warning");
+        }
         await refreshCharacterDetail();
     } catch (err) {
         console.error(err);
@@ -812,6 +815,7 @@ async function syncAttributesMirrorFromParams(characterId, system, params) {
   const removeKeys = typeof mod.attributeKeysAbsentFromParams === "function"
     ? mod.attributeKeysAbsentFromParams(system, params)
     : [];
+  const failedKeys = [];
   for (const key of removeKeys) {
     try {
       await Utils.apiDelete(
@@ -820,8 +824,10 @@ async function syncAttributesMirrorFromParams(characterId, system, params) {
       );
     } catch (err) {
       console.warn("attributes 削除同期に失敗:", key, err);
+      failedKeys.push(key);
     }
   }
+  return failedKeys.length > 0;
 }
 
 async function syncStatusParamsAfterAttributeSave(attrPayload) {
@@ -878,7 +884,9 @@ async function syncStatusParamsAfterAttributeSave(attrPayload) {
     await saveStatusParamsLists(currentCharData.id, lists, { quiet: true });
   } catch (err) {
     console.warn("能力値変更に伴う status/params 同期に失敗:", err);
+    return false;
   }
+  return true;
 }
 
 function renderStatusParamsChips(items, isStatus) {
@@ -1086,6 +1094,7 @@ document.addEventListener('click', async (e) => {
           container.innerHTML = '';
           currentSkillRows.forEach(s => addSkillInputRow(s.name, s.display_value));
         }
+        clearSkillRestoreError();
         modal?.showModal();
     }
     if (e.target.id === 'btn-close-skills-edit') {
@@ -1208,8 +1217,53 @@ document.getElementById('edit-character-form')?.addEventListener('submit', async
     }
 });
 
+// character_skill_list は value 列を持たない。再POSTは保存と同じ { character_id, name, value } にする。
+// 数値はテーブル行の value、無ければ保存済み上書きの override_value、それも無ければ画面の display_value。
+function skillRowsToRestorePayload(characterId, rows) {
+    return (Array.isArray(rows) ? rows : []).map((row) => {
+        const name = row?.name != null ? String(row.name).trim() : "";
+        if (!name) return null;
+        const raw = row?.value != null && String(row.value).trim() !== ""
+            ? row.value
+            : (row?.override_value != null && String(row.override_value).trim() !== ""
+                ? row.override_value
+                : row?.display_value);
+        const parsed = parseInt(raw, 10);
+        if (!Number.isFinite(parsed)) return null;
+        const body = {
+            character_id: characterId,
+            name,
+            value: parsed
+        };
+        if (row?.skill_key != null && String(row.skill_key).trim() !== "") {
+            body.skill_key = String(row.skill_key);
+        }
+        if (row?.label != null && String(row.label).trim() !== "") {
+            body.label = String(row.label);
+        }
+        return body;
+    }).filter(Boolean);
+}
+
+function clearSkillRestoreError() {
+    document.getElementById("edit-skills-restore-error")?.remove();
+}
+
+function showSkillRestoreError(message) {
+    const form = document.getElementById("edit-skills-form");
+    if (!form) return;
+    clearSkillRestoreError();
+    const el = document.createElement("p");
+    el.id = "edit-skills-restore-error";
+    el.className = "character-save-alert";
+    el.setAttribute("role", "alert");
+    el.textContent = message;
+    form.insertBefore(el, form.firstChild);
+}
+
 document.getElementById('edit-skills-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    clearSkillRestoreError();
     const fd = new FormData(e.target);
     const names = fd.getAll("skill_name");
     const values = fd.getAll("skill_value");
@@ -1220,13 +1274,36 @@ document.getElementById('edit-skills-form')?.addEventListener('submit', async (e
         value: parseInt(values[i], 10) || 0
     })).filter(s => s.name !== "");
 
+    const previousSkillRows = (Array.isArray(currentSkillRows) ? currentSkillRows : []).map((row) => ({ ...row }));
+
     try {
         await Utils.apiDelete("character_skills", `character_id=eq.${currentCharData.id}`);
-        if (skillsPayload.length > 0) {
-            await Utils.apiPost("character_skills", skillsPayload);
+        try {
+            if (skillsPayload.length > 0) {
+                await Utils.apiPost("character_skills", skillsPayload);
+            }
+        } catch (postErr) {
+            const restorePayload = skillRowsToRestorePayload(currentCharData.id, previousSkillRows);
+            if (restorePayload.length > 0) {
+                try {
+                    await Utils.apiPost("character_skills", restorePayload);
+                } catch (restoreErr) {
+                    console.error("技能の POST 失敗後、旧行の復旧にも失敗しました", restoreErr);
+                    console.error(postErr);
+                    const base = postErr?.message
+                        ? `更新に失敗しました: ${postErr.message}`
+                        : "更新に失敗しました";
+                    const message = `${base} 技能データを戻せませんでした`;
+                    showSkillRestoreError(message);
+                    Utils.showToast(message, "error");
+                    return;
+                }
+            }
+            throw postErr;
         }
         // クトゥルフ神話の変更は SAN max（99−技能）へ即反映する。
         const mod = CSP();
+        let sanSyncFailed = false;
         if (mod && currentStatusParamsStored) {
           const lists = mod.recalculateDerivedStatuses(
             currentCharData.system,
@@ -1237,9 +1314,13 @@ document.getElementById('edit-skills-form')?.addEventListener('submit', async (e
             await saveStatusParamsLists(currentCharData.id, lists, { quiet: true });
           } catch (syncErr) {
             console.warn("技能変更に伴う SAN max 同期に失敗:", syncErr);
+            sanSyncFailed = true;
           }
         }
         Utils.showToast("技能値を更新しました", "success");
+        if (sanSyncFailed) {
+            Utils.showToast("技能変更に伴う SAN max 同期に失敗", "warning");
+        }
         await refreshCharacterDetail();
     } catch (err) {
         console.error(err);
@@ -1277,12 +1358,16 @@ document.getElementById('edit-status-params-form')?.addEventListener('submit', a
     try {
       await saveStatusParamsLists(currentCharData.id, lists);
       // 正本 params → attributes ミラー（upsert + 削除伝播。感情列は触らない）。
+      let mirrorDeleteFailed = false;
       if (mod) {
-        await syncAttributesMirrorFromParams(
+        mirrorDeleteFailed = await syncAttributesMirrorFromParams(
           currentCharData.id,
           currentCharData.system,
           lists.params
-        );
+        ) === true;
+      }
+      if (mirrorDeleteFailed) {
+        Utils.showToast("attributes 削除同期に失敗", "warning");
       }
       document.getElementById('edit-status-params-modal')?.close();
       await refreshCharacterDetail();

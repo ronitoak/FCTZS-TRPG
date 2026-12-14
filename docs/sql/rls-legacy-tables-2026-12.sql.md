@@ -4,7 +4,7 @@ Issue #77。
 
 Supabase Dashboard の SQL Editor で、ユーザーが手動実行する。エージェントは本番データベースにこの SQL を実行しない。
 
-**未適用。** このファイルをリポジトリへ追加しただけでは、データベースは変わらない。
+**2026-12-09 にユーザーが Supabase Dashboard で適用。** このファイルをリポジトリへ追加しただけでは、データベースは変わらない。
 
 Worker のデプロイとこの SQL の適用は順序不問。`getCharacterList` の characters 読み取りと、`GET /api/characters` の `character_scenarios` 先行取得は Service Role で行う。anon の SELECT ポリシーを先に適用しても、Worker の切替を先にデプロイしても、どちらでも壊れない。
 

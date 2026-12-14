@@ -16,7 +16,7 @@
 | Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要。スラッシュコマンド `/session` は名簿連携済みの卓GM・参加PLだけが開催回を追加し、卓詳細と同じくその日の昼と夜を × にする。終了済み卓は候補に出さない。結果はチャンネルに表示する |
 | 卓チャンネル | `POST /api/runs` の `create_discord_channel: true`、または `POST /api/runs/discord-channel`。完結時の閲覧専用・削除は `POST /api/runs/discord-channel/access`。サーバー ID は Secret `DISCORD_GUILD_ID`。チャンネル ID は `runs.discord_channel_id` |
 
-旧中核 14 テーブル（`character_attributes` / `character_scenarios` / `character_skills` / `characters` / `comments` / `player_availability` / `player_profiles` / `players` / `posts` / `recruitment_applicants` / `recruitments` / `runs` / `scenarios` / `sessions`）の認可の実効層は Worker のチェックで、RLS は二層目。ポリシーは `fctzs_<table>_select_anon`（`FOR SELECT TO anon`、`USING (true)`）と `fctzs_<table>_all_authenticated`（`FOR ALL TO authenticated`、`USING (true)` `WITH CHECK (true)`）。anon の書き込みポリシーはない。SQL は [`sql/rls-legacy-tables-2026-12.sql.md`](./sql/rls-legacy-tables-2026-12.sql.md)。未適用で、ユーザーが Supabase Dashboard の SQL Editor で実行する。Worker のデプロイと適用の順序は問わない。
+旧中核 14 テーブル（`character_attributes` / `character_scenarios` / `character_skills` / `characters` / `comments` / `player_availability` / `player_profiles` / `players` / `posts` / `recruitment_applicants` / `recruitments` / `runs` / `scenarios` / `sessions`）の認可の実効層は Worker のチェックで、RLS は二層目。ポリシーは `fctzs_<table>_select_anon`（`FOR SELECT TO anon`、`USING (true)`）と `fctzs_<table>_all_authenticated`（`FOR ALL TO authenticated`、`USING (true)` `WITH CHECK (true)`）。anon の書き込みポリシーはない。SQL は [`sql/rls-legacy-tables-2026-12.sql.md`](./sql/rls-legacy-tables-2026-12.sql.md)。2026-12-09 にユーザーが Supabase Dashboard で適用。Worker のデプロイと適用の順序は問わない。
 
 残存リスク: anon は 14 テーブルの SELECT が可能なまま（サイトで公開表示しているデータの範囲）。authenticated は全操作が可能なまま（悪用対策は Worker のチェックと案B が担う）。所有者ベースのポリシー、anon SELECT の範囲縮小、列レベルの GRANT は対象外。
 
@@ -180,7 +180,7 @@ Web 実装: [`js/home.js`](../js/home.js) の `resolvePlayerLinkBanner`。
 
 ## セッションルーム（Issue #7 / #19）
 
-SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。既適用の DB へ公開範囲を足す差分は [`sql/session-dice-visibility-2026-12.sql.md`](./sql/session-dice-visibility-2026-12.sql.md)（本番未適用。デプロイ前に Dashboard で実行）。通常文の秘匿（`secret_chat`）は [`sql/session-secret-chat-2026-12.sql.md`](./sql/session-secret-chat-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。未適用でも既存の部屋機能は動き、`secret_chat` の投稿と、その行を含む取得だけが失敗し得る。  
+SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。既適用の DB へ公開範囲を足す差分は [`sql/session-dice-visibility-2026-12.sql.md`](./sql/session-dice-visibility-2026-12.sql.md)（2026-12-08 にユーザーが Supabase Dashboard で適用）。通常文の秘匿（`secret_chat`）は [`sql/session-secret-chat-2026-12.sql.md`](./sql/session-secret-chat-2026-12.sql.md)（2026-12-09 にユーザーが Supabase Dashboard で適用）。未適用でも既存の部屋機能は動き、`secret_chat` の投稿と、その行を含む取得だけが失敗し得る。  
 同期の配信は Supabase Realtime（自作 WS / Durable Objects なし）。書込は Worker（Service Role）経由。クライアント直 INSERT は RLS で不可。  
 命名・権限は決定版定義（`issue-7-spec.md`）に統一。
 

@@ -213,7 +213,7 @@ session_rooms ──┬── session_scenes
 
 anon の書き込みポリシーは作らない。Service Role は RLS をバイパスする。
 
-SQL: [`sql/rls-legacy-tables-2026-12.sql.md`](./sql/rls-legacy-tables-2026-12.sql.md)。Supabase Dashboard の SQL Editor でユーザーが実行する。この概要の時点では未適用。Worker のデプロイと SQL 適用の順序は問わない。
+SQL: [`sql/rls-legacy-tables-2026-12.sql.md`](./sql/rls-legacy-tables-2026-12.sql.md)。Supabase Dashboard の SQL Editor でユーザーが実行する。2026-12-09 にユーザーが Supabase Dashboard で適用。Worker のデプロイと SQL 適用の順序は問わない。
 
 残存リスク: anon は 14 テーブルの SELECT が可能なまま（サイトで公開表示しているデータの範囲）。authenticated は全操作が可能なまま（悪用対策は Worker のチェックと案B が担う）。所有者ベースのポリシー、anon SELECT の範囲縮小、列レベルの GRANT は対象外。
 

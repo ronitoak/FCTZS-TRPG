@@ -1,6 +1,6 @@
 "use strict";
 
-// 月間予定の閲覧・一括入力・複数人比較・CSV取込・開催登録を同じカレンダー状態で調整する。
+// 月間予定の閲覧・一括入力・複数人比較・入力状況・特定日の空き・CSV取込・開催登録を同じカレンダー状態で調整する。
 (() => {
 
 let currentDate = new Date(); // 再描画や前後月移動でも表示月を共有する。
@@ -8,6 +8,8 @@ let allSessions = [];         // フィルタ変更ごとの再取得を避け�
 let compareMode = false;
 let comparisonData = {};
 const comparisonRequestToken = Utils.createLatestRequestToken();
+const freePlayersRequestToken = Utils.createLatestRequestToken();
+const inputStatusRequestToken = Utils.createLatestRequestToken();
 
 let globalPlayers = [];
 let parsedCsvData = null;
@@ -18,6 +20,15 @@ let allRunsById = new Map();
 
 // 時間帯表示用の辞書
 const TIME_SLOT_LABELS = { afternoon: "昼", night: "夜"};
+// 入力状況の状態名。集計キーは aggregateScheduleInputStatus と同じ unset / partial / complete。
+const INPUT_STATUS_LABELS = {
+  unset: "未入力",
+  partial: "入力済",
+  complete: "入力完了"
+};
+// 空き一覧の区分は、一括入力と同じ予定記号を使う。
+const FREE_BUCKET_ORDER = ["ok", "maybe", "ng", "unset"];
+const FREE_BUCKET_LABELS = { ok: "○", maybe: "△", ng: "×", unset: "-" };
 
 // 取得完了後だけ描画し、通信中の古い状態をカレンダーへ混在させない。
 async function fetchScheduleData() {
@@ -88,6 +99,9 @@ function renderCalendar() {
         });
         cell.appendChild(matchBadge);
       });
+    },
+    onDateClick: (dateStr) => {
+      openFreePlayers(dateStr);
     }
   });
 }
@@ -332,6 +346,170 @@ async function handleAddSessionSubmit(e) {
   }
 }
 
+// 表示月の入力状況を、開いているパネルだけ後続の月移動でも取り直す。
+function refreshInputStatusIfOpen() {
+  const panel = document.getElementById("schedule-input-status");
+  if (panel && !panel.hidden) loadInputStatus();
+}
+
+function closeInputStatus() {
+  const panel = document.getElementById("schedule-input-status");
+  if (panel) panel.hidden = true;
+  document.getElementById("schedule-board")?.classList.remove("is-status-open");
+}
+
+function renderInputStatus(data, year, month) {
+  const panel = document.getElementById("schedule-input-status");
+  const scope = document.getElementById("schedule-input-status-scope");
+  const countsEl = document.getElementById("schedule-input-status-counts");
+  const body = document.getElementById("schedule-input-status-body");
+  if (!panel) return;
+
+  if (scope) scope.textContent = `${year}年 ${month + 1}月`;
+  const counts = data?.counts || {};
+  if (countsEl) {
+    countsEl.textContent = ["unset", "partial", "complete"]
+      .map(key => `${INPUT_STATUS_LABELS[key]} ${Number(counts[key]) || 0}`)
+      .join("／");
+  }
+  if (body) {
+    body.replaceChildren();
+    const players = Array.isArray(data?.players) ? data.players : [];
+    players.forEach(player => {
+      const row = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      nameCell.textContent = player?.player_name || "";
+      const statusCell = document.createElement("td");
+      const status = player?.status;
+      if (Object.prototype.hasOwnProperty.call(INPUT_STATUS_LABELS, status)) {
+        statusCell.textContent = INPUT_STATUS_LABELS[status];
+        statusCell.className = `schedule-input-status-status--${status}`;
+      } else {
+        statusCell.textContent = status ? String(status) : "";
+      }
+      row.append(nameCell, statusCell);
+      body.appendChild(row);
+    });
+  }
+
+  panel.hidden = false;
+  document.getElementById("schedule-board")?.classList.add("is-status-open");
+}
+
+// 新APIは集計済みを返す。失敗時だけ名簿と player_availability から同じ形を組み立てる。
+async function loadInputStatus() {
+  const year = currentDate.getFullYear();
+  const month = currentDate.getMonth();
+  const { start, end } = Utils.getMonthDateRange(year, month);
+  const requestToken = inputStatusRequestToken.issue();
+
+  try {
+    const data = await Utils.apiGetWithFallback(
+      `schedule_input_status?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`,
+      async () => {
+        const [players, rawRows] = await Promise.all([
+          Utils.getPlayers(),
+          Utils.apiGet(
+            `player_availability?select=player_id,target_date,time_slot,status&target_date=gte.${encodeURIComponent(start)}&target_date=lte.${encodeURIComponent(end)}&limit=5000`
+          )
+        ]);
+        return Utils.aggregateScheduleInputStatus(players, rawRows, year, month);
+      }
+    );
+    if (!inputStatusRequestToken.isLatest(requestToken)) return false;
+    renderInputStatus(data, year, month);
+    return true;
+  } catch (err) {
+    if (!inputStatusRequestToken.isLatest(requestToken)) return false;
+    console.error("入力状況の取得に失敗しました", err);
+    Utils.showToast("入力状況の取得に失敗しました", "error");
+    return false;
+  }
+}
+
+function renderFreeSlot(slot, groups) {
+  const section = document.createElement("section");
+  section.className = "schedule-free-slot";
+  const heading = document.createElement("h4");
+  heading.textContent = TIME_SLOT_LABELS[slot] || slot;
+  section.appendChild(heading);
+
+  FREE_BUCKET_ORDER.forEach(bucket => {
+    const players = Array.isArray(groups?.[bucket]) ? groups[bucket] : [];
+    const group = document.createElement("div");
+    group.className = "schedule-free-group";
+    if (bucket === "ng" || bucket === "unset") group.classList.add("schedule-free-group--muted");
+    const title = document.createElement("h5");
+    title.textContent = `${FREE_BUCKET_LABELS[bucket] || bucket} ${players.length}`;
+    const list = document.createElement("ul");
+    players.forEach(player => {
+      const item = document.createElement("li");
+      item.textContent = player?.player_name || "";
+      list.appendChild(item);
+    });
+    group.append(title, list);
+    section.appendChild(group);
+  });
+  return section;
+}
+
+function renderFreePlayersResult(data) {
+  const allDayEl = document.getElementById("free-players-all-day");
+  const resultEl = document.getElementById("free-players-result");
+  const bothOk = Array.isArray(data?.both_ok) ? data.both_ok : [];
+  if (allDayEl) {
+    const names = bothOk.map(player => player?.player_name).filter(Boolean);
+    allDayEl.textContent = names.length ? `昼○ 夜○: ${names.join("、")}` : "";
+  }
+  if (!resultEl) return;
+  resultEl.replaceChildren(
+    renderFreeSlot("afternoon", data?.afternoon),
+    renderFreeSlot("night", data?.night)
+  );
+}
+
+// 日付を連続で変えても、最後に発行した要求だけを描画する。
+async function loadFreePlayers(date) {
+  const requestToken = freePlayersRequestToken.issue();
+  const dateText = String(date || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
+    if (!freePlayersRequestToken.isLatest(requestToken)) return false;
+    return false;
+  }
+
+  try {
+    const data = await Utils.apiGetWithFallback(
+      `schedule_free?date=${encodeURIComponent(dateText)}`,
+      async () => {
+        const [players, rawRows] = await Promise.all([
+          Utils.getPlayers(),
+          Utils.apiGet(
+            `player_availability?select=player_id,target_date,time_slot,status&target_date=eq.${encodeURIComponent(dateText)}&limit=2000`
+          )
+        ]);
+        return Utils.aggregateScheduleFree(players, rawRows, dateText);
+      }
+    );
+    if (!freePlayersRequestToken.isLatest(requestToken)) return false;
+    renderFreePlayersResult(data);
+    return true;
+  } catch (err) {
+    if (!freePlayersRequestToken.isLatest(requestToken)) return false;
+    console.error("空き一覧の取得に失敗しました", err);
+    Utils.showToast("空き一覧の取得に失敗しました", "error");
+    return false;
+  }
+}
+
+function openFreePlayers(date) {
+  const modal = document.getElementById("free-players-modal");
+  const dateInput = document.getElementById("free-players-date");
+  if (date && dateInput) dateInput.value = date;
+  if (modal && !modal.open && typeof modal.showModal === "function") modal.showModal();
+  const selected = dateInput?.value || "";
+  if (selected) loadFreePlayers(selected);
+}
+
 // 起動時の処理とイベントリスナー
 async function main() {
   await Utils.initAuthAndHeader('common-nav', '../');
@@ -344,6 +522,7 @@ async function main() {
       currentDate.setMonth(currentDate.getMonth() - 1);
       if (compareMode) runComparison();
       else renderCalendar();
+      refreshInputStatusIfOpen();
     });
   }
 
@@ -352,6 +531,7 @@ async function main() {
       currentDate.setMonth(currentDate.getMonth() + 1);
       if (compareMode) runComparison();
       else renderCalendar();
+      refreshInputStatusIfOpen();
     });
   }
 
@@ -362,6 +542,23 @@ async function main() {
 
   document.getElementById("compare-btn")?.addEventListener("click", () => {
     document.getElementById("compare-modal")?.showModal();
+  });
+
+  document.getElementById("input-status-btn")?.addEventListener("click", () => {
+    const more = document.querySelector(".calendar-toolbar-more");
+    if (more) more.open = false;
+    loadInputStatus();
+  });
+  document.getElementById("schedule-input-status-close")?.addEventListener("click", closeInputStatus);
+
+  document.getElementById("free-players-btn")?.addEventListener("click", () => {
+    openFreePlayers();
+  });
+  document.getElementById("free-players-date")?.addEventListener("change", (event) => {
+    loadFreePlayers(event.target.value);
+  });
+  document.getElementById("close-free-players-btn")?.addEventListener("click", () => {
+    closeModal("free-players-modal");
   });
 
   document.getElementById("close-modal-btn")?.addEventListener("click", () => closeModal("availability-modal"));

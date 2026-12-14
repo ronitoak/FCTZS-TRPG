@@ -278,6 +278,16 @@
         audio_url: null
       };
     }
+    if (action === "pause") {
+      return {
+        track_id: prev.track_id ?? trackId ?? null,
+        playing: false,
+        started_at: null,
+        base_position_sec: Number(prev.base_position_sec) || 0,
+        title: prev.title != null ? String(prev.title) : "",
+        audio_url: prev.audio_url || null
+      };
+    }
     const track = tracks.find((row) => String(row.id) === String(trackId));
     return {
       track_id: trackId,

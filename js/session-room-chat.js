@@ -171,7 +171,9 @@
 
   function pendingStampHtml(message) {
     if (!message?.optimistic_pending) return "";
-    return `<span class="session-room-line-pending">送信中</span>`;
+    const kind = String(message.kind || "");
+    const label = kind === "dice" || kind === "secret_dice" ? "送信した" : "送信中";
+    return `<span class="session-room-line-pending">${label}</span>`;
   }
 
   function renderMessageHtml(message, {

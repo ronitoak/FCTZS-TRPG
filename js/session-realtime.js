@@ -120,6 +120,8 @@
   function maxMessageSeq(messages) {
     let max = 0;
     for (const row of Array.isArray(messages) ? messages : []) {
+      // 楽観行の仮 seq は取りこぼし判定に使わない。
+      if (row?.optimistic_pending === true) continue;
       const n = Number(row?.seq);
       if (Number.isFinite(n) && n > max) max = n;
     }
@@ -180,25 +182,77 @@
       delete merged.optimistic_pending;
       delete merged.optimistic_placing;
     }
+    if (merged.optimistic_pending === true && (kind === "dice" || kind === "secret_dice")) {
+      delete merged.dice_result;
+    }
     return merged;
   }
 
+  function messageNonce(row) {
+    return row && typeof row.client_nonce === "string" && row.client_nonce !== ""
+      ? row.client_nonce
+      : "";
+  }
+
+  function sameTrimmedText(left, right) {
+    return String(left || "").trim() === String(right || "").trim();
+  }
+
   /**
-   * id が同じ行、または client_nonce が同じ pending 行を 1 件にまとめる。
+   * nonce がどちら側にも無いときだけ、送信者・kind・本文（ダイスはコマンド）と時刻で見る。
+   * nonce がある行には使わない。ダイスは client_nonce を付けないため、この経路だけを使う。
+   */
+  function pendingWithoutNonceIndex(list, incoming) {
+    if (messageNonce(incoming)) return -1;
+    if (incoming?.optimistic_pending === true) return -1;
+    const kind = String(incoming?.kind || "");
+    const sender = incoming?.sender_player_id != null ? String(incoming.sender_player_id) : "";
+    if (!sender || !kind) return -1;
+    const now = Date.now();
+    for (let index = 0; index < list.length; index += 1) {
+      const row = list[index];
+      if (!row || row.optimistic_pending !== true) continue;
+      if (messageNonce(row)) continue;
+      if (String(row.kind || "") !== kind) continue;
+      if (String(row.sender_player_id || "") !== sender) continue;
+      const leftRaw = Date.parse(row.created_at || "");
+      const rightRaw = Date.parse(incoming.created_at || "");
+      const left = Number.isFinite(leftRaw) ? leftRaw : now;
+      const right = Number.isFinite(rightRaw) ? rightRaw : now;
+      if (Math.abs(left - right) > 120000) continue;
+      if (kind === "dice" || kind === "secret_dice") {
+        if (!sameTrimmedText(row.dice_command, incoming.dice_command)) continue;
+        return index;
+      }
+      if (kind === "document") {
+        if (!sameTrimmedText(row.title, incoming.title)) continue;
+        return index;
+      }
+      if (kind === "chat" || kind === "secret_chat") {
+        if (incoming.body == null || String(incoming.body) === "") continue;
+        if (!sameTrimmedText(row.body, incoming.body)) continue;
+        return index;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * id が同じ行、または client_nonce が同じ行を 1 件にまとめる。
+   * nonce が無い行だけ、送信者・kind・本文の近接一致を使う。
    */
   function mergeMessages(existing, incoming) {
     const list = (Array.isArray(existing) ? existing : []).map((row) => ({ ...row }));
     for (const raw of Array.isArray(incoming) ? incoming : []) {
       if (!raw || raw.id == null && (raw.client_nonce == null || raw.client_nonce === "")) continue;
       const id = raw.id != null ? String(raw.id) : "";
-      const nonce = raw.client_nonce != null && String(raw.client_nonce) !== ""
-        ? String(raw.client_nonce)
-        : "";
+      const nonce = messageNonce(raw);
       let index = -1;
       if (id) index = list.findIndex((row) => row && String(row.id) === id);
       if (index < 0 && nonce) {
-        index = list.findIndex((row) => row && String(row.client_nonce || "") === nonce);
+        index = list.findIndex((row) => row && messageNonce(row) === nonce);
       }
+      if (index < 0) index = pendingWithoutNonceIndex(list, raw);
       if (index >= 0) list[index] = mergeMessageFields(list[index], raw);
       else list.push(raw);
     }

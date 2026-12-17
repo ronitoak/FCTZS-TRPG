@@ -3,8 +3,6 @@
 // 自動マージしてよいかを、チェックランとコミットステータスだけで判定する。
 // レビューは見ない。呼び出し側が最新のチェックだけを渡す。
 
-const NOISE_MAX_SECONDS = 2;
-
 function isGitGuardianName(name) {
   return /^gitguardian security checks\b/i.test(String(name || "").trim());
 }
@@ -28,11 +26,9 @@ function hasNoLogs(run) {
 function isWorkersBuildsNoise(run) {
   if (!run || !isFctzsWorkersBuildsName(run.name)) return false;
   if (run.status !== "completed" || run.conclusion !== "failure") return false;
-  const start = Date.parse(run.started_at || "");
-  const end = Date.parse(run.completed_at || "");
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
-  const seconds = Math.abs(end - start) / 1000;
-  if (seconds > NOISE_MAX_SECONDS) return false;
+  // fctzs の Workers Builds は、空の公開で本番を上書きしないよう
+  // public/wrangler.jsonc が存在しないディレクトリを指して意図的に失敗する。
+  // 失敗までの時間は揺れるため、ログの有無だけで判定する。
   return hasNoLogs(run);
 }
 
@@ -200,7 +196,6 @@ function looksLikeProtectionBlock(statusCode, message) {
 }
 
 module.exports = {
-  NOISE_MAX_SECONDS,
   HOLD_LABEL,
   decide,
   hasHoldLabel,

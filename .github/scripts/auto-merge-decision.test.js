@@ -101,7 +101,7 @@ test("GitGuardian が成功でも他に失敗や未完了があればマージ�
   );
 });
 
-test("ログがある、または 0 秒でない fctzs の失敗は無視しない", () => {
+test("ログがある fctzs の失敗は無視しない。時間がかかってもログが無ければノイズ", () => {
   assert.equal(isWorkersBuildsNoise(noise()), true);
   assert.equal(
     decide(
@@ -123,12 +123,12 @@ test("ログがある、または 0 秒でない fctzs の失敗は無視しな�
         gg(),
         noise({
           started_at: "2026-12-08T11:58:15Z",
-          completed_at: "2026-12-08T11:58:18Z",
+          completed_at: "2026-12-08T11:58:38Z",
         }),
       ],
       []
     ).merge,
-    false
+    true
   );
 });
 

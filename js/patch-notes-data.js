@@ -6,6 +6,12 @@
 //   improvement … インフラ・内部改善など。詳細ページのみ（トップ非表示）
 window.PATCH_NOTES = Object.freeze([
   {
+    date: "2026-12-18",
+    type: "improvement",
+    title: "自動マージ判定で Workers Builds の失敗を時間によらずノイズ扱いにする",
+    detail: "fctzs の Workers Builds は空の公開を防ぐため意図的に失敗する。失敗までの時間が揺れて自動マージが止まることがあったため、ログの有無だけで判定するようにした。"
+  },
+  {
     date: "2026-12-08",
     type: "fix",
     title: "シナリオ新規登録にマーダーミステリーを戻した",

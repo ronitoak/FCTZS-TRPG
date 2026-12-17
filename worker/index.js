@@ -1619,31 +1619,16 @@ async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
   }
 
   const playerName = (await fetchPlayerDisplayName(env, callerPlayerId)) || callerPlayerId;
-  const discordPayload = Feedback.buildFeedbackDiscordNotification({
-    kind,
+  // 投稿内容は全員に見える通知チャンネルへ送らず、新規登録通知と同じ
+  // 管理者個人への Discord DM で知らせる。
+  const excerpt = Feedback.buildFeedbackBodyExcerpt(reportBody);
+  scheduleCreateNotify(ctx, env, {
+    kindLabel: `フィードバック（${Feedback.feedbackKindLabel(kind)}）`,
     title,
-    body: reportBody,
-    playerName,
-    reportId
+    actorPlayerId: callerPlayerId,
+    actorName: playerName,
+    extraLine: excerpt.excerpt + (excerpt.truncated ? "…" : "")
   });
-  const notifyTask = Feedback.sendFeedbackDiscordWebhook(
-    env,
-    discordPayload,
-    (e) => e.FEEDBACK_DISCORD_WEBHOOK_URL || null
-  )
-    .then(result => {
-      if (!result.ok) {
-        console.warn("Feedback Discord notification failed:", result);
-      }
-    })
-    .catch(err => {
-      console.warn("Feedback Discord notification error:", err);
-    });
-  if (ctx && typeof ctx.waitUntil === "function") {
-    ctx.waitUntil(notifyTask);
-  } else {
-    await notifyTask;
-  }
 
   return jsonOk({ ok: true, id: reportId }, 201);
 }

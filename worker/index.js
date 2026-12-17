@@ -1626,7 +1626,11 @@ async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
     playerName,
     reportId
   });
-  const notifyTask = Feedback.sendFeedbackDiscordWebhook(env, discordPayload, resolveDiscordWebhookUrl)
+  const notifyTask = Feedback.sendFeedbackDiscordWebhook(
+    env,
+    discordPayload,
+    (e) => e.FEEDBACK_DISCORD_WEBHOOK_URL || null
+  )
     .then(result => {
       if (!result.ok) {
         console.warn("Feedback Discord notification failed:", result);

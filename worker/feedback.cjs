@@ -168,9 +168,11 @@ function buildFeedbackDiscordNotification({ kind, title, body, playerName, repor
 }
 
 async function sendFeedbackDiscordWebhook(env, notification, resolveWebhookUrl) {
+  // 投稿内容は全員に見える通知チャンネルへ送らない。
+  // 専用Webhook（FEEDBACK_DISCORD_WEBHOOK_URL）が設定されたときだけ送る。
   const url = typeof resolveWebhookUrl === "function"
     ? resolveWebhookUrl(env, null)
-  : (env?.DISCORD_WEBHOOK_URL || null);
+  : (env?.FEEDBACK_DISCORD_WEBHOOK_URL || null);
   if (!url) {
     return { ok: false, reason: "missing_webhook" };
   }

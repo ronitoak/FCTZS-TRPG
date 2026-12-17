@@ -1618,17 +1618,7 @@ async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
     return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
   }
 
-  const playerName = (await fetchPlayerDisplayName(env, callerPlayerId)) || callerPlayerId;
-  // 投稿内容は全員に見える通知チャンネルへ送らず、新規登録通知と同じ
-  // 管理者個人への Discord DM で知らせる。
-  const excerpt = Feedback.buildFeedbackBodyExcerpt(reportBody);
-  scheduleCreateNotify(ctx, env, {
-    kindLabel: `フィードバック（${Feedback.feedbackKindLabel(kind)}）`,
-    title,
-    actorPlayerId: callerPlayerId,
-    actorName: playerName,
-    extraLine: excerpt.excerpt + (excerpt.truncated ? "…" : "")
-  });
+  // Discord へは通知しない。検知は管理エンドポイントの定期確認で行う。
 
   return jsonOk({ ok: true, id: reportId }, 201);
 }

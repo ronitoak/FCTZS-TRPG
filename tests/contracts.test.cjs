@@ -67,6 +67,8 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/vote",
     "/api/vote/me",
     "/api/vote/quotes",
+    "/api/feedback",
+    "/api/feedback/admin",
     "/api/upload",
     "/api/character_full",
     "/api/player_availability/session_block",

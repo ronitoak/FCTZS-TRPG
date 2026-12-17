@@ -820,7 +820,8 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
       { href: 'scenarios/index.html', label: 'Scenarios' },
       { href: 'recruit/index.html', label: 'Recruit' },
       { href: 'schedule/index.html', label: 'Schedule' },
-      { href: 'bbs/index.html', label: 'なりチャ' }
+      { href: 'bbs/index.html', label: 'なりチャ' },
+      { href: 'feedback/index.html', label: 'Feedback' }
     ];
 
     const currentPath = window.location.pathname;

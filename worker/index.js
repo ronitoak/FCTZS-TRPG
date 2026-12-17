@@ -18,6 +18,7 @@ import {
 import SessionRoom from "./session-room.cjs";
 import SessionRoomApi from "./session-room-api.cjs";
 import { filterRequiredRejection } from "./postgrest-filter-guard.cjs";
+import Feedback from "./feedback.cjs";
 
 // worker/worker.js は実エントリではなく、このファイルをデプロイ対象として扱う。
 // URLやテーブル名の散在は変更漏れを生むため、外部契約に関わる固定値をここへ集約する。
@@ -92,7 +93,8 @@ const SUPABASE_TABLES = Object.freeze({
   sessionRoomStatuses: "session_room_statuses",
   sessionRoomBoardImages: "session_room_board_images",
   sessionRoomPanels: "session_room_panels",
-  sessionRoomAudioTracks: "session_room_audio_tracks"
+  sessionRoomAudioTracks: "session_room_audio_tracks",
+  feedbackReports: "feedback_reports"
 });
 
 const R2_ALLOWED_TYPES = Object.freeze(["character", "scenario", "run", "general"]);
@@ -1402,6 +1404,16 @@ async function handleFetch(request, env, ctx) {
     return await handleRegisterSessionCommand(request, env);
   }
 
+  if (url.pathname === "/api/feedback/admin") {
+    if (request.method === "GET") {
+      return await handleFeedbackAdminGet(request, env, url);
+    }
+    if (request.method === "PATCH") {
+      return await handleFeedbackAdminPatch(request, env);
+    }
+    return new Response("Method not allowed", { status: 405 });
+  }
+
   if (request.method === "POST" && url.pathname === "/api/interactions") {
     const interactionResponse = await handleInteraction(request, env, ctx);
     if (interactionResponse !== undefined) {
@@ -1451,6 +1463,185 @@ function registerKeyMatches(request, env) {
     diff |= expected.charCodeAt(i) ^ got.charCodeAt(i);
   }
   return diff === 0;
+}
+
+async function countRecentFeedbackByPlayer(env, playerId) {
+  const since = new Date(Date.now() - Feedback.RATE_LIMIT_WINDOW_MS).toISOString();
+  const path = `/rest/v1/${SUPABASE_TABLES.feedbackReports}?player_id=eq.${encodeURIComponent(playerId)}&created_at=gte.${encodeURIComponent(since)}&select=id`;
+  const { res, text } = await sbServiceFetch(env, path);
+  if (!res.ok) {
+    return { ok: false, status: res.status, text };
+  }
+  const rows = JSON.parse(text);
+  const count = Array.isArray(rows) ? rows.length : 0;
+  return { ok: true, count };
+}
+
+async function handleFeedbackAdminGet(request, env, url) {
+  const auth = Feedback.assertFeedbackAdminAuth(request, env);
+  if (!auth.ok) {
+    return jsonErr(auth.error, auth.status);
+  }
+  const parsedQuery = Feedback.parseAdminListQuery(url.searchParams);
+  if (!parsedQuery.ok) {
+    return jsonErr(parsedQuery.error, 400);
+  }
+  const { status, limit } = parsedQuery.value;
+  const listPath = `/rest/v1/${SUPABASE_TABLES.feedbackReports}?status=eq.${encodeURIComponent(status)}&select=id,kind,title,body,player_id,status,created_at,updated_at&order=created_at.desc&limit=${limit}`;
+  const { res, text } = await sbServiceFetch(env, listPath);
+  if (!res.ok) {
+    if (Feedback.isFeedbackTableMissing(res.status, text)) {
+      return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
+    }
+    return jsonErr("Feedback list failed", res.status, { detail: text });
+  }
+  let reports = JSON.parse(text);
+  if (!Array.isArray(reports)) reports = [];
+  const playerIds = [...new Set(reports.map(row => String(row.player_id || "")).filter(Boolean))];
+  const nameById = new Map();
+  if (playerIds.length > 0) {
+    const encodedIds = playerIds.map(id => encodeURIComponent(id)).join(",");
+    const { res: playerRes, text: playerText } = await sbServiceFetch(
+      env,
+      `/rest/v1/${SUPABASE_TABLES.players}?select=player_id,player_name&player_id=in.(${encodedIds})`
+    );
+    if (playerRes.ok) {
+      const players = JSON.parse(playerText);
+      if (Array.isArray(players)) {
+        players.forEach(row => {
+          if (row?.player_id) nameById.set(String(row.player_id), row.player_name || null);
+        });
+      }
+    }
+  }
+  const enriched = reports.map(row => ({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    player_id: row.player_id,
+    player_name: nameById.get(String(row.player_id)) || null,
+    status: row.status,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  }));
+  return jsonOk({ ok: true, reports: enriched });
+}
+
+async function handleFeedbackAdminPatch(request, env) {
+  const auth = Feedback.assertFeedbackAdminAuth(request, env);
+  if (!auth.ok) {
+    return jsonErr(auth.error, auth.status);
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonErr("Invalid JSON", 400);
+  }
+  const parsed = Feedback.validateAdminPatchBody(body);
+  if (!parsed.ok) {
+    return jsonErr(parsed.error, 400);
+  }
+  const { id, status } = parsed.value;
+  const now = new Date().toISOString();
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.feedbackReports}?id=eq.${id}&select=id,status`,
+    {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: { status, updated_at: now }
+    }
+  );
+  if (!res.ok) {
+    if (Feedback.isFeedbackTableMissing(res.status, text)) {
+      return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
+    }
+    return jsonErr("Feedback update failed", res.status, { detail: text });
+  }
+  const rows = JSON.parse(text);
+  const updated = Array.isArray(rows) ? rows[0] : rows;
+  if (!updated?.id) {
+    return jsonErr("Not found", 404);
+  }
+  return jsonOk({ ok: true, id: updated.id, status: updated.status });
+}
+
+async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
+  if (!callerPlayerId) {
+    return jsonErr("Player mapping required", 403);
+  }
+  const validated = Feedback.validateFeedbackPayload(body);
+  if (!validated.ok) {
+    return jsonErr(validated.error, 400);
+  }
+  const recent = await countRecentFeedbackByPlayer(env, callerPlayerId);
+  if (!recent.ok) {
+    if (Feedback.isFeedbackTableMissing(recent.status, recent.text)) {
+      return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
+    }
+    return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
+  }
+  if (Feedback.isFeedbackRateLimited(recent.count)) {
+    return jsonErr("Too many feedback submissions. Please wait before posting again.", 429);
+  }
+  const { kind, title, body: reportBody } = validated.value;
+  const now = new Date().toISOString();
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.feedbackReports}`,
+    {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: [{
+        kind,
+        title,
+        body: reportBody,
+        player_id: callerPlayerId,
+        status: "open",
+        created_at: now,
+        updated_at: now
+      }]
+    }
+  );
+  if (!res.ok) {
+    if (Feedback.isFeedbackTableMissing(res.status, text)) {
+      return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
+    }
+    return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
+  }
+  const createdRows = JSON.parse(text);
+  const created = Array.isArray(createdRows) ? createdRows[0] : createdRows;
+  const reportId = created?.id;
+  if (reportId == null) {
+    return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
+  }
+
+  const playerName = (await fetchPlayerDisplayName(env, callerPlayerId)) || callerPlayerId;
+  const discordPayload = Feedback.buildFeedbackDiscordNotification({
+    kind,
+    title,
+    body: reportBody,
+    playerName,
+    reportId
+  });
+  const notifyTask = Feedback.sendFeedbackDiscordWebhook(env, discordPayload, resolveDiscordWebhookUrl)
+    .then(result => {
+      if (!result.ok) {
+        console.warn("Feedback Discord notification failed:", result);
+      }
+    })
+    .catch(err => {
+      console.warn("Feedback Discord notification error:", err);
+    });
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(notifyTask);
+  } else {
+    await notifyTask;
+  }
+
+  return jsonOk({ ok: true, id: reportId }, 201);
 }
 
 async function handleRegisterSessionCommand(request, env) {
@@ -1784,7 +1975,7 @@ function handleOptions() {
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS, PATCH, DELETE",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Discord-Provider-Token",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Discord-Provider-Token, X-Feedback-Admin-Token",
     }
   });
 }
@@ -4492,6 +4683,11 @@ async function handlePost(request, env, ctx, url) {
 
       const count = await countScenarioInterests(env, scenarioId);
       return jsonOk({ scenario_id: scenarioId, interested: true, count, notified: true }, 201);
+    }
+
+    // ---- バグ報告・要望 ----
+    if (url.pathname === "/api/feedback") {
+      return await handleFeedbackPost(request, env, ctx, callerPlayerId, body);
     }
 
     // ---- Comments ----

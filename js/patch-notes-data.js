@@ -12,6 +12,12 @@ window.PATCH_NOTES = Object.freeze([
     detail: "fctzs の Workers Builds は空の公開を防ぐため意図的に失敗する。失敗までの時間が揺れて自動マージが止まることがあったため、ログの有無だけで判定するようにした。"
   },
   {
+    date: "2026-12-17",
+    type: "feature",
+    title: "バグ報告・要望の窓口",
+    detail: "ナビの Feedback から、ログイン済みの部員がバグ・要望・その他を投稿できるようになりました。運営へ Discord に通知が届きます。"
+  },
+  {
     date: "2026-12-08",
     type: "fix",
     title: "シナリオ新規登録にマーダーミステリーを戻した",

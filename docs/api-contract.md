@@ -1,6 +1,6 @@
 # Worker API 契約（Web / Flutter 共通正本）
 
-最終更新: 2026-12-09  
+最終更新: 2026-12-17  
 実装: [`worker/index.js`](../worker/index.js)  
 静的契約テスト: [`tests/contracts.test.cjs`](../tests/contracts.test.cjs)
 
@@ -67,6 +67,7 @@ Worker は募集・応募・予定などで `player_id` を JWT から上書き�
 | DELETE | `/api/scenario_interests?scenario_id=` | 本人の気になる解除（通知なし） |
 | GET | `/api/me` | ログイン本人の連携状態（下記「プレイヤー自己連携」） |
 | POST | `/api/me/link` | 名簿の自分の行へ自己連携（下記） |
+| POST | `/api/feedback` | バグ報告・要望（下記「バグ報告・要望」） |
 
 本人解決は次の順で行う（Auth UUID と Discord snowflake を直接比較しない）:
 
@@ -74,6 +75,34 @@ Worker は募集・応募・予定などで `player_id` を JWT から上書き�
 2. 未連携なら `players.discord_id = Discord snowflake` で検索し、見つかれば `user_id` を自動連携
 
 どちらでも解決できない JWT は、所有者必須の API で 403 になる。
+
+---
+
+## バグ報告・要望
+
+SQL: [`sql/feedback-reports-2026-12.sql.md`](./sql/feedback-reports-2026-12.sql.md)。Web: [`feedback/index.html`](../feedback/index.html)。
+
+### `POST /api/feedback`
+
+| 項目 | 内容 |
+|------|------|
+| 認証 | Bearer JWT **必須**（401）。`resolveCallerPlayerId` 未解決は **403** |
+| ボディ | `{ "kind": "bug" \| "request" \| "other", "title": string, "body": string }`。`title` は trim 後 1〜100 字、`body` は trim 後 1〜4000 字。範囲外は **400**（切り詰めない）。`player_id` は受け付けない |
+| 連投 | 同一 `player_id` の直近 10 分以内が 3 件以上なら **429** |
+| 成功 | **201** `{ "ok": true, "id": number }` |
+| テーブル未作成等 | **503** `{ "error": "現在、バグ報告・要望の受付を一時停止しています。…" }`（他 API へ波及しない） |
+| 副作用 | 保存成功後、既存 `DISCORD_WEBHOOK_URL`（テスト時 `DISCORD_USE_TEST_WEBHOOK`）へ Webhook 通知。`allowed_mentions: { parse: [] }`。通知失敗でも **201** |
+
+### 管理 API（共有シークレット）
+
+Bearer 不要。`X-Feedback-Admin-Token` を Worker の `FEEDBACK_ADMIN_TOKEN` と定数時間比較。env 未設定は管理のみ **503**（投稿 API は利用可）。不一致は **401**。
+
+| Method | Path | 内容 |
+|--------|------|------|
+| GET | `/api/feedback/admin` | クエリ `status`（任意、省略時 `open` のみ）、`limit`（既定 50、最大 200）。**200** `{ "ok": true, "reports": [{ id, kind, title, body, player_id, player_name, status, created_at, updated_at }] }`（新しい順）。テーブル未作成は **503** |
+| PATCH | `/api/feedback/admin` | `{ "id": number, "status": "open" \| "in_progress" \| "done" \| "wontfix" }`。不正 status は **400**、無い ID は **404**。成功 `{ "ok": true, "id", "status" }` |
+
+`feedback_reports` は汎用 PATCH/DELETE ホワイトリストに含めない。anon / authenticated からの直接 SELECT ポリシーはない。
 
 ---
 

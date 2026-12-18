@@ -145,32 +145,6 @@ async function saveBulkAvailability() {
   }
 }
 
-async function initPlayerList() {
-  try {
-    const data = await Utils.getPlayers();
-    globalPlayers = Array.isArray(data) ? data : [];
-
-    const listEl = document.getElementById("player-checkbox-list");
-    const inputPlayerSelect = document.getElementById("modal-player-id");
-
-    if (listEl) listEl.innerHTML = "";
-
-    globalPlayers.forEach(p => {
-      if (listEl) {
-        const label = document.createElement("label");
-        label.innerHTML = `<input type="checkbox" name="compare-player" value="${p.player_id}"> ${p.player_name}`;
-        listEl.appendChild(label);
-      }
-    });
-
-    if (inputPlayerSelect) {
-        await Utils.setupPlayerSelect(inputPlayerSelect);
-    }
-  } catch (err) {
-    console.error("プレイヤー一覧初期化エラー:", err);
-  }
-}
-
 // 照合処理をフロントエンド側で完全に処理するように改修
 async function runComparison() {
   const selectedIds = Array.from(document.querySelectorAll('input[name="compare-player"]:checked')).map(cb => cb.value);

@@ -633,7 +633,7 @@ test("卓作成はキャラ検索先行で追加PLはタグ追加できる", () 
   assert.match(createJs, /selectedCharIds/);
   assert.match(createJs, /extraPlayerIds/);
   assert.match(createJs, /名前を入力すると候補が出ます/);
-  assert.match(createHtml, /create-discord-channel/);
+  assert.match(createHtml, /name="create_discord_channel"/);
   assert.match(createJs, /create_discord_channel/);
 });
 

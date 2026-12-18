@@ -36,8 +36,8 @@
       <div class="session-room-menu-wrap">
         <button type="button" id="sr-tools-btn" class="session-room-header-btn" aria-expanded="false" aria-haspopup="true">ツール ▾</button>
         <div id="sr-tools-menu" class="session-room-dropdown" hidden>
-          <a id="sr-tool-board" href="./session-board.html" target="_blank" rel="noopener">セッションボード</a>
-          <a id="sr-tool-map" href="./map-maker.html" target="_blank" rel="noopener">マップ作成</a>
+          <a href="./session-board.html" target="_blank" rel="noopener">セッションボード</a>
+          <a href="./map-maker.html" target="_blank" rel="noopener">マップ作成</a>
         </div>
       </div>
       <div class="session-room-menu-wrap" id="sr-settings-wrap" hidden>
@@ -116,7 +116,7 @@
           </label>
           <button type="button" id="sr-chat-minimize" class="session-room-chat-ctrl">最小化</button>
         </div>
-        <div id="sr-chat-body" class="session-room-chat-body">
+        <div class="session-room-chat-body">
           <div id="sr-chat-panel" class="session-room-chat-panel" role="tabpanel" aria-labelledby="sr-tab-chat">
             <button type="button" id="sr-load-older" class="session-room-load-older" hidden>もっと前を見る</button>
             <div id="sr-chat-log" class="session-room-chat-log" aria-live="polite"></div>
@@ -129,7 +129,7 @@
           <div id="sr-chat-input-row" class="session-room-chat-input">
             <select id="sr-speaker" class="session-room-speaker" aria-label="発言者"></select>
             <input id="sr-npc-name" class="session-room-npc-name" type="text" maxlength="40" placeholder="NPC名" hidden>
-            <div id="sr-visibility-wrap" class="session-room-visibility-wrap">
+            <div class="session-room-visibility-wrap">
               <label class="session-room-visibility-label">
                 公開範囲
                 <select id="sr-visibility" class="session-room-visibility-select" aria-label="公開範囲">
@@ -256,7 +256,7 @@
       <img id="sr-spotlight-image" class="session-room-spotlight-image" alt="">
       <p class="session-room-spotlight-hint">クリックで閉じます（自分の画面だけ）</p>
       <div class="modal-actions">
-        <button type="button" id="sr-spotlight-dismiss" class="btn-secondary">閉じる</button>
+        <button type="button" class="btn-secondary">閉じる</button>
       </div>
     </div>
   </dialog>

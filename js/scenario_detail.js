@@ -70,13 +70,6 @@ async function main() {
     const coverPath = Utils.getScenarioCoverPath(scenario.id, scenario.image_url);
     const fallback = Utils.DEFAULT_SCENARIO_COVER;
 
-    const infoRows = [
-      ["タイトル", scenario.title],
-      ["システム", Utils.systemDisplayName(scenario.system)],
-      ["作者", scenario.author],
-      ["基本情報", scenario.notes],
-    ].filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "");
-
     const relatedRuns = (Array.isArray(runs) ? runs : []).filter(
       r => r?.scenario_id === id
     );

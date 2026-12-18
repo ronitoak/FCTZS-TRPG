@@ -32,25 +32,5 @@ window.ToolsCommon = (() => {
     }
   }
 
-  function readImageFile(file) {
-    return new Promise((resolve, reject) => {
-      if (!file) {
-        reject(new Error("ファイルがありません"));
-        return;
-      }
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        resolve(img);
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error("画像の読み込みに失敗しました"));
-      };
-      img.src = url;
-    });
-  }
-
-  return { downloadCanvasPng, copyText, readImageFile };
+  return { downloadCanvasPng, copyText };
 })();

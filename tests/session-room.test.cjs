@@ -767,8 +767,8 @@ test("Issue #42: ツールメニューは卓の全キャラのシートへ飛ぶ
   const html = readFileSync(join(root, "tools", "session-room.html"), "utf8");
   const roomSource = readFileSync(join(root, "js", "session-room.js"), "utf8");
 
-  assert.match(html, /id="sr-tool-board" href="\.\/session-board\.html" target="_blank" rel="noopener">セッションボード<\/a>/);
-  assert.match(html, /id="sr-tool-map" href="\.\/map-maker\.html" target="_blank" rel="noopener">マップ作成<\/a>/);
+  assert.match(html, /href="\.\/session-board\.html" target="_blank" rel="noopener">セッションボード<\/a>/);
+  assert.match(html, /href="\.\/map-maker\.html" target="_blank" rel="noopener">マップ作成<\/a>/);
   assert.doesNotMatch(html, /自分のキャラシート/);
   assert.doesNotMatch(html, /id="sr-tool-char"/);
   assert.doesNotMatch(roomSource, /自分のキャラシート/);

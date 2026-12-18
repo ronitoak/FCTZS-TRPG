@@ -1250,11 +1250,6 @@ function assertChatPayload(body) {
   return { ok: true, body: text };
 }
 
-/** @deprecated 旧名。assertChatPayload を使う */
-function assertSpeechPayload(body) {
-  return assertChatPayload(body);
-}
-
 function assertDocumentPayload(title, body) {
   const titleText = title != null ? String(title).trim() : "";
   const bodyText = body != null ? String(body) : "";
@@ -1435,7 +1430,6 @@ module.exports = {
   statusRowsFromLegacyLists,
   buildSystemSceneSwitchBody,
   assertChatPayload,
-  assertSpeechPayload,
   assertDocumentPayload,
   assertSceneName,
   shouldIncludeSystemMessages,

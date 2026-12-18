@@ -6,7 +6,6 @@ const TITLE_MIN = 1;
 const TITLE_MAX = 100;
 const BODY_MIN = 1;
 const BODY_MAX = 4000;
-const DISCORD_BODY_EXCERPT_MAX = 500;
 const RATE_LIMIT_MAX = 3;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const ADMIN_LIST_DEFAULT_LIMIT = 50;
@@ -128,75 +127,6 @@ function isFeedbackTableMissing(status, text) {
   return false;
 }
 
-function buildFeedbackBodyExcerpt(body) {
-  const text = body != null ? String(body) : "";
-  if (text.length <= DISCORD_BODY_EXCERPT_MAX) {
-    return { excerpt: text, truncated: false };
-  }
-  return {
-    excerpt: text.slice(0, DISCORD_BODY_EXCERPT_MAX),
-    truncated: true
-  };
-}
-
-function buildFeedbackDiscordNotification({ kind, title, body, playerName, reportId }) {
-  const kindLabel = feedbackKindLabel(kind);
-  const { excerpt, truncated } = buildFeedbackBodyExcerpt(body);
-  const suffix = truncated ? "\n\n（本文は500字を超えるため省略されています）" : "";
-  const playerLabel = playerName != null && String(playerName).trim() !== ""
-    ? String(playerName).trim()
-    : "（不明）";
-  const content = `【${kindLabel}】${title}`;
-  const embed = {
-    title: `Feedback #${reportId}`,
-    description: [
-      `**種別:** ${kindLabel}`,
-      `**タイトル:** ${title}`,
-      `**投稿者:** ${playerLabel}`,
-      `**ID:** ${reportId}`,
-      "",
-      "**本文（冒頭）:**",
-      excerpt + suffix
-    ].join("\n"),
-    color: 0x5865f2
-  };
-  return {
-    content,
-    embed,
-    allowed_mentions: { parse: [] }
-  };
-}
-
-async function sendFeedbackDiscordWebhook(env, notification, resolveWebhookUrl) {
-  // 投稿内容は全員に見える通知チャンネルへ送らない。
-  // 専用Webhook（FEEDBACK_DISCORD_WEBHOOK_URL）が設定されたときだけ送る。
-  const url = typeof resolveWebhookUrl === "function"
-    ? resolveWebhookUrl(env, null)
-  : (env?.FEEDBACK_DISCORD_WEBHOOK_URL || null);
-  if (!url) {
-    return { ok: false, reason: "missing_webhook" };
-  }
-  const payload = {
-    content: notification.content,
-    embeds: [notification.embed],
-    allowed_mentions: notification.allowed_mentions || { parse: [] }
-  };
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      return { ok: false, reason: "discord_error", status: res.status, detail: text };
-    }
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, reason: "discord_fetch_failed", detail: err?.message || String(err) };
-  }
-}
-
 module.exports = {
   FEEDBACK_KINDS,
   FEEDBACK_STATUSES,
@@ -204,7 +134,6 @@ module.exports = {
   TITLE_MAX,
   BODY_MIN,
   BODY_MAX,
-  DISCORD_BODY_EXCERPT_MAX,
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_MS,
   ADMIN_LIST_DEFAULT_LIMIT,
@@ -218,8 +147,5 @@ module.exports = {
   isFeedbackRateLimited,
   assertFeedbackAdminAuth,
   isFeedbackTableMissing,
-  buildFeedbackBodyExcerpt,
-  buildFeedbackDiscordNotification,
-  sendFeedbackDiscordWebhook,
   constantTimeEqual
 };

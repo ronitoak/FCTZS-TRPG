@@ -9,8 +9,6 @@ let currentSystemAttrs = [];
 let currentCharAttrsMap = new Map();
 let currentStatusParamsLists = { statuses: [], params: [] };
 let currentStatusParamsStored = false;
-let allScenarios = [];
-let currentCharacterScenarios = [];
 let characterDetailAuthDone = false;
 let characterDetailCommentsMounted = false;
 let characterSystemNoteBound = false;
@@ -622,9 +620,6 @@ async function main() {
         .filter(r => r.status === 'done' && Array.isArray(r?.characters) && r.characters.includes(c.id));
       passedScenarioIds = [...new Set(relatedRuns.map(r => r?.scenario_id).filter(Boolean))];
     }
-
-    allScenarios = scenariosSafe;
-    currentCharacterScenarios = passedScenarioIds;
 
     const iacharaLinkHtml = c.iachara_url
       ? `<section class="character-detail-url"><h2 class="character-detail-h2">キャラシート</h2><ul><li>${Utils.renderLink(c.iachara_url, "開く")}</li></ul></section>`

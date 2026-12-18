@@ -1269,25 +1269,6 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     }
   }
 
-  /**
-   * プレイヤー選択用の <select> 要素の中身（<option>群）を生成して流し込む
-   * @param {HTMLSelectElement} selectEl - 対象のselect要素
-   * @param {string} selectedId - 初期選択状態にするID（任意）
-   */
-  async function setupPlayerSelect(selectEl, selectedId = "") {
-    if (!selectEl) return;
-    const players = await getPlayers();
-
-    selectEl.innerHTML = '<option value="">選択してください</option>';
-    players.forEach(p => {
-      const opt = document.createElement("option");
-      opt.value = p.player_id;
-      opt.textContent = p.player_name;
-      if (p.player_id === selectedId) opt.selected = true;
-      selectEl.appendChild(opt);
-    });
-  }
-
   // ---------- Date / Collections / Sessions ----------
   // ---------- Date ----------
   function toDate(iso) {
@@ -1302,10 +1283,6 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
       day: "2-digit",
       weekday: "short",
     })} ${d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}`;
-  }
-
-  function formatDate(d) {
-    return d.toLocaleDateString("ja-JP", { year: "numeric", month: "2-digit", day: "2-digit" });
   }
 
   // ---------- Collections ----------
@@ -1836,11 +1813,11 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     aggregateScheduleFree,
     aggregateScheduleInputStatus,
     // Players (NEW)
-    getPlayers, setupPlayerSelect, getCurrentUserPlayerContext,
+    getPlayers, getCurrentUserPlayerContext,
     extractDiscordIdFromUser, findPlayerForAuthUser,
     resolveDiscordIdViaProviderToken, resolveDiscordIdForCurrentSession,
     // Date
-    toDate, formatDateTime, formatDate,
+    toDate, formatDateTime,
     // Collections
     ensureArray, indexById, groupBy,
     // Sessions

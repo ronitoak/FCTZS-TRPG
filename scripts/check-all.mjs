@@ -112,13 +112,14 @@ function checkDomContracts() {
     "index.html": ["common-nav", "guest-dashboard", "member-dashboard", "home-calendar-grid"],
     "schedule/index.html": ["calendar-grid", "availability-modal", "compare-modal"],
     "player/detail.html": ["player-detail-root", "availability-modal"],
-    "patch-notes/index.html": ["patch-notes-root"]
+    "patch-notes/index.html": ['data-patch-notes-view="full"']
   };
   Object.entries(contracts).forEach(([relativePath, ids]) => {
     const html = readFileSync(join(root, relativePath), "utf8");
     ids.forEach(id => {
-      if (!html.includes(`id="${id}"`)) {
-        failures.push(`DOM契約がありません: ${relativePath} #${id}`);
+      const needle = id.includes("=") ? id : `id="${id}"`;
+      if (!html.includes(needle)) {
+        failures.push(`DOM契約がありません: ${relativePath} ${needle}`);
       }
     });
   });

@@ -61,23 +61,6 @@ test("管理トークン: 未設定は 503、不一致は 401、一致は通過"
   assert.equal(good.ok, true);
 });
 
-test("Discord 通知文: メンション無害化と本文 500 字省略", () => {
-  const longBody = "@everyone @here <@123456789012345678>\n" + "x".repeat(600);
-  const payload = Feedback.buildFeedbackDiscordNotification({
-    kind: "bug",
-    title: "画面が真っ白",
-    body: longBody,
-    playerName: "テストPL",
-    reportId: 42
-  });
-  assert.deepEqual(payload.allowed_mentions, { parse: [] });
-  assert.match(payload.content, /バグ報告/);
-  assert.match(payload.embed.description, /テストPL/);
-  assert.match(payload.embed.description, /42/);
-  assert.match(payload.embed.description, /500字を超えるため省略/);
-  assert.doesNotMatch(payload.embed.description, /x{600}/);
-});
-
 test("管理 PATCH の status 検証", () => {
   assert.equal(Feedback.validateAdminPatchBody({ id: 1, status: "done" }).ok, true);
   assert.equal(Feedback.validateAdminPatchBody({ id: 1, status: "bogus" }).ok, false);

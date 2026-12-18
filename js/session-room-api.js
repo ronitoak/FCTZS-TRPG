@@ -9,15 +9,6 @@
   /** Issue #11: ログ閲覧の1回取得件数（Worker 上限キャップに合わせる） */
   const LOG_MESSAGE_LIMIT = 500;
   const DICE_FILTER_KINDS = Object.freeze(["dice", "secret_dice"]);
-  const REALTIME_TABLES = Object.freeze([
-    "session_rooms",
-    "session_messages",
-    "session_room_statuses",
-    "session_room_board_images",
-    "session_room_panels",
-    "session_room_audio_tracks",
-    "session_scenes"
-  ]);
 
   function parseApiError(err) {
     const text = err && err.message != null ? String(err.message) : String(err || "");
@@ -412,7 +403,6 @@
     INITIAL_MESSAGE_LIMIT,
     LOG_MESSAGE_LIMIT,
     DICE_FILTER_KINDS,
-    REALTIME_TABLES,
     parseApiError,
     ensureRoom,
     getRoom,

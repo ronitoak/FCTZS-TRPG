@@ -68,7 +68,6 @@ test("SQL: 画像キーと client_nonce、シーン SELECT は GM のみ、secre
 
 test("client_nonce は文字列と長さだけ。権限には使わない", () => {
   assert.equal(SR.CLIENT_NONCE_MAX, 128);
-  assert.equal(RT.CLIENT_NONCE_MAX, 128);
   assert.deepEqual(SR.normalizeClientNonce(null), { ok: true, clientNonce: null });
   assert.deepEqual(SR.normalizeClientNonce(""), { ok: true, clientNonce: null });
   assert.equal(SR.normalizeClientNonce("nonce-1").clientNonce, "nonce-1");
@@ -362,7 +361,10 @@ test("購読ハンドラは部屋の再取得をせず、再接続のときだ�
     clientRoom.indexOf("function startRealtime"),
     clientRoom.indexOf("function paintScenesModal")
   );
-  assert.doesNotMatch(start, /reloadSnapshot|pullNewMessages|refreshAudio|refreshPanels|refreshBoard|getRoom\(/);
+  assert.doesNotMatch(
+    start,
+    /reloadSnapshot|pullNewMessages|refreshAudio|refreshPanels|refreshBoardAndSpotlight|refreshBoard|getRoom\(/
+  );
   assert.match(start, /applyRoomPayload/);
   assert.match(start, /resyncFromApi/);
   assert.match(clientRoom, /realtimeNeedsResync/);

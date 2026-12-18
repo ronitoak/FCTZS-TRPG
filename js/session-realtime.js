@@ -6,19 +6,7 @@
  * 楽観表示そのものは扱わない。client_nonce が同じ pending 行があれば置き換える。
  */
 (function (global) {
-  const CLIENT_NONCE_MAX = 128;
   const SECRET_KINDS = Object.freeze(["secret_chat", "secret_dice"]);
-
-  function normalizeClientNonce(raw) {
-    if (raw == null || raw === "") return { ok: true, clientNonce: null };
-    if (typeof raw !== "string") {
-      return { ok: false, error: "client_nonce must be a string" };
-    }
-    if (raw.length > CLIENT_NONCE_MAX) {
-      return { ok: false, error: "client_nonce too long" };
-    }
-    return { ok: true, clientNonce: raw };
-  }
 
   function newClientNonce() {
     if (global.crypto && typeof global.crypto.randomUUID === "function") {
@@ -569,9 +557,7 @@
   }
 
   const api = Object.freeze({
-    CLIENT_NONCE_MAX,
     SECRET_KINDS,
-    normalizeClientNonce,
     newClientNonce,
     sceneImageUrlFromKey,
     panelImageUrlFromKey,

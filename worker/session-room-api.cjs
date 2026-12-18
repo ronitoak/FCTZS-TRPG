@@ -1751,14 +1751,6 @@ async function requireRoomAccess(sbServiceFetch, env, tables, {
   };
 }
 
-/** 旧名互換 */
-async function requireRoomParticipant(sbServiceFetch, env, tables, opts) {
-  return requireRoomAccess(sbServiceFetch, env, tables, {
-    ...opts,
-    capability: opts.capability || "read_room"
-  });
-}
-
 /**
  * ensure: 無ければ作成。done の卓では新規作成しない（409）。
  */
@@ -3366,7 +3358,6 @@ module.exports = {
   clearSceneImage,
   buildRoomSnapshot,
   requireRoomAccess,
-  requireRoomParticipant,
   openOrGetRoom,
   updateRoomStatus,
   fetchBoardImages,

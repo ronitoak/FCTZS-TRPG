@@ -715,15 +715,6 @@
     if (!modal.open && typeof modal.showModal === "function") modal.showModal();
   }
 
-  async function refreshBoardAndSpotlight() {
-    const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
-    if (!state.snapshot || !snap) return;
-    state.snapshot.board_images = Array.isArray(snap.board_images) ? snap.board_images : [];
-    state.snapshot.spotlight = snap.spotlight || null;
-    renderBoard();
-    syncSpotlight();
-  }
-
   function boardErrorMessage(err, fallback) {
     const parsed = SessionRoomApi.parseApiError(err);
     const text = `${parsed.error || ""} ${parsed.detail || ""} ${err?.bodyText || ""}`;
@@ -1123,15 +1114,6 @@
     if (text.includes("Room is read-only") || parsed.status === 409) return "終了した部屋では変更できません";
     if (parsed.status === 403) return "GM だけが変更できます";
     return fallback;
-  }
-
-  async function refreshAudio() {
-    const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
-    if (!state.snapshot || !snap) return;
-    state.snapshot.audio = snap.audio || null;
-    state.snapshot.writable = snap.writable;
-    state.writable = state.logMode ? false : Boolean(snap.writable);
-    syncRoomAudio();
   }
 
   async function submitAudioAdd(kind) {
@@ -1544,30 +1526,6 @@
       setDocumentComposeError(parsed.detail || parsed.error || "資料の投稿に失敗しました");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
-    }
-  }
-
-  async function pullNewMessages() {
-    if (!state.roomId) return;
-    const lastSeq = SessionRealtime.maxMessageSeq(state.messages);
-    try {
-      const res = await SessionRoomApi.fetchMessages(state.roomId, {
-        afterSeq: lastSeq > 0 ? lastSeq : null,
-        latest: lastSeq <= 0,
-        limit: SessionRoomApi.INITIAL_MESSAGE_LIMIT,
-        includeSystem: !state.writable && String(state.snapshot?.room?.status) === "closed"
-      });
-      const incoming = Array.isArray(res?.messages) ? res.messages : [];
-      if (!incoming.length) return;
-      const beforeCount = state.messages.length;
-      state.messages = SessionRealtime.mergeMessages(state.messages, incoming);
-      renderChatLog();
-      if (state.layout.minimized && !isMobile() && state.messages.length > beforeCount) {
-        state.unread += state.messages.length - beforeCount;
-        updateUnreadBadge();
-      }
-    } catch (err) {
-      console.warn("message pull failed", err);
     }
   }
 
@@ -2242,13 +2200,6 @@
     if (text.includes("Room is read-only") || parsed.status === 409) return "終了した部屋では変更できません";
     if (parsed.status === 403) return "GM だけが変更できます";
     return fallback;
-  }
-
-  async function refreshPanels() {
-    const snap = await SessionRoomApi.getRoom(state.runId, { limit: 1 });
-    if (!state.snapshot || !snap) return;
-    state.snapshot.panels = Array.isArray(snap.panels) ? snap.panels : [];
-    renderPanels();
   }
 
   async function savePanelPercents(panelId, box) {
@@ -3400,7 +3351,6 @@
   }
 
   async function boot() {
-    await Utils.initAuthAndHeader("common-nav", "../");
     state.runId = Utils.getQueryParam("run_id");
     state.logMode = String(Utils.getQueryParam("mode") || "").toLowerCase() === "log";
     state.layout = loadLayout();

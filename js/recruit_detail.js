@@ -7,7 +7,6 @@ let currentRecruit = null;
 let allPlayers = [];
 let allScenarios = [];
 let currentApplicants = [];
-let currentUserPlayer = null;
 let recruitDetailAuthDone = false;
 let recruitDetailCommentsMounted = false;
 let recruitEditBound = false;
@@ -197,7 +196,6 @@ async function setupActionForms() {
       players: allPlayers,
       loadProfile: false
     });
-    currentUserPlayer = me || null;
     const label = document.getElementById("action-player-label");
     const applyBtn = document.getElementById("btn-apply");
     const cancelBtn = document.getElementById("btn-cancel-apply");

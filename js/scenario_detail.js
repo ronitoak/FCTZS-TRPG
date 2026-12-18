@@ -200,7 +200,7 @@ async function main() {
             ${scenario.title ? `<div><strong>タイトル:</strong> ${Utils.escapeHtml(scenario.title)}</div>` : ""}
             ${scenario.system ? `<div><strong>システム:</strong> ${Utils.escapeHtml(Utils.systemDisplayName(scenario.system))}</div>` : ""}
             ${scenario.author ? `<div><strong>作者:</strong> ${Utils.escapeHtml(scenario.author)}</div>` : ""}
-            <div><strong>プレイ人数:</strong> ${scenario.min_players ?? 1} 〜 ${scenario.max_players ?? 4}人</div>
+            <div><strong>プレイ人数:</strong> ${(scenario.min_players ?? 1) === (scenario.max_players ?? 4) ? `${scenario.min_players ?? 1}人` : `${scenario.min_players ?? 1} 〜 ${scenario.max_players ?? 4}人`}</div>
             <div><strong>プレイ時間:</strong> ${scenario.play_time_minutes ?? 180}分 (約 ${Math.round((scenario.play_time_minutes ?? 180) / 60 * 10) / 10}時間)</div>
           </div>
           ${Utils.getTrendTagsHtml(scenario, { detailed: true })}

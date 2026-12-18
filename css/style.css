@@ -80,19 +80,16 @@ body {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 36px;
-    min-height: 32px;
-    padding: 4px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius);
-    background: #fafafa;
+    padding: 0;
+    border: none;
+    background: none;
     color: var(--text-main);
-    font-size: 1.1rem;
-    line-height: 1;
+    font-size: inherit;
+    line-height: inherit;
     cursor: pointer;
 }
 .nav-more-btn:hover {
-    background: #f0f0f0;
+    text-decoration: underline;
 }
 .nav-more-menu {
     position: absolute;

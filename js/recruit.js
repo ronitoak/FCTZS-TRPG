@@ -247,12 +247,6 @@ document.getElementById("btn-open-recruit-modal")?.addEventListener("click", () 
     document.getElementById("recruit-modal")?.showModal();
 });
 
-window.addEventListener("click", (e) => {
-    if (e.target.tagName === "DIALOG" && e.target.classList.contains("modal")) {
-        e.target.close();
-    }
-});
-
 // 6. 募集フォームの送信
 document.getElementById("recruit-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();

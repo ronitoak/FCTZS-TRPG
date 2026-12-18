@@ -52,7 +52,7 @@
           
           <div class="modal-actions">
             <button id="run-compare-btn" class="btn-primary">比較実行</button>
-            <button onclick="closeModal('compare-modal')" class="btn-secondary">閉じる</button>
+            <button type="button" data-close-modal class="btn-secondary">閉じる</button>
           </div>
         </div>
       </dialog>
@@ -68,7 +68,7 @@
           <p id="free-players-all-day" class="schedule-free-all-day"></p>
           <div id="free-players-result" class="schedule-free-result"></div>
           <div class="modal-actions">
-            <button type="button" id="close-free-players-btn" class="btn-secondary">閉じる</button>
+            <button type="button" data-close-modal class="btn-secondary">閉じる</button>
           </div>
         </div>
       </dialog>
@@ -87,7 +87,7 @@
 
           <div style="text-align: right;">
               <button id="btn-execute-import" class="btn-primary">インポート実行</button>
-              <button class="btn-secondary" onclick="closeModal('csv-mapping-modal')">キャンセル</button>
+              <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
           </div>
         </div>
       </dialog>
@@ -153,7 +153,7 @@
 
           <div class="modal-actions">
             <button id="save-availability-btn" class="btn-primary">保存</button>
-            <button id="close-modal-btn" class="btn-secondary">キャンセル</button>
+            <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
           </div>
         </div>
       </dialog>
@@ -189,7 +189,7 @@
                 </div>
                 <div class="modal-actions" style="margin-top: 20px;">
                     <button type="submit" class="btn-primary">追加</button>
-                    <button type="button" id="close-add-session-btn" class="btn-secondary">キャンセル</button>
+                    <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
                 </div>
             </form>
         </div>

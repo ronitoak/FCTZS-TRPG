@@ -245,9 +245,6 @@ async function setupActionForms() {
 
     if (!recruitEditBound) {
         recruitEditBound = true;
-        document.getElementById("btn-close-recruit-edit")?.addEventListener("click", () => {
-            document.getElementById("edit-recruit-modal")?.close();
-        });
         document.getElementById("edit-recruit-form")?.addEventListener("submit", async (e) => {
             e.preventDefault();
             const form = e.target;

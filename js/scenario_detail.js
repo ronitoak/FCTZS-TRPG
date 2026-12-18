@@ -385,13 +385,6 @@ async function main() {
           modal?.showModal();
         }
 
-        if (e.target && e.target.id === 'btn-close-scenario-edit') {
-          document.getElementById('edit-scenario-modal')?.close();
-        }
-        const modal = document.getElementById('edit-scenario-modal');
-        if (e.target === modal) {
-          modal?.close();
-        }
       });
     }
 

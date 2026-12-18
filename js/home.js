@@ -402,10 +402,7 @@ async function saveHomeAvailability() {
     const saved = await Utils.saveAvailabilityFromGrid(container, homeDashboardState.playerId, {
       successMessage: "予定を保存しました。"
     });
-    if (!saved) {
-      modal?.close();
-      return;
-    }
+    if (!saved) return;
     await refreshHomeAvailability();
     modal?.close();
   } catch (err) {
@@ -429,9 +426,6 @@ function setupDashboardEvents() {
     await refreshHomeAvailability().catch(err => console.error("予定の取得に失敗しました:", err));
   });
   document.getElementById("home-save-availability-btn")?.addEventListener("click", saveHomeAvailability);
-  document.getElementById("home-close-availability-btn")?.addEventListener("click", () => {
-    document.getElementById("home-availability-modal")?.close();
-  });
 
   document.getElementById("player-link-copy-id-btn")?.addEventListener("click", async () => {
     const input = document.getElementById("player-link-discord-id-value");

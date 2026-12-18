@@ -517,16 +517,6 @@
     if (dialog?.open) dialog.close();
   }
 
-  function bindModal(dialog) {
-    if (!dialog) return;
-    dialog.querySelectorAll("[data-close-modal]").forEach((btn) => {
-      btn.addEventListener("click", () => closeModal(dialog));
-    });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) closeModal(dialog);
-    });
-  }
-
   function renderPickList(container, items, onPick) {
     if (!container) return;
     if (!items.length) {
@@ -847,8 +837,6 @@
     if (!els.board) return;
 
     await Utils.initAuthAndHeader("common-nav", "../");
-    bindModal(els.charModal);
-    bindModal(els.runModal);
     wireToolbar();
     updateEmptyState();
   }

@@ -73,7 +73,7 @@ body {
 
 .nav-more-wrap {
     position: relative;
-    margin: 0 4px 0 2px;
+    margin: 0 10px;
     flex-shrink: 0;
 }
 .nav-more-btn {

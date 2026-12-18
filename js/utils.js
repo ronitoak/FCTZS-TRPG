@@ -892,7 +892,7 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     }
 
     nav.innerHTML = `<div class="top-nav-row">
-      <span class="top-nav-links">${linksHtml}</span>
+      <span class="top-nav-links">${linksHtml} |</span>
       <div class="nav-more-wrap" id="nav-more-wrap">
         <button type="button" id="nav-more-btn" class="nav-more-btn" aria-haspopup="true" aria-expanded="false" aria-controls="nav-more-menu" >その他</button>
         <div id="nav-more-menu" class="nav-more-menu" role="menu" hidden>${moreItemsHtml}</div>

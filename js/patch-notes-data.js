@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-18",
+    type: "improvement",
+    title: "共通ナビのハンバーガーメニュー",
+    detail: "全ページのナビにメニューボタンを追加し、なりチャ・Feedback・Players などをそこから開けるようにしました。Home の「その他」ボックスは廃止しています。"
+  },
+  {
+    date: "2026-12-18",
     type: "fix",
     title: "バグ報告・要望を通知チャンネルへ送らない",
     detail: "投稿内容が全員に見える通知チャンネルへ流れないよう、専用の通知先が設定されるまで Discord 通知を止めました。投稿は運営側で受け取ります。"

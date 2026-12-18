@@ -143,7 +143,6 @@ class _ScenarioDetailScreenState extends State<ScenarioDetailScreen> {
                             const SizedBox(height: 12),
                             KvTile('人数', '${str(s['min_players'], '?')}〜${str(s['max_players'], '?')}'),
                             KvTile('想定時間(分)', str(s['play_time_minutes'])),
-                            KvTile('ロスト率', str(s['lost_rate'])),
                             KvTile('傾向(物語-混沌)', str(s['trend_story_chaos'])),
                             KvTile('傾向(没入-攻略)', str(s['trend_avatar_clear'])),
                             KvTile('傾向(調和-主体)', str(s['trend_harmony_active'])),

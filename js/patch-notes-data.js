@@ -7,6 +7,12 @@
 window.PATCH_NOTES = Object.freeze([
   {
     date: "2026-12-18",
+    type: "improvement",
+    title: "シナリオ画面からロスト率を削除",
+    detail: "登録・編集・一覧・詳細および使い方ガイドから、ロスト率の入力・表示・絞り込みを取り除きました。データベースの列は残しています。"
+  },
+  {
+    date: "2026-12-18",
     type: "feature",
     title: "Homeのその他をナビゲーションに追加",
     detail: "Home にあった「その他」のリンクを、全ページ共通のナビゲーションの「その他」メニューへ移しました。Feedback・Players・Impressions・Tools・使い方は、どのページからでも開けます。"

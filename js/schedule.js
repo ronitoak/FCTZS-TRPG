@@ -314,6 +314,7 @@ async function handleAddSessionSubmit(e) {
   const title = document.getElementById("add-session-title").value;
   const startStr = document.getElementById("add-session-start").value;
   const streamUrl = document.getElementById("add-session-stream")?.value || null;
+  const notesRaw = (document.getElementById("add-session-notes")?.value ?? "").trim();
 
   if (!runId || !startStr) {
     Utils.showToast("必須項目が入力されていません。", "error");
@@ -330,6 +331,7 @@ async function handleAddSessionSubmit(e) {
       title: title || null,
       start: isoStart,
       stream_url: streamUrl,
+      notes: notesRaw ? notesRaw : null,
       status: "scheduled"
     };
 

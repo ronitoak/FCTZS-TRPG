@@ -609,7 +609,7 @@ function buildCustomAreaHtml(player, allCharacters, allScenarios) {
       <h3 class="player-subsection-title player-subsection-title--scenarios">最強シナリオ</h3>
       <div class="player-fav-scenarios-grid">
         ${favScens.map(s => `
-          <a href="../scenario/detail.html?id=${s.id}" class="player-fav-scenario-tag">
+          <a href="../scenarios/detail.html?id=${s.id}" class="player-fav-scenario-tag">
             ★ ${Utils.escapeHtml(s.title)}
           </a>
         `).join("")}

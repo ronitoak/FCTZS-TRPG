@@ -2608,16 +2608,17 @@
   }
 
   function bindUi() {
+    const spotlightModal = $("sr-spotlight-modal");
+    spotlightModal?.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      dismissSpotlightLocally();
+    });
+
     document.addEventListener("click", async (e) => {
       const t = e.target;
 
       if (t.closest("#sr-spotlight-modal")) {
         dismissSpotlightLocally();
-        return;
-      }
-
-      if (t.closest("[data-close-modal]")) {
-        t.closest("dialog")?.close();
         return;
       }
 

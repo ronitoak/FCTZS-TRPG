@@ -825,28 +825,6 @@ dialog.modal::backdrop {
     overflow-y: auto; 
 }
 
-/* Modal (アニメーション用オプション) */
-.modal.fade {
-    display: flex !important; /* display: none を打ち消す */
-    align-items: center;
-    justify-content: center;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.25s ease;
-}
-.modal.fade.show {
-    opacity: 1;
-    pointer-events: auto;
-}
-.modal.fade .modal-content {
-    margin: 0 auto;
-    transform: scale(0.95);
-    transition: transform 0.25s ease;
-}
-.modal.fade.show .modal-content {
-    transform: scale(1);
-}
-
 /* モーダル内容を圧迫しないよう、内部スクロールバーを控えめな幅に揃える。 */
 .modal-content::-webkit-scrollbar {
     width: 8px;

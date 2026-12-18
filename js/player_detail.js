@@ -248,9 +248,11 @@ async function main() {
         });
         hasProfileRecord = true;
         Utils.showToast("部活外の通過シナリオを更新しました！");
+        return true;
       } catch (err) {
         console.error("部活外通過シナリオの保存エラー", err);
         Utils.showToast("保存に失敗しました: " + err.message, "error");
+        return false;
       }
     }
 
@@ -404,19 +406,6 @@ async function main() {
     const gmableModal = document.getElementById("gmable-register-modal");
 
     if (!playerDetailStaticBound) {
-    document.getElementById("close-external-passed-modal")?.addEventListener("click", () => {
-      externalModal?.close();
-    });
-    document.getElementById("close-gmable-register-modal")?.addEventListener("click", () => {
-      gmableModal?.close();
-    });
-    externalModal?.addEventListener("click", (e) => {
-      if (e.target === externalModal) externalModal.close();
-    });
-    gmableModal?.addEventListener("click", (e) => {
-      if (e.target === gmableModal) gmableModal.close();
-    });
-
     // モーダル内の GM可ボタンも root 外なので document 委譲で拾う
     gmableModal?.addEventListener("click", (e) => {
       const gmableBtn = e.target.closest(".btn-gmable-scenario");
@@ -465,14 +454,12 @@ async function main() {
       ];
       refreshExternalPassedList();
       externalForm.reset();
-      await updateExternalPassedSilent();
-      externalModal?.close();
+      const saved = await updateExternalPassedSilent();
+      if (saved) externalModal?.close();
     });
 
-    const closeBtn = document.getElementById("close-profile-modal");
     const form = document.getElementById("edit-profile-form");
     const editModal = document.getElementById("edit-profile-modal");
-    closeBtn?.addEventListener("click", () => editModal?.close());
 
     form?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -511,9 +498,6 @@ async function main() {
     });
 
     document.getElementById("save-availability-btn")?.addEventListener("click", saveBulkAvailability);
-    document.getElementById("close-modal-btn")?.addEventListener("click", () => {
-      document.getElementById("availability-modal")?.close();
-    });
     playerDetailStaticBound = true;
     }
 
@@ -839,10 +823,7 @@ async function saveBulkAvailability() {
       playerId,
       { successMessage: "予定を保存しました！" }
     );
-    if (!saved) {
-      modal?.close();
-      return;
-    }
+    if (!saved) return;
     modal?.close();
     if (refreshMonthlyAvailabilityRef) {
       await refreshMonthlyAvailabilityRef();

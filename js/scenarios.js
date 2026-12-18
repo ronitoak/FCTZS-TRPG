@@ -53,7 +53,6 @@ function buildExternalScenariosHtml(profiles, players) {
 
 function setupExternalScenariosModal() {
   const openButton = document.getElementById("btn-open-external-scenarios-modal");
-  const closeButton = document.getElementById("close-external-scenarios-modal");
   const modal = document.getElementById("external-scenarios-modal");
   const list = document.getElementById("external-scenarios-list");
   if (!openButton || !modal || !list) return;
@@ -73,10 +72,6 @@ function setupExternalScenariosModal() {
     }
   });
 
-  closeButton?.addEventListener("click", () => modal.close());
-  modal.addEventListener("click", event => {
-    if (event.target === modal) modal.close();
-  });
 }
 
 function renderScenarios(scenarios) {

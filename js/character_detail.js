@@ -1082,10 +1082,6 @@ document.addEventListener('click', async (e) => {
         modal?.showModal();
     }
 
-    if (e.target.id === 'btn-close-char-edit') {
-        document.getElementById('edit-character-modal')?.close();
-    }
-
     // 3. 技能編集モーダル展開
     if (e.target.id === 'btn-open-skills-edit') {
         const modal = document.getElementById('edit-skills-modal');
@@ -1097,10 +1093,6 @@ document.addEventListener('click', async (e) => {
         clearSkillRestoreError();
         modal?.showModal();
     }
-    if (e.target.id === 'btn-close-skills-edit') {
-        document.getElementById('edit-skills-modal')?.close();
-    }
-
     // 4. パラメータ(能力値)編集モーダル展開
     if (e.target.id === 'btn-open-params-edit') {
         const container = document.getElementById('edit-params-container');
@@ -1113,10 +1105,6 @@ document.addEventListener('click', async (e) => {
         }
         document.getElementById('edit-params-modal')?.showModal();
     }
-    if (e.target.id === 'btn-close-params-edit') {
-        document.getElementById('edit-params-modal')?.close();
-    }
-
     // 4b. 汎用ステータス／パラメータ編集（追加・削除・ラベル変更）
     if (e.target.id === 'btn-open-status-params-edit') {
         const sContainer = document.getElementById('edit-statuses-container');
@@ -1128,9 +1116,6 @@ document.addEventListener('click', async (e) => {
           (currentStatusParamsLists.params || []).forEach((p) => appendStatusParamEditRow(pContainer, 'param', p));
         }
         document.getElementById('edit-status-params-modal')?.showModal();
-    }
-    if (e.target.id === 'btn-close-status-params-edit') {
-        document.getElementById('edit-status-params-modal')?.close();
     }
     if (e.target.id === 'btn-add-status-row') {
         document.getElementById('edit-statuses-container')
@@ -1153,23 +1138,11 @@ document.addEventListener('click', async (e) => {
         }
         document.getElementById('edit-emotions-modal')?.showModal();
     }
-    if (e.target.id === 'btn-close-emotions-edit') {
-        document.getElementById('edit-emotions-modal')?.close();
-    }
-
-    if (e.target.id === 'btn-close-scenarios-edit') {
-        document.getElementById('edit-scenarios-modal')?.close();
-    }
-
     // 6. 隠し項目のトグル（種族など）
     if (e.target.classList.contains('spoiler-field')) {
         e.target.classList.toggle('revealed');
     }
 
-    // 7. モーダルの背景クリックによる閉鎖処理
-    if (e.target.tagName === "DIALOG" && e.target.classList.contains("modal")) {
-        e.target.close();
-    }
 });
 
 // --- サブミット(Submit)系イベントリスナーの完全復元 ---

@@ -132,10 +132,7 @@ async function saveBulkAvailability() {
       playerId,
       { successMessage: "予定を保存しました" }
     );
-    if (!saved) {
-      closeModal("availability-modal");
-      return;
-    }
+    if (!saved) return;
     closeModal("availability-modal");
     if (compareMode) {
       await runComparison();
@@ -557,11 +554,6 @@ async function main() {
   document.getElementById("free-players-date")?.addEventListener("change", (event) => {
     loadFreePlayers(event.target.value);
   });
-  document.getElementById("close-free-players-btn")?.addEventListener("click", () => {
-    closeModal("free-players-modal");
-  });
-
-  document.getElementById("close-modal-btn")?.addEventListener("click", () => closeModal("availability-modal"));
   document.getElementById("save-availability-btn")?.addEventListener("click", saveBulkAvailability);
   document.getElementById("run-compare-btn")?.addEventListener("click", runComparison);
   document.getElementById("modal-player-id")?.addEventListener("change", () => {
@@ -576,9 +568,6 @@ async function main() {
       document.getElementById("add-session-modal")?.showModal();
   });
 
-  document.getElementById("close-add-session-btn")?.addEventListener("click", () => {
-      closeModal("add-session-modal");
-  });
 
   document.getElementById("add-session-form")?.addEventListener("submit", handleAddSessionSubmit);
 
@@ -712,13 +701,6 @@ async function main() {
   await initCompareModalData();
   await fetchScheduleData();
 }
-
-// モーダルの背景（外側）をクリックした時に閉じる処理
-window.addEventListener("click", (e) => {
-  if (e.target.tagName === "DIALOG" && e.target.classList.contains("modal")) {
-    e.target.close();
-  }
-});
 
 document.addEventListener("DOMContentLoaded", main);
 

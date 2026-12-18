@@ -18,12 +18,10 @@
     </section>
 
     <!-- プロフィール編集モーダル：アイコン・Tier・プレイスタイル傾向を更新 -->
-    <dialog id="edit-profile-modal" style="width: 90%; max-width: 500px; padding: 20px; border: none; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.2);">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-        <h2 style="margin: 0; font-size: 1.2rem;">プロフィール編集 <small>年末の投票で多分ここを使う</small></h2>
-        <button id="close-profile-modal" style="background: none; border: none; font-size: 1.5rem; cursor: pointer;">&times;</button>
-      </div>
-      
+    <dialog id="edit-profile-modal" class="modal">
+      <div class="modal-content">
+        <h3>プロフィール編集 <small class="u-muted">年末の投票で多分ここを使う</small></h3>
+
       <form id="edit-profile-form" style="display: flex; flex-direction: column; gap: 15px;">
         <div>
           <label style="display: block; font-size: 0.9rem; font-weight: bold; margin-bottom: 5px;">アイコンキャラ</label>
@@ -103,8 +101,12 @@
           </div>
 
         </div>
-        <button type="submit" style="padding: 10px; background: #3182ce; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: 10px;">保存する</button>
+        <div class="modal-actions">
+          <button type="submit" class="btn-primary">保存する</button>
+          <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
+        </div>
       </form>
+      </div>
     </dialog>
 
     <!-- 予定一括入力モーダル：bulk-input-container に日別入力欄を動的生成 -->
@@ -128,7 +130,7 @@
 
         <div class="modal-actions">
           <button id="save-availability-btn" class="btn-primary">保存</button>
-          <button id="close-modal-btn" class="btn-secondary">キャンセル</button>
+          <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
         </div>
       </div>
     </dialog>
@@ -161,7 +163,7 @@
           </div>
           <div class="modal-actions" style="margin-top: 4px;">
             <button type="submit" class="btn-primary">追加</button>
-            <button type="button" id="close-external-passed-modal" class="btn-secondary">閉じる</button>
+            <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
           </div>
         </form>
       </div>
@@ -174,7 +176,7 @@
         <p class="u-muted" style="font-size: 0.85rem;">通過・GM経験のあるシナリオから選べます。未経験のものは <a href="../scenarios/index.html">シナリオ一覧</a> の詳細から登録できます。</p>
         <div id="gmable-modal-candidates" style="max-height: 320px; overflow-y: auto; margin: 12px 0;"></div>
         <div class="modal-actions">
-          <button type="button" id="close-gmable-register-modal" class="btn-secondary">閉じる</button>
+          <button type="button" data-close-modal class="btn-secondary">閉じる</button>
         </div>
       </div>
     </dialog>

@@ -307,9 +307,6 @@ function registerSessionDetailEvents() {
   // まず main を実行
   main();
 
-  document.getElementById("btn-cancel-complete")?.addEventListener("click", () => {
-    document.getElementById("complete-run-modal")?.close();
-  });
   document.getElementById("complete-run-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!currentRunData?.id) return;
@@ -369,17 +366,6 @@ function registerSessionDetailEvents() {
       form.status.value = btn.dataset.status;
       modal?.showModal();
     }
-
-    // モーダルの外側をクリックしたら閉じる（おまけの親切機能）
-    const modal = document.getElementById('edit-session-modal');
-    if (e.target === modal) {
-      modal.close();
-    }
-  });
-
-  // キャンセルボタンで閉じる
-  document.getElementById('btn-close-edit')?.addEventListener('click', () => {
-    document.getElementById('edit-session-modal')?.close();
   });
 
   // 卓編集モーダルを開く
@@ -435,19 +421,6 @@ function registerSessionDetailEvents() {
       renderEditLists();
 
       modal?.showModal();
-    }
-
-    // モーダルの外側をクリックしたら閉じる（おまけの親切機能）
-    const modal = document.getElementById('edit-run-modal');
-    if (e.target === modal) {
-      modal.close();
-    }
-  });
-
-  // キャンセルボタン
-  document.addEventListener('click', (e) => {
-    if (e.target.id === 'btn-close-run-edit') {
-        document.getElementById('edit-run-modal')?.close();
     }
   });
 

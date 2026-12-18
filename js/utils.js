@@ -773,6 +773,17 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     });
   }
 
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    domReady(() => {
+      document.addEventListener("click", (event) => {
+        const trigger = event.target.closest("[data-close-modal]");
+        if (!trigger) return;
+        const dialog = trigger.closest("dialog");
+        if (dialog && typeof dialog.close === "function") dialog.close();
+      });
+    });
+  }
+
   /**
    * 認証初期化と共通ナビゲーションの描画
    */

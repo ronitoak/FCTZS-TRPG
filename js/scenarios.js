@@ -145,7 +145,7 @@ function renderScenarios(scenarios) {
       ${Utils.getTrendTagsHtml(s)}
       <div class="scenarios-meta">
         ${system ? `<div>System: ${system}</div>` : ""}
-        <div>Players: ${minPlayers}〜${maxPlayers}人</div>
+        <div>Players: ${minPlayers === maxPlayers ? `${minPlayers}人` : `${minPlayers}〜${maxPlayers}人`}</div>
         <div>Time: ${playTimeStr}</div>
         <div>Runs: ${runsCount}</div>
       </div>

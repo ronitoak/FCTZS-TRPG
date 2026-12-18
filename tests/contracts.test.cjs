@@ -556,7 +556,7 @@ test("セッション履歴の編集は配信URLの現在値をフォームへ�
 
 test("主要画面のDOM描画先は維持される", () => {
   const contracts = {
-    "index.html": ["guest-dashboard", "member-dashboard", "home-calendar-grid", "my-style-matches", "site-menu", "top-comments-root", "top-impressions-root"],
+    "index.html": ["guest-dashboard", "member-dashboard", "home-calendar-grid", "my-style-matches", "top-comments-root", "top-impressions-root"],
     "character/detail.html": ["character-detail", "comments-root"],
     "scenarios/detail.html": ["scenario-detail", "comments-root"],
     "sessions/detail.html": ["session-detail", "comments-root"],

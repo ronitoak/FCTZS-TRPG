@@ -806,6 +806,42 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     return session;
   }
 
+  let headerMoreMenuListenersBound = false;
+
+  function closeHeaderMoreMenu() {
+    const menu = document.getElementById("nav-more-menu");
+    const btn = document.getElementById("nav-more-btn");
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+
+  function ensureHeaderMoreMenuListeners() {
+    if (headerMoreMenuListenersBound) return;
+    headerMoreMenuListenersBound = true;
+    document.addEventListener("click", (e) => {
+      const wrap = document.getElementById("nav-more-wrap");
+      if (!wrap || wrap.contains(e.target)) return;
+      closeHeaderMoreMenu();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeHeaderMoreMenu();
+    });
+  }
+
+  function wireHeaderMoreMenu() {
+    ensureHeaderMoreMenuListeners();
+    const btn = document.getElementById("nav-more-btn");
+    const menu = document.getElementById("nav-more-menu");
+    if (!btn || !menu) return;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      menu.hidden = !willOpen;
+      btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    };
+  }
+
   /**
    * ヘッダーの描画（認証状態を反映）
    */
@@ -813,43 +849,63 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     const nav = document.getElementById(targetId);
     if (!nav) return;
 
-    const links = [
-      { href: 'index.html', label: 'Home' },
-      { href: 'character/index.html', label: 'Characters' },
-      { href: 'sessions/index.html', label: 'Sessions' },
-      { href: 'scenarios/index.html', label: 'Scenarios' },
-      { href: 'recruit/index.html', label: 'Recruit' },
-      { href: 'schedule/index.html', label: 'Schedule' },
-      { href: 'bbs/index.html', label: 'なりチャ' },
-      { href: 'feedback/index.html', label: 'Feedback' }
+    closeHeaderMoreMenu();
+
+    const mainLinks = [
+      { href: "index.html", label: "Home" },
+      { href: "character/index.html", label: "Characters" },
+      { href: "sessions/index.html", label: "Sessions" },
+      { href: "scenarios/index.html", label: "Scenarios" },
+      { href: "recruit/index.html", label: "Recruit" },
+      { href: "schedule/index.html", label: "Schedule" },
     ];
 
-    const currentPath = window.location.pathname;
-    let html = links.map(link =>
-      `<a href="${relativePath}${link.href}">${link.label}</a>`
-    ).join(' | ');
+    const moreLinks = [
+      { href: "bbs/index.html", label: "なりチャ" },
+      { href: "feedback/index.html", label: "Feedback" },
+      { href: "player/index.html", label: "Players" },
+      { href: "impressions/index.html", label: "Impressions" },
+      { href: "tools/index.html", label: "Tools" },
+      { href: "docs.html", label: "使い方" },
+    ];
 
-    // ログイン・ユーザー情報の出し分け
+    const linksHtml = mainLinks.map(link =>
+      `<a href="${relativePath}${link.href}">${link.label}</a>`
+    ).join(" | ");
+
+    const moreItemsHtml = moreLinks.map(link =>
+      `<a role="menuitem" href="${relativePath}${link.href}">${link.label}</a>`
+    ).join("");
+
+    let authHtml;
     if (session) {
       const user = session.user.user_metadata;
       const avatar = user.avatar_url || "";
       const name = user.full_name || user.name || "User";
 
-      html += ` <span class="user-nav-info" style="display: inline-flex; align-items: center; gap: 8px; margin-left: auto;">
-        <img src="${escapeHtml(avatar)}" class="nav-avatar" title="${escapeHtml(name)}" style="margin: 0;">
+      authHtml = `<span class="top-nav-auth user-nav-info">
+        <img src="${escapeHtml(avatar)}" class="nav-avatar" title="${escapeHtml(name)}">
         <button id="logout-btn" class="btn-small btn-secondary" style="font-size: 12px; padding: 4px 10px;">Logout</button>
       </span>`;
     } else {
-      html += ` <button id="login-btn" class="btn-small btn-primary" style="margin-left: auto; font-size: 12px; padding: 6px 12px; border-radius: 20px;">Discord Login</button>`;
+      authHtml = `<span class="top-nav-auth"><button id="login-btn" class="btn-small btn-primary" style="font-size: 12px; padding: 6px 12px; border-radius: 20px;">Discord Login</button></span>`;
     }
 
-    nav.innerHTML = html;
+    nav.innerHTML = `<div class="top-nav-row">
+      <span class="top-nav-links">${linksHtml}</span>
+      <div class="nav-more-wrap" id="nav-more-wrap">
+        <button type="button" id="nav-more-btn" class="nav-more-btn" aria-haspopup="true" aria-expanded="false" aria-controls="nav-more-menu" aria-label="メニュー">☰</button>
+        <div id="nav-more-menu" class="nav-more-menu" role="menu" hidden>${moreItemsHtml}</div>
+      </div>
+      ${authHtml}
+    </div>`;
 
-    // イベントリスナーの登録
-    const loginBtn = document.getElementById('login-btn');
+    wireHeaderMoreMenu();
+
+    const loginBtn = document.getElementById("login-btn");
     if (loginBtn) loginBtn.onclick = loginWithDiscord;
 
-    const logoutBtn = document.getElementById('logout-btn');
+    const logoutBtn = document.getElementById("logout-btn");
     if (logoutBtn) logoutBtn.onclick = logout;
   }
 

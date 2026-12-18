@@ -1,6 +1,6 @@
 # セキュリティ確認チェックリスト
 
-最終更新: 2026-12-07  
+最終更新: 2026-12-18  
 コード側の境界（JWT実検証・所有者フィールド上書き・予定同期のWorker化・R2制限・セッションルーム参加者判定）とあわせて、Dashboard で DB 実効を確認する。
 
 ## 1. 寛容ポリシーが残っていないこと
@@ -47,29 +47,27 @@ ORDER BY table_name, grantee, privilege_type;
 
 ## 3. 4経路スモーク（手動）
 
-Worker 経由でも、最終防衛線は Supabase RLS です。各経路で同じ対象行を試し、結果を記録する。
+旧中核 14 テーブルは案A適用後、PostgREST では `authenticated` に `FOR ALL`（読み書きとも行制限なし）が付いています。**実効的な認可は Worker** が担い、RLS は二層目（anon の書込拒否・セッションルーム系など）です。本人／他人の書込み可否は **Worker API 経路** で確認し、結果を記録する。PostgREST 直 PATCH で他人行が更新できても案Aの既知リスクであり、合格判定の主眼は Worker 側とする。
 
 | 経路 | 確認内容 | 合格条件 |
 |------|----------|----------|
-| anon（Bearerなし / anon keyのみ） | `GET /api/players` 等のSELECT、`POST /api/comments` 等の書込み | SELECTは可、書込みは Worker 401 または PostgREST 拒否 |
-| 本人JWT | 自分の `characters` / `player_profiles` / `player_availability` を PATCH | 成功する |
-| 他人JWT | 他人の `characters?id=eq.<victim>` を PATCH / DELETE | 0件更新または 401/403 |
+| anon（Bearerなし） | `GET /api/players` 等の公開読取、`POST /api/comments` 等の書込み | 公開 GET は可。書込みは Worker **401** |
+| 本人JWT（Worker） | 自分のリソースを Worker 経由で PATCH（例: キャラ・プロフィール・予定） | 成功する |
+| 他人JWT（Worker） | 他人のリソースを Worker 経由で PATCH / DELETE | 0件更新または **401/403** |
 | Service Role | Discord Interaction・Cron・`/api/player_availability/session_block` | 内部処理のみ成功。通常ブラウザ経路からは呼べないこと |
 
-### 3.1 本人 / 他人 PATCH の例（Dashboard または curl）
+### 3.1 本人 / 他人 PATCH の例（Worker curl）
 
 ```bash
-# 本人: 自分のキャラだけ更新できること
-curl -X PATCH "$SUPABASE_URL/rest/v1/characters?id=eq.<own_character_id>" \
-  -H "apikey: $SUPABASE_ANON_KEY" \
+# 本人: 自分のキャラだけ更新できること（Worker 経由）
+curl -X PATCH "$WORKER_URL/api/characters?id=eq.<own_character_id>" \
   -H "Authorization: Bearer $OWN_USER_JWT" \
   -H "Content-Type: application/json" \
   -H "Prefer: return=representation" \
   -d '{"memo":"self-ok"}'
 
-# 他人: 更新件数が0、またはエラーになること
-curl -X PATCH "$SUPABASE_URL/rest/v1/characters?id=eq.<victim_character_id>" \
-  -H "apikey: $SUPABASE_ANON_KEY" \
+# 他人: 更新されないこと、または 401/403 になること
+curl -X PATCH "$WORKER_URL/api/characters?id=eq.<victim_character_id>" \
   -H "Authorization: Bearer $OTHER_USER_JWT" \
   -H "Content-Type: application/json" \
   -H "Prefer: return=representation" \

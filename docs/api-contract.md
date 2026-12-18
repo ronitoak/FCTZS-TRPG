@@ -10,9 +10,9 @@
 |------|------|
 | Base URL | `https://fctzs-trpg.daruji.workers.dev`（`FCTZS_API_BASE` で変更可） |
 | 形式 | JSON |
-| CORS | `Access-Control-Allow-Origin: *`。許可ヘッダに `Authorization` / `Content-Type` / `X-Discord-Provider-Token` |
-| GET | 認証任意（付けると利用者 JWT が PostgREST へ転送される）。`GET /api/me` は例外で Bearer 必須 |
-| POST / PATCH / DELETE | 原則として**有効な Bearer JWT 必須**（Auth API で実検証） |
+| CORS | `Access-Control-Allow-Origin: *`。許可ヘッダに `Authorization` / `Content-Type` / `X-Discord-Provider-Token` / `X-Feedback-Admin-Token` |
+| GET | 原則認証任意（付けると利用者 JWT が PostgREST へ転送される）。**Bearer 必須**（名簿連携が要るものは **403**）: `GET /api/me`、`GET /api/session-rooms` 系（例: `/api/session-rooms`、`/api/session-rooms/documents`）、`GET /api/vote/me` |
+| POST / PATCH / DELETE | 原則**有効な Bearer JWT 必須**（Auth API で実検証）。例外: `/api/interactions`（Ed25519）、`PATCH /api/player_profiles/external_passed`（認証不要）、`/api/feedback/admin`（`X-Feedback-Admin-Token`、Bearer 不要） |
 | Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要。スラッシュコマンド `/session` は名簿連携済みの卓GM・参加PLだけが開催回を追加し、卓詳細と同じくその日の昼と夜を × にする。終了済み卓は候補に出さない。結果はチャンネルに表示する |
 | 卓チャンネル | `POST /api/runs` の `create_discord_channel: true`、または `POST /api/runs/discord-channel`。完結時の閲覧専用・削除は `POST /api/runs/discord-channel/access`。サーバー ID は Secret `DISCORD_GUILD_ID`。チャンネル ID は `runs.discord_channel_id` |
 
@@ -91,7 +91,6 @@ SQL: [`sql/feedback-reports-2026-12.sql.md`](./sql/feedback-reports-2026-12.sql.
 | 連投 | 同一 `player_id` の直近 10 分以内が 3 件以上なら **429** |
 | 成功 | **201** `{ "ok": true, "id": number }` |
 | テーブル未作成等 | **503** `{ "error": "現在、バグ報告・要望の受付を一時停止しています。…" }`（他 API へ波及しない） |
-| 副作用 | 保存成功後、既存 `DISCORD_WEBHOOK_URL`（テスト時 `DISCORD_USE_TEST_WEBHOOK`）へ Webhook 通知。`allowed_mentions: { parse: [] }`。通知失敗でも **201** |
 
 ### 管理 API（共有シークレット）
 

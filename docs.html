@@ -49,7 +49,7 @@
         </div>
         <p>本システムは FCTZS ボドゲ部 Discord サーバーと連携しています。</p>
         <div class="note">
-          上部ナビの常時表示は Home / Characters / Sessions / Scenarios / Recruit / Schedule / なりチャ です。Players・Impressions・Tools・使い方はホームの「その他」メニューから開けます。
+          上部ナビの常時表示は Home / Characters / Sessions / Scenarios / Recruit / Schedule / なりチャ です。Feedback・Players・Impressions・Tools・使い方は、全ページ共通ナビの「その他」ドロップダウンから開けます。
         </div>
         <ul>
           <li><strong>通知:</strong> 募集の作成・満員時、セッション当日のリマインドなどが Discord に届きます。</li>
@@ -82,7 +82,7 @@
         <ul>
           <li><strong>未ログイン:</strong> 部の直近予定・進行中セッションの概要と、Discord ログインへの誘導。</li>
           <li><strong>ログイン済み・未連携:</strong> 上記バナーで名簿と連携。</li>
-          <li><strong>ログイン済み・連携済:</strong> 左に「自分の次回予定」「自分の募集」、右に予定カレンダー。下段に部全体の直近予定と進行中セッション。タイトル下の「その他」から Players / Impressions / Tools / 使い方へ移動できます。</li>
+          <li><strong>ログイン済み・連携済:</strong> 左に「自分の次回予定」「自分の募集」、右に予定カレンダー。下段に部全体の直近予定と進行中セッション。</li>
         </ul>
         <div class="note">
           予定カレンダーで赤く表示された日は予定未入力です。日付を選ぶと昼／夜をまとめて入力できます。
@@ -201,20 +201,24 @@
         <h2>10. コメント・感想・なりきりチャット</h2>
         <ul>
           <li><strong>コメント:</strong> 各詳細画面や HOME の新着コメントで気軽なやり取りができます（公開）。</li>
-          <li><strong>感想:</strong> ホーム「その他」の Impressions、および卓詳細・シナリオ詳細の「感想」欄。一覧・投稿・シナリオ／投稿者フィルタがあります。<strong>通過済みの人</strong>（その卓の参加者、同シナリオの別卓参加、キャラ通過履歴、部活外登録）が他の人の感想を読めます。シナリオ詳細／感想ページでは卓なし（部活外など）でも投稿できます。ネタバレは既定で隠します。Discord ログインと名簿連携が必要です。</li>
+          <li><strong>感想:</strong> ナビ「その他」の Impressions、および卓詳細・シナリオ詳細の「感想」欄。一覧・シナリオ／投稿者フィルタがあります。<strong>閲覧は公開</strong>です（ネタバレ指定は既定で隠します）。<strong>投稿</strong>はシナリオ詳細／感想ページから。卓なし（部活外など）でも投稿できます。投稿には Discord ログインと名簿連携が必要です。</li>
+          <li><strong>Feedback（バグ報告・要望）:</strong> ナビ「その他」の Feedback から。不具合や改善案を送れます。Discord ログインと名簿連携が必要です。対応状況の個別返信はありません。</li>
+          <li><strong>年末人気投票:</strong> 案内時は <a href="./vote/index.html">vote/index.html</a> から。キャラクターとシナリオをそれぞれ3つまで選び、好きなセリフを投稿できます（案内上の投票期間は 12/1 12:00〜12/31 12:00 日本時間）。投票・セリフ投稿には Discord ログインが必要です。</li>
           <li><strong>なりきりチャット:</strong> 自分のキャラクター名義で掲示板に投稿できます（他人のキャラでは投稿不可）。</li>
         </ul>
       </section>
 
       <section id="tools">
         <h2>11. 便利ツール（Tools）</h2>
-        <p>ホーム「その他」の <a href="./tools/index.html">Tools</a> から開けます。PDF やログ、ZIP などはブラウザ内だけで処理します。</p>
+        <p>ナビ「その他」の <a href="./tools/index.html">Tools</a> から開けます。PDF やログ、ZIP などはブラウザ内だけで処理します（一覧は Tools ハブが正本。全7件）。</p>
         <ul>
           <li><strong>NPCコマ作成:</strong> 名前・ステータス・パラメータ・コマンドから、ココフォリアへ貼る JSON を作ります。</li>
           <li><strong>オリジナル表:</strong> 表タイトルと項目から <code>/roll-table</code> テキストを作ります。</li>
           <li><strong>ココフォリアログ抽出:</strong> ログ HTML を読み込み、判定結果や最終 SAN を絞り込み／コピーします。</li>
           <li><strong>ココフォリア部屋zip作成:</strong> シーン・ノート・キャラを流し込んだ部屋 ZIP を作成します。シーンの背景は前景と同じ／なし／別画像から選べます（試作・自己責任）。</li>
           <li><strong>セッションボード:</strong> PDF・複数キャラの能力値／技能・メモを 1 画面に並べます。リロードで消えるので、続きは JSON 書き出しを使います。JSON に PDF 本体は入りません。</li>
+          <li><strong>マップ作成:</strong> 方眼紙に壁・家具・テキストを置いてマップ画像（PNG）を作ります。処理は端末内です。</li>
+          <li><strong>セッションルーム:</strong> サイト内でセッションを行う部屋です。GM・参加 PL のみ。入口は卓詳細の「部屋を開く」です。</li>
         </ul>
         <div class="note">
           各ツールの手順は Tools 一覧の「説明書まとめ」と <a href="./tools/guide.html">Tools 説明書</a> にあります。セッションボードのキャラ参照は Discord ログインと名簿連携を推奨します。

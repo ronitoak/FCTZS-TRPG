@@ -57,14 +57,14 @@ GM可能シナリオ: 自分がGMできるシナリオを登録。他プレイ�
 環境: Supabase (PostgreSQL)
 役割:
   プレイヤー情報、キャラクター、シナリオ、予定などの全データ保存。
-  RLS により書込は所有者単位。詳細スキーマは docs/DB_info.txt / DB-overview.md。
+  旧中核14テーブルは RLS 案A（anon SELECT・authenticated 全操作可）。実効的な認可は Worker。詳細は docs/DB-overview.md §9。
 認証: Discord OAuth。players.user_id（Auth UUID）と players.discord_id（snowflake）を分離して解決。
 
 4. 開発時の共通ルール（コーディング規約）
 API通信の正規化: フロントエンドからは Utils.apiGet(), Utils.apiPost() などを経由して通信します。バックエンド（Worker）内では、Supabaseとの通信は共通ラッパー sbFetch() / sbServiceFetch() を通します。
 
 権限管理（RLSの考慮）:
-通常の読み取り・本人書込は利用者JWT。Discord Bot・Cron・代理作成など RLS を跨ぐ処理は Service Role（sbServiceFetch）を使い、呼び出し元の本人検証を Worker 側で行う。
+ブラウザは Worker `/api/*` 経由で読み書きし、Worker が所有者解決・参加判定を行う。旧中核14テーブルの PostgREST 直叩きは案Aのため authenticated では行制限が緩い。Discord Bot・Cron・代理作成・セッションルーム書込などは Service Role（sbServiceFetch）を使い、呼び出し元の本人検証を Worker 側で行う。
 
 UIのシンプル化:
 リッチな表示が必要な場合（モーダルやツールチップなど）は、外部ライブラリに頼りすぎず、軽量なCSSとJSでコンパクトに実装することを推奨しています。

@@ -119,8 +119,6 @@ function renderScenarios(scenarios) {
     const maxPlayers = s.max_players ?? 4;
     // プレイ時間
     const playTimeStr = s.play_time_minutes ? `${s.play_time_minutes}分 (約${Math.round(s.play_time_minutes / 60 * 10) / 10}時間)` : "未設定";
-    // ロスト率
-    const lostRateLabel = s.lost_rate === 'high' ? '高' : (s.lost_rate === 'mid' ? '中' : '低');
 
     const card = document.createElement("article");
     card.className = "scenarios-card";
@@ -149,7 +147,6 @@ function renderScenarios(scenarios) {
         ${system ? `<div>System: ${system}</div>` : ""}
         <div>Players: ${minPlayers}〜${maxPlayers}人</div>
         <div>Time: ${playTimeStr}</div>
-        <div>Lost: ${lostRateLabel}</div>
         <div>Runs: ${runsCount}</div>
       </div>
     `;
@@ -167,10 +164,6 @@ function applyFilters() {
 
   const targetPlayers = targetPlayersVal ? parseInt(targetPlayersVal, 10) : null;
   const maxPlayTime = playTimeVal ? parseInt(playTimeVal, 10) : null;
-
-  // ロスト率（複数選択チェックボックス）
-  const lostRateCheckboxes = document.querySelectorAll('input[name="filter-lost-rate"]:checked');
-  const selectedLostRates = Array.from(lostRateCheckboxes).map(cb => cb.value);
 
   // トレンド（複数選択チェックボックス）
   const trendCheckboxes = document.querySelectorAll('input[name="filter-trend"]:checked');
@@ -208,15 +201,7 @@ function applyFilters() {
       }
     }
 
-    // 5. ロスト率フィルタ (選択されているロスト率のいずれかと一致。チェックなしなら全て表示)
-    if (selectedLostRates.length > 0) {
-      const sLost = s.lost_rate || 'low';
-      if (!selectedLostRates.includes(sLost)) {
-        return false;
-      }
-    }
-
-    // 6. プレイスタイル傾向 (いずれかを含むOR検索、チェックなしなら全て表示)
+    // 5. プレイスタイル傾向 (いずれかを含むOR検索、チェックなしなら全て表示)
     if (selectedTrends.length > 0) {
       const trendsOfScenario = [];
       if (s.trend_story_chaos) trendsOfScenario.push(s.trend_story_chaos);
@@ -279,9 +264,6 @@ async function main() {
     if (filterPlayTime) filterPlayTime.addEventListener("change", applyFilters);
 
     // チェックボックス群のイベントリスナー設定
-    document.querySelectorAll('input[name="filter-lost-rate"]').forEach(cb => {
-      cb.addEventListener("change", applyFilters);
-    });
     document.querySelectorAll('input[name="filter-trend"]').forEach(cb => {
       cb.addEventListener("change", applyFilters);
     });

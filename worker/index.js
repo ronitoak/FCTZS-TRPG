@@ -151,19 +151,11 @@ const PATCH_ALLOWED_RESOURCES = Object.freeze([
   SUPABASE_TABLES.sessions,
   SUPABASE_TABLES.characters,
   SUPABASE_TABLES.scenarios,
-  SUPABASE_TABLES.characterAttributes,
-  SUPABASE_TABLES.characterStatusParams,
-  SUPABASE_TABLES.characterSkills,
   SUPABASE_TABLES.recruitments,
-  SUPABASE_TABLES.recruitmentApplicants,
   SUPABASE_TABLES.playerProfiles
 ]);
 
 const DELETE_ALLOWED_RESOURCES = Object.freeze([
-  SUPABASE_TABLES.runs,
-  SUPABASE_TABLES.sessions,
-  SUPABASE_TABLES.characters,
-  SUPABASE_TABLES.scenarios,
   SUPABASE_TABLES.characterAttributes,
   SUPABASE_TABLES.characterStatusParams,
   SUPABASE_TABLES.characterSkills,
@@ -173,7 +165,6 @@ const DELETE_ALLOWED_RESOURCES = Object.freeze([
 
 const UPSERT_ENDPOINTS = Object.freeze({
   "/api/character_skills": `/rest/v1/${SUPABASE_TABLES.characterSkills}`,
-  "/api/character_scenarios": `/rest/v1/${SUPABASE_TABLES.characterScenarios}`,
   "/api/character_attributes": `/rest/v1/${SUPABASE_TABLES.characterAttributes}`,
   "/api/character_status_params": `/rest/v1/${SUPABASE_TABLES.characterStatusParams}`,
   "/api/player_availability": `/rest/v1/${SUPABASE_TABLES.playerAvailability}`

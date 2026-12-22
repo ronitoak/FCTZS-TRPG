@@ -79,7 +79,7 @@ export async function buildPublicSnapshotPayload(deps, excludedScenarioIds) {
   ]);
 
   const runs = asRows(
-    await deps.fetchPage(`/${TABLES.runs}?select=id,title,scenario_id,status,created_at,updated_at&status=eq.done&order=updated_at.desc`)
+    await deps.fetchPage(`/${TABLES.runs}?select=id,title,scenario_id,status,updated_at&status=eq.done&order=updated_at.desc`)
   );
   const runIds = runs.map((r) => String(r.id)).filter(Boolean);
   let runCharacterRows = [];

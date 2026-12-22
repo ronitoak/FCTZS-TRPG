@@ -21,7 +21,7 @@ node scripts/build-public-snapshot.mjs
 
 ### シナリオ紹介文の除外
 
-`scripts/public-snapshot-exclusions.json` に、紹介文（`description`）を公開しないシナリオ ID の JSON 配列を書きます。初期値は空配列 `[]` です。
+`scripts/public-snapshot-exclusions.json` に、紹介文（`description`）を公開しないシナリオ ID の JSON 配列を書きます。初期値は空配列 `[]` です。2026-12-22の決定により、紹介文はそのまま掲載し、除外リストは空のまま運用します。
 
 ## ローカルでの閲覧
 
@@ -39,7 +39,7 @@ npx --yes serve . -p 4173
 1. `node scripts/build-public-snapshot.mjs` で JSON を生成
 2. リポジトリの `css/style.css` を `public-snapshot/css/style.css` へコピー
 3. 各 HTML の stylesheet を `css/style.css` に変更するか、デプロイ設定で `css/` を同梱
-4. `public-snapshot/` ディレクトリを Cloudflare Pages 等へアップロード
+4. Cloudflare Pages に別プロジェクトを作り、`public-snapshot/` ディレクトリをアップロード（現行Workerとは分離する）
 
 ## テスト
 

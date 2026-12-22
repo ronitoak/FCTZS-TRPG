@@ -91,3 +91,20 @@ DROP TABLE IF EXISTS public.feedback_reports CASCADE;
 ```
 
 ロールバック後、`to_regclass('public.feedback_reports')` は NULL になり、Worker の投稿・管理 API は 503 を返します（サイト全体は継続）。
+## 2026-12-22 追加（未ログイン投稿可・権利依頼種別 / Issue #125）
+
+```sql
+ALTER TABLE public.feedback_reports
+  DROP CONSTRAINT IF EXISTS feedback_reports_kind_check;
+ALTER TABLE public.feedback_reports
+  ADD CONSTRAINT feedback_reports_kind_check
+  CHECK (kind IN ('bug', 'request', 'other', 'rights'));
+ALTER TABLE public.feedback_reports
+  ALTER COLUMN player_id DROP NOT NULL;
+ALTER TABLE public.feedback_reports
+  ADD COLUMN IF NOT EXISTS contact text CHECK (contact IS NULL OR char_length(contact) <= 200);
+ALTER TABLE public.feedback_reports
+  ADD COLUMN IF NOT EXISTS submitter_ip_hash text;
+```
+
+制約名が異なる場合は既存の kind CHECK 制約を確認して置き換える。適用順は SQL → デプロイ。

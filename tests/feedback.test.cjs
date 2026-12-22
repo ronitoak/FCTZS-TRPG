@@ -6,10 +6,11 @@ const { join } = require("node:path");
 const Feedback = require("../worker/feedback.cjs");
 const workerSource = readFileSync(join(__dirname, "..", "worker", "index.js"), "utf8");
 
-test("種別は bug / request / other のみ", () => {
+test("種別は bug / request / other / rights のみ", () => {
   assert.equal(Feedback.validateFeedbackPayload({ kind: "bug", title: "a", body: "b" }).ok, true);
   assert.equal(Feedback.validateFeedbackPayload({ kind: "request", title: "a", body: "b" }).ok, true);
   assert.equal(Feedback.validateFeedbackPayload({ kind: "other", title: "a", body: "b" }).ok, true);
+  assert.equal(Feedback.validateFeedbackPayload({ kind: "rights", title: "a", body: "b" }).ok, true);
   assert.equal(Feedback.validateFeedbackPayload({ kind: "spam", title: "a", body: "b" }).ok, false);
   assert.equal(Feedback.validateFeedbackPayload({ kind: "", title: "a", body: "b" }).ok, false);
 });
@@ -82,4 +83,14 @@ test("管理一覧クエリ: 既定 status=open、limit 上限", () => {
   d.searchParams.set("limit", "999");
   const capped = Feedback.parseAdminListQuery(d.searchParams);
   assert.equal(capped.value.limit, Feedback.ADMIN_LIST_MAX_LIMIT);
+});
+test("contact は任意で最大200字", () => {
+  assert.equal(Feedback.validateFeedbackPayload({ kind: "rights", title: "a", body: "b" }).value.contact, null);
+  assert.equal(Feedback.validateFeedbackPayload({ kind: "rights", title: "a", body: "b", contact: " x@example.com " }).value.contact, "x@example.com");
+  assert.equal(Feedback.validateFeedbackPayload({ kind: "rights", title: "a", body: "b", contact: "x".repeat(201) }).ok, false);
+});
+
+test("POST /api/feedback は未ログイン投稿可（Bearer検証の例外）", () => {
+  assert.match(workerSource, /request\.method === "POST" && url\.pathname === "\/api\/feedback"/);
+  assert.doesNotMatch(workerSource, /handleFeedbackPost[\s\S]{0,200}Player mapping required/);
 });

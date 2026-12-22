@@ -61,6 +61,7 @@
     const body = String(document.getElementById("feedback-body")?.value || "").trim();
     const kindInput = document.querySelector('#feedback-form input[name="kind"]:checked');
     const kind = kindInput ? String(kindInput.value) : "";
+    const contact = String(document.getElementById("feedback-contact")?.value || "").trim();
 
     if (!kind || !title || !body) {
       setMsg("種別・タイトル・本文を入力してください", true);
@@ -74,7 +75,7 @@
     if (submitBtn) submitBtn.disabled = true;
     setMsg("送信中…");
     try {
-      const result = await Utils.apiPost("feedback", { kind, title, body });
+      const result = await Utils.apiPost("feedback", { kind, title, body, contact });
       resetForm();
       showThanks(result?.id);
       Utils.showToast("送信しました", "success");
@@ -91,7 +92,6 @@
 
   async function init() {
     Utils.initAuthAndHeader("common-nav", "../");
-    const gateEl = document.getElementById("feedback-gate");
     const mainEl = document.getElementById("feedback-main");
 
     const titleInput = document.getElementById("feedback-title");
@@ -102,22 +102,6 @@
     updateCount("feedback-body", "feedback-body-count", BODY_MAX);
 
     document.getElementById("feedback-form")?.addEventListener("submit", onSubmit);
-
-    const { session, player } = await Utils.getCurrentUserPlayerContext({ loadProfile: false });
-    if (!session) {
-      if (gateEl) {
-        gateEl.innerHTML = "<p>投稿するには右上の <strong>Discord Login</strong> からログインしてください。ログイン後、このページへ戻ってフォームから送れます。</p>";
-      }
-      return;
-    }
-    if (!player) {
-      if (gateEl) {
-        gateEl.innerHTML = "<p>名簿連携が必要です。ホームの案内から自分のプレイヤー名を連携してから、このページへ戻ってください。</p>";
-      }
-      return;
-    }
-
-    if (gateEl) gateEl.replaceChildren();
     if (mainEl) mainEl.hidden = false;
   }
 

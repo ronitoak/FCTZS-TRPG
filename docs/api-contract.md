@@ -78,7 +78,7 @@ Worker は募集・応募・予定などで `player_id` を JWT から上書き�
 
 ---
 
-## バグ報告・要望
+## バグ報告・要望・権利依頼
 
 SQL: [`sql/feedback-reports-2026-12.sql.md`](./sql/feedback-reports-2026-12.sql.md)。Web: [`feedback/index.html`](../feedback/index.html)。
 
@@ -86,9 +86,9 @@ SQL: [`sql/feedback-reports-2026-12.sql.md`](./sql/feedback-reports-2026-12.sql.
 
 | 項目 | 内容 |
 |------|------|
-| 認証 | Bearer JWT **必須**（401）。`resolveCallerPlayerId` 未解決は **403** |
-| ボディ | `{ "kind": "bug" \| "request" \| "other", "title": string, "body": string }`。`title` は trim 後 1〜100 字、`body` は trim 後 1〜4000 字。範囲外は **400**（切り詰めない）。`player_id` は受け付けない |
-| 連投 | 同一 `player_id` の直近 10 分以内が 3 件以上なら **429** |
+| 認証 | 不要（未ログイン投稿可）。名簿連携済みの認証があれば `player_id` を記録し、無ければ `player_id` は null |
+| ボディ | `{ "kind": "bug" \| "request" \| "other" \| "rights", "title": string, "body": string, "contact"?: string }`。`title` は trim 後 1〜100 字、`body` は trim 後 1〜4000 字、`contact` は任意で最大200字。範囲外は **400**（切り詰めない）。`player_id` は受け付けない |
+| 連投 | 同一 `player_id`（未ログインは送信元IPのSHA-256ハッシュ）の直近 10 分以内が 3 件以上なら **429**。IPアドレス自体は保存しない |
 | 成功 | **201** `{ "ok": true, "id": number }` |
 | テーブル未作成等 | **503** `{ "error": "現在、バグ報告・要望の受付を一時停止しています。…" }`（他 API へ波及しない） |
 
@@ -98,7 +98,7 @@ Bearer 不要。`X-Feedback-Admin-Token` を Worker の `FEEDBACK_ADMIN_TOKEN` �
 
 | Method | Path | 内容 |
 |--------|------|------|
-| GET | `/api/feedback/admin` | クエリ `status`（任意、省略時 `open` のみ）、`limit`（既定 50、最大 200）。**200** `{ "ok": true, "reports": [{ id, kind, title, body, player_id, player_name, status, created_at, updated_at }] }`（新しい順）。テーブル未作成は **503** |
+| GET | `/api/feedback/admin` | クエリ `status`（任意、省略時 `open` のみ）、`limit`（既定 50、最大 200）。**200** `{ "ok": true, "reports": [{ id, kind, title, body, player_id, player_name, contact, status, created_at, updated_at }] }`（新しい順）。テーブル未作成は **503** |
 | PATCH | `/api/feedback/admin` | `{ "id": number, "status": "open" \| "in_progress" \| "done" \| "wontfix" }`。不正 status は **400**、無い ID は **404**。成功 `{ "ok": true, "id", "status" }` |
 
 `feedback_reports` は汎用 PATCH/DELETE ホワイトリストに含めない。anon / authenticated からの直接 SELECT ポリシーはない。

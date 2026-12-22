@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>バグ報告・要望 | FCTZS TRPG部</title>
+  <title>バグ報告・要望・権利依頼 | FCTZS TRPG部</title>
   <link rel="icon" href="https://github.com/ronitoak/FCTZS-TRPG/blob/main/img/favicon.ico?raw=true" type="image/png">
   <link rel="stylesheet" href="../css/style.css">
 </head>
@@ -11,19 +11,17 @@
   <div class="container">
     <nav id="common-nav" class="top-nav"></nav>
     <hr />
-    <h1>バグ報告・要望</h1>
-    <p>サイトの不具合や改善のご要望をお送りください。内容は運営が確認し、対応状況は当面お知らせしません（返信機能は今後検討中です）。</p>
-    <p class="u-muted">投稿には Discord ログインと名簿連携が必要です。</p>
+    <h1>バグ報告・要望・権利依頼</h1>
+    <p>サイトの不具合、改善のご要望、権利侵害の申告・削除依頼をお送りください。ログインは不要です。内容は運営者とAIアシスタントが確認します。返信が必要な場合は連絡先を記載してください。</p>
 
-    <div id="feedback-gate" class="vote-gate"></div>
-
-    <div id="feedback-main" hidden>
+    <div id="feedback-main">
       <form id="feedback-form" class="form-stack">
         <fieldset class="form-group">
           <legend>種別</legend>
           <label><input type="radio" name="kind" value="bug" required checked> バグ報告</label>
           <label><input type="radio" name="kind" value="request"> 要望</label>
           <label><input type="radio" name="kind" value="other"> その他</label>
+          <label><input type="radio" name="kind" value="rights"> 権利・削除依頼</label>
         </fieldset>
         <div class="form-group">
           <label for="feedback-title">タイトル <span id="feedback-title-count" class="u-muted">0 / 100</span></label>
@@ -32,6 +30,10 @@
         <div class="form-group">
           <label for="feedback-body">本文 <span id="feedback-body-count" class="u-muted">0 / 4000</span></label>
           <textarea id="feedback-body" class="form-control" rows="8" maxlength="4000" required placeholder="再現手順や期待する動作など"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="feedback-contact">連絡先（任意）</label>
+          <input type="text" id="feedback-contact" class="form-control" maxlength="200" autocomplete="off" placeholder="返信が必要な場合のメールアドレスなど">
         </div>
         <button type="submit" id="feedback-submit" class="btn-primary">送信する</button>
         <p id="feedback-msg" class="vote-msg" aria-live="polite"></p>

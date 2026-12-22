@@ -3,7 +3,7 @@
  *
  * 環境変数: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -159,6 +159,9 @@ async function main() {
     excluded
   );
   writePublicSnapshotFiles(payload, dataDir);
+  const cssDir = join(root, "public-snapshot", "css");
+  mkdirSync(cssDir, { recursive: true });
+  copyFileSync(join(root, "css", "style.css"), join(cssDir, "style.css"));
   console.log(
     `Wrote public-snapshot/data/*.json (scenarios=${payload.scenarios.length}, characters=${payload.characters.length}, sessions=${payload.sessions.length}, impressions=${payload.impressions.length})`
   );

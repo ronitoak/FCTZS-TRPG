@@ -25,7 +25,7 @@ node scripts/build-public-snapshot.mjs
 
 ## ローカルでの閲覧
 
-リポジトリルートで静的サーバを立て、`/public-snapshot/` を開きます（`../css/style.css` を参照します）。
+リポジトリルートで静的サーバを立て、`/public-snapshot/` を開きます。CSSは生成時に `public-snapshot/css/style.css` へコピーされます。
 
 ```bash
 npx --yes serve . -p 4173
@@ -36,10 +36,9 @@ npx --yes serve . -p 4173
 
 `public-snapshot/` だけをホスティングする場合:
 
-1. `node scripts/build-public-snapshot.mjs` で JSON を生成
-2. リポジトリの `css/style.css` を `public-snapshot/css/style.css` へコピー
-3. 各 HTML の stylesheet を `css/style.css` に変更するか、デプロイ設定で `css/` を同梱
-4. Cloudflare Pages に別プロジェクトを作り、`public-snapshot/` ディレクトリをアップロード（現行Workerとは分離する）
+1. `node scripts/build-public-snapshot.mjs` で JSON を生成（`css/style.css` も `public-snapshot/css/` へコピーされる）
+2. 生成された `public-snapshot/data/*.json` を目視確認する
+3. Cloudflare の別プロジェクト `fctzs-static`（https://fctzs-static.daruji.workers.dev）へ、`public-snapshot/` の中身をアップロードする
 
 ## テスト
 

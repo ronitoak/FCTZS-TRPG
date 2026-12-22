@@ -193,6 +193,7 @@ async function main() {
             ${scenario.title ? `<div><strong>タイトル:</strong> ${Utils.escapeHtml(scenario.title)}</div>` : ""}
             ${scenario.system ? `<div><strong>システム:</strong> ${Utils.escapeHtml(Utils.systemDisplayName(scenario.system))}</div>` : ""}
             ${scenario.author ? `<div><strong>作者:</strong> ${Utils.escapeHtml(scenario.author)}</div>` : ""}
+            ${/^https?:\/\//.test(String(scenario.official_url || "")) ? `<div><strong>公式ページ:</strong> <a href="${Utils.escapeHtml(scenario.official_url)}" target="_blank" rel="noopener">${Utils.escapeHtml(scenario.official_url)}</a></div>` : ""}
             <div><strong>プレイ人数:</strong> ${(scenario.min_players ?? 1) === (scenario.max_players ?? 4) ? `${scenario.min_players ?? 1}人` : `${scenario.min_players ?? 1} 〜 ${scenario.max_players ?? 4}人`}</div>
             <div><strong>プレイ時間:</strong> ${scenario.play_time_minutes ?? 180}分 (約 ${Math.round((scenario.play_time_minutes ?? 180) / 60 * 10) / 10}時間)</div>
           </div>
@@ -359,6 +360,7 @@ async function main() {
             extraValue: scenario.system || ""
           });
           form.author.value = scenario.author || "";
+          if (form.official_url) form.official_url.value = scenario.official_url || "";
           form.description.value = scenario.description || "";
           form.notes.value = scenario.notes || "";
           form.min_players.value = scenario.min_players !== undefined ? scenario.min_players : 1;
@@ -395,6 +397,7 @@ document.getElementById('edit-scenario-form')?.addEventListener('submit', async 
         title: fd.get("title"),
         system: fd.get("system"),
         author: fd.get("author") || null,
+        official_url: fd.get("official_url") || null,
         description: fd.get("description") || null,
         notes: fd.get("notes") || null,
         trend_story_chaos: fd.get("trend_story_chaos") || null,

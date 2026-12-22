@@ -4943,6 +4943,7 @@ async function handlePost(request, env, ctx, url) {
         title: body.title,
         system: body.system,
         author: body.author,
+        official_url: /^https?:\/\//.test(String(body.official_url || "").trim()) ? String(body.official_url).trim() : null,
         description: body.description,
         notes: body.notes,
         image_url: body.image_url,

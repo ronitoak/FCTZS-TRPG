@@ -1289,6 +1289,7 @@ async function routeApiRequest(request, env, ctx, url) {
     ["POST", "PATCH", "DELETE"].includes(request.method)
     && url.pathname !== "/api/interactions"
     && !(request.method === "PATCH" && url.pathname === PUBLIC_EXTERNAL_PASSED_PATH)
+    && !(request.method === "POST" && url.pathname === "/api/feedback")
   ) {
     if (!await validateUserBearer(request, env)) {
       return jsonErr("Unauthorized", 401);
@@ -1335,7 +1336,7 @@ async function handleFeedbackAdminGet(request, env, url) {
     return jsonErr(parsedQuery.error, 400);
   }
   const { status, limit } = parsedQuery.value;
-  const listPath = `/rest/v1/${SUPABASE_TABLES.feedbackReports}?status=eq.${encodeURIComponent(status)}&select=id,kind,title,body,player_id,status,created_at,updated_at&order=created_at.desc&limit=${limit}`;
+  const listPath = `/rest/v1/${SUPABASE_TABLES.feedbackReports}?status=eq.${encodeURIComponent(status)}&select=id,kind,title,body,player_id,contact,status,created_at,updated_at&order=created_at.desc&limit=${limit}`;
   const { res, text } = await sbServiceFetch(env, listPath);
   if (!res.ok) {
     if (Feedback.isFeedbackTableMissing(res.status, text)) {
@@ -1369,6 +1370,7 @@ async function handleFeedbackAdminGet(request, env, url) {
     body: row.body,
     player_id: row.player_id,
     player_name: nameById.get(String(row.player_id)) || null,
+    contact: row.contact || null,
     status: row.status,
     created_at: row.created_at,
     updated_at: row.updated_at
@@ -1416,15 +1418,36 @@ async function handleFeedbackAdminPatch(request, env) {
   return jsonOk({ ok: true, id: updated.id, status: updated.status });
 }
 
-async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
-  if (!callerPlayerId) {
-    return jsonErr("Player mapping required", 403);
+async function hashSubmitterIp(request) {
+  const forwarded = request.headers.get("X-Forwarded-For") || "";
+  const ip = request.headers.get("CF-Connecting-IP") || forwarded.split(",")[0].trim();
+  if (!ip) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function countRecentFeedbackByIpHash(env, ipHash) {
+  const since = new Date(Date.now() - Feedback.RATE_LIMIT_WINDOW_MS).toISOString();
+  const path = `/rest/v1/${SUPABASE_TABLES.feedbackReports}?submitter_ip_hash=eq.${encodeURIComponent(ipHash)}&created_at=gte.${encodeURIComponent(since)}&select=id`;
+  const { res, text } = await sbServiceFetch(env, path);
+  if (!res.ok) {
+    return { ok: false, status: res.status, text };
   }
+  const rows = JSON.parse(text);
+  return { ok: true, count: Array.isArray(rows) ? rows.length : 0 };
+}
+
+async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
   const validated = Feedback.validateFeedbackPayload(body);
   if (!validated.ok) {
     return jsonErr(validated.error, 400);
   }
-  const recent = await countRecentFeedbackByPlayer(env, callerPlayerId);
+  const ipHash = callerPlayerId ? null : await hashSubmitterIp(request);
+  const recent = callerPlayerId
+    ? await countRecentFeedbackByPlayer(env, callerPlayerId)
+    : ipHash
+      ? await countRecentFeedbackByIpHash(env, ipHash)
+      : { ok: true, count: 0 };
   if (!recent.ok) {
     if (Feedback.isFeedbackTableMissing(recent.status, recent.text)) {
       return jsonErr(Feedback.FEEDBACK_UNAVAILABLE_MESSAGE, 503);
@@ -1434,7 +1457,7 @@ async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
   if (Feedback.isFeedbackRateLimited(recent.count)) {
     return jsonErr("Too many feedback submissions. Please wait before posting again.", 429);
   }
-  const { kind, title, body: reportBody } = validated.value;
+  const { kind, title, body: reportBody, contact } = validated.value;
   const now = new Date().toISOString();
   const { res, text } = await sbServiceFetch(
     env,
@@ -1446,7 +1469,9 @@ async function handleFeedbackPost(request, env, ctx, callerPlayerId, body) {
         kind,
         title,
         body: reportBody,
-        player_id: callerPlayerId,
+        player_id: callerPlayerId || null,
+        contact,
+        submitter_ip_hash: ipHash,
         status: "open",
         created_at: now,
         updated_at: now

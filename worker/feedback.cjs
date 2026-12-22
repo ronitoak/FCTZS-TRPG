@@ -1,6 +1,7 @@
 "use strict";
 
-const FEEDBACK_KINDS = Object.freeze(["bug", "request", "other"]);
+const FEEDBACK_KINDS = Object.freeze(["bug", "request", "other", "rights"]);
+const CONTACT_MAX = 200;
 const FEEDBACK_STATUSES = Object.freeze(["open", "in_progress", "done", "wontfix"]);
 const TITLE_MIN = 1;
 const TITLE_MAX = 100;
@@ -15,7 +16,8 @@ const FEEDBACK_UNAVAILABLE_MESSAGE = "現在、バグ報告・要望の受付を
 const KIND_LABELS = Object.freeze({
   bug: "バグ報告",
   request: "要望",
-  other: "その他"
+  other: "その他",
+  rights: "権利・削除依頼"
 });
 
 function constantTimeEqual(expected, got) {
@@ -49,7 +51,11 @@ function validateFeedbackPayload(raw) {
   if (body.length < BODY_MIN || body.length > BODY_MAX) {
     return { ok: false, error: "invalid body" };
   }
-  return { ok: true, value: { kind, title, body } };
+  const contact = raw.contact != null ? String(raw.contact).trim() : "";
+  if (contact.length > CONTACT_MAX) {
+    return { ok: false, error: "invalid contact" };
+  }
+  return { ok: true, value: { kind, title, body, contact: contact || null } };
 }
 
 function validateFeedbackStatus(statusRaw) {

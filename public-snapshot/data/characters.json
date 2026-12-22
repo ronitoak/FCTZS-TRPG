@@ -1,1 +1,1402 @@
-[]
+[
+  {
+    "id": "c-207",
+    "name": "一式 若葉",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-206",
+    "name": "物部 語",
+    "system": "CoC6",
+    "job": "作家見習い",
+    "state": "lost"
+  },
+  {
+    "id": "c-205",
+    "name": "虹野 凛澄",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-204",
+    "name": "李 済",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-203",
+    "name": "ゴブリン",
+    "system": "CoC6",
+    "job": "怪盗",
+    "state": "survived"
+  },
+  {
+    "id": "c-202",
+    "name": "ブレイド",
+    "system": "CoC6",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-201",
+    "name": "マジック",
+    "system": "CoC6",
+    "job": "プロチェスプレーヤー",
+    "state": "survived"
+  },
+  {
+    "id": "c-200",
+    "name": "ストーム",
+    "system": "CoC6",
+    "job": "怪盗",
+    "state": "survived"
+  },
+  {
+    "id": "c-199",
+    "name": "屯 陳漢",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-198",
+    "name": "不忘 カスカ",
+    "system": "CoC6",
+    "job": "写真家",
+    "state": "survived"
+  },
+  {
+    "id": "c-197",
+    "name": "星見 輝子",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-196",
+    "name": "荒上 柳薙",
+    "system": "CoC6",
+    "job": "警備員",
+    "state": "survived"
+  },
+  {
+    "id": "c-194",
+    "name": "佐々良紗良 桃香",
+    "system": "CoC6",
+    "job": "医者",
+    "state": "survived"
+  },
+  {
+    "id": "c-193",
+    "name": "瀬笈 葉",
+    "system": "CoC6",
+    "job": "植物学者",
+    "state": "survived"
+  },
+  {
+    "id": "c-192",
+    "name": "青 三",
+    "system": "CoC6",
+    "job": "達人",
+    "state": "survived"
+  },
+  {
+    "id": "c-191",
+    "name": "画部 海龍",
+    "system": "CoC6",
+    "job": "無職",
+    "state": "survived"
+  },
+  {
+    "id": "c-190",
+    "name": "薬 梅志",
+    "system": "CoC7",
+    "job": "薬剤師",
+    "state": "survived"
+  },
+  {
+    "id": "c-189",
+    "name": "魔術 技士郎",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-188",
+    "name": "ファン・ヴァン・イャン ",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-187",
+    "name": "四壁 徒",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-186",
+    "name": "平野 人生",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "lost"
+  },
+  {
+    "id": "c-185",
+    "name": "荒瀬 直",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-184",
+    "name": "本間仁　パシオ",
+    "system": "CoC6",
+    "job": "大工",
+    "state": "survived"
+  },
+  {
+    "id": "c-183",
+    "name": "図南 火",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-182",
+    "name": "漂流　流自化",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-181",
+    "name": "白雪 光",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-180",
+    "name": "流石 星花",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-179",
+    "name": "マーシャル・ウィステリア",
+    "system": "CoC6",
+    "job": "プロレスラー",
+    "state": "lost"
+  },
+  {
+    "id": "c-178",
+    "name": "シルベ・スタスタローン",
+    "system": "CoC6",
+    "job": "コンビニ店員(元軍人)",
+    "state": "lost"
+  },
+  {
+    "id": "c-177",
+    "name": "テム・クルーズ",
+    "system": "CoC6",
+    "job": "ピザ屋",
+    "state": "lost"
+  },
+  {
+    "id": "c-176",
+    "name": "エドワード・ハートリー",
+    "system": "CoC6",
+    "job": "記者",
+    "state": "lost"
+  },
+  {
+    "id": "c-175",
+    "name": "甘野 刻",
+    "system": "CoC6",
+    "job": "HO「秋」",
+    "state": "survived"
+  },
+  {
+    "id": "c-174",
+    "name": "金城 尊",
+    "system": "CoC6",
+    "job": "探偵",
+    "state": "survived"
+  },
+  {
+    "id": "c-173",
+    "name": "有本 敏郎",
+    "system": "CoC6",
+    "job": "探偵助手",
+    "state": "survived"
+  },
+  {
+    "id": "c-172",
+    "name": "氷柱 玻璃",
+    "system": "CoC6",
+    "job": "HO「冬」",
+    "state": "survived"
+  },
+  {
+    "id": "c-171",
+    "name": "アル・D・バラン",
+    "system": "CoC6",
+    "job": "HO「夏」",
+    "state": "survived"
+  },
+  {
+    "id": "c-170",
+    "name": "朽城 桃哉",
+    "system": "CoC6",
+    "job": "HO「春」",
+    "state": "survived"
+  },
+  {
+    "id": "c-169",
+    "name": "頑固 一徹",
+    "system": "CoC6",
+    "job": "遊園地職員（機関士）",
+    "state": "survived"
+  },
+  {
+    "id": "c-168",
+    "name": "紫柴田 しばこ",
+    "system": "CoC6",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-167",
+    "name": "旗 折枝",
+    "system": "CoC6",
+    "job": "安全衛生推進",
+    "state": "survived"
+  },
+  {
+    "id": "c-166",
+    "name": "マフル",
+    "system": "CoC6",
+    "job": "旅人",
+    "state": "lost"
+  },
+  {
+    "id": "c-165",
+    "name": "七星 空",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-164",
+    "name": "一ノ瀬 陸",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-163",
+    "name": "浅葱 柊夜",
+    "system": "CoC6",
+    "job": "少年",
+    "state": "survived"
+  },
+  {
+    "id": "c-162",
+    "name": "レオン・スターリング",
+    "system": "CoC6",
+    "job": "管理者",
+    "state": "survived"
+  },
+  {
+    "id": "c-161",
+    "name": "イングリッド・ヴァルグ",
+    "system": "CoC6",
+    "job": "暗殺者",
+    "state": "survived"
+  },
+  {
+    "id": "c-160",
+    "name": "轟 猛",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-159",
+    "name": "ヴェルサ",
+    "system": "CoC6",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-158",
+    "name": "影山 誠一",
+    "system": "エモクロアTRPG",
+    "job": "カメラマン",
+    "state": "survived"
+  },
+  {
+    "id": "c-157",
+    "name": "神代 理人",
+    "system": "エモクロアTRPG",
+    "job": "大学院生",
+    "state": "survived"
+  },
+  {
+    "id": "c-156",
+    "name": "有栖川 海月",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-155",
+    "name": "風間 芽衣",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-154",
+    "name": "寿 琥珀",
+    "system": "CoC7",
+    "job": "マッドサイエンティスト",
+    "state": "survived"
+  },
+  {
+    "id": "c-153",
+    "name": "波和在 啓",
+    "system": "CoC7",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-152",
+    "name": "鎌屋敷 ドライブの介",
+    "system": "CoC6",
+    "job": "店番",
+    "state": "survived"
+  },
+  {
+    "id": "c-151",
+    "name": "儖峰 徒入",
+    "system": "CoC6",
+    "job": "探偵",
+    "state": "survived"
+  },
+  {
+    "id": "c-150",
+    "name": "武隈 総一郎",
+    "system": "エモクロアTRPG",
+    "job": "執事",
+    "state": "survived"
+  },
+  {
+    "id": "c-149",
+    "name": "壁山　薄過太郎",
+    "system": "CoC6",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-148",
+    "name": "丸鋸 圭介",
+    "system": "CoC6",
+    "job": "探偵",
+    "state": "survived"
+  },
+  {
+    "id": "c-147",
+    "name": "上辺 ヴァイナー",
+    "system": "CoC6",
+    "job": "探偵",
+    "state": "survived"
+  },
+  {
+    "id": "c-146",
+    "name": "影紬",
+    "system": "CoC6",
+    "job": "HO「冬」",
+    "state": "survived"
+  },
+  {
+    "id": "c-145",
+    "name": "化野 斎",
+    "system": "CoC6",
+    "job": "HO「秋」",
+    "state": "survived"
+  },
+  {
+    "id": "c-144",
+    "name": "西 善次",
+    "system": "CoC6",
+    "job": "HO「夏」",
+    "state": "survived"
+  },
+  {
+    "id": "c-143",
+    "name": "多々良",
+    "system": "CoC6",
+    "job": "HO「春」",
+    "state": "lost"
+  },
+  {
+    "id": "c-142",
+    "name": "日遊　弾雅",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-141",
+    "name": "鬼龍　萌花",
+    "system": "CoC6",
+    "job": "若頭",
+    "state": "survived"
+  },
+  {
+    "id": "c-140",
+    "name": "サメンコ",
+    "system": "CoC7",
+    "job": "エンターテイナー",
+    "state": "survived"
+  },
+  {
+    "id": "c-138",
+    "name": "木下 ゆかり",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-137",
+    "name": "馬頭火 大砲",
+    "system": "CoC6",
+    "job": "配信者",
+    "state": "survived"
+  },
+  {
+    "id": "c-136",
+    "name": "背負 全",
+    "system": "CoC6",
+    "job": "柔道家",
+    "state": "survived"
+  },
+  {
+    "id": "c-135",
+    "name": "苗木 誠",
+    "system": "CoC6",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-134",
+    "name": "奥村 カイ",
+    "system": "CoC6",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-133",
+    "name": "夕凪 五音",
+    "system": "CoC6",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-132",
+    "name": "紙谷 透",
+    "system": "CoC6",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-131",
+    "name": "下村 幸人",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-130",
+    "name": "稚牛 勇太",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-129",
+    "name": "七瀬 絢人",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-128",
+    "name": "思想 志或愛",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-127",
+    "name": "番 長美",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-126",
+    "name": "鈴木 透",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "lost"
+  },
+  {
+    "id": "c-125",
+    "name": "瞿麦 葵",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "lost"
+  },
+  {
+    "id": "c-124",
+    "name": "朝日奈 翠",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-123",
+    "name": "東宮寺 迦楼羅",
+    "system": "エモクロアTRPG",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-122",
+    "name": "不矢花 鵠",
+    "system": "エモクロアTRPG",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-121",
+    "name": "神元 退里",
+    "system": "CoC6",
+    "job": "神職",
+    "state": "survived"
+  },
+  {
+    "id": "c-120",
+    "name": "非検体406",
+    "system": "CoC6",
+    "job": "鳥",
+    "state": "survived"
+  },
+  {
+    "id": "c-119",
+    "name": "氷室 ほむら",
+    "system": "CoC6",
+    "job": "ゴーストバスター",
+    "state": "survived"
+  },
+  {
+    "id": "c-118",
+    "name": "セナ",
+    "system": "CoC6",
+    "job": "闇の番人",
+    "state": "survived"
+  },
+  {
+    "id": "c-117",
+    "name": "凪瀬 澪",
+    "system": "CoC6",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-116",
+    "name": "ロジー・金梨",
+    "system": "CoC6",
+    "job": "メイド",
+    "state": "survived"
+  },
+  {
+    "id": "c-115",
+    "name": "茶ノ畑 優衣",
+    "system": "CoC6",
+    "job": "キーボード",
+    "state": "survived"
+  },
+  {
+    "id": "c-114",
+    "name": "口淵 智也",
+    "system": "CoC6",
+    "job": "ベーシスト",
+    "state": "survived"
+  },
+  {
+    "id": "c-113",
+    "name": "山崎 嵐矢",
+    "system": "CoC6",
+    "job": "ロックバンド",
+    "state": "survived"
+  },
+  {
+    "id": "c-112",
+    "name": "太宰髭 六郎",
+    "system": "CoC6",
+    "job": "バンドマン",
+    "state": "survived"
+  },
+  {
+    "id": "c-111",
+    "name": "針々 タマキ",
+    "system": "CoC6",
+    "job": "研究者",
+    "state": "survived"
+  },
+  {
+    "id": "c-110",
+    "name": "色葉 駆",
+    "system": "CoC7",
+    "job": "大学生（芸術学部）",
+    "state": "survived"
+  },
+  {
+    "id": "c-109",
+    "name": "矢仁屋 凛",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-108",
+    "name": "笛寺 如来道",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-107",
+    "name": "ウソン9世",
+    "system": "CoC6",
+    "job": "泥棒",
+    "state": "survived"
+  },
+  {
+    "id": "c-106",
+    "name": "A-500CTR",
+    "system": "CoC6",
+    "job": "お嬢様",
+    "state": "survived"
+  },
+  {
+    "id": "c-105",
+    "name": "本間 ニコレー",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-104",
+    "name": "張本 馬龍",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-103",
+    "name": "平並 普",
+    "system": "CoC6",
+    "job": "サラリーマン",
+    "state": "survived"
+  },
+  {
+    "id": "c-102",
+    "name": "織野 智川",
+    "system": "CoC6",
+    "job": "会社員",
+    "state": "survived"
+  },
+  {
+    "id": "c-101",
+    "name": "野呂井 呪太郎",
+    "system": "CoC6",
+    "job": "カウンセラー",
+    "state": "survived"
+  },
+  {
+    "id": "c-100",
+    "name": "鬼龍 柔蔵",
+    "system": "CoC6",
+    "job": "元ヤクザ",
+    "state": "survived"
+  },
+  {
+    "id": "c-099",
+    "name": "クイズ魔神",
+    "system": "CoC6",
+    "job": "クイズ魔神",
+    "state": "survived"
+  },
+  {
+    "id": "c-098",
+    "name": "平井 太郎",
+    "system": "CoC6",
+    "job": "自称名探偵",
+    "state": "survived"
+  },
+  {
+    "id": "c-097",
+    "name": "月 華",
+    "system": "CoC7",
+    "job": "留学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-091",
+    "name": "桜井 ハル",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-090",
+    "name": "来栖斧 冷依",
+    "system": "CoC7",
+    "job": "学生/コスプレイヤー",
+    "state": "survived"
+  },
+  {
+    "id": "c-089",
+    "name": "善意 直哉",
+    "system": "CoC7",
+    "job": "除霊師",
+    "state": "survived"
+  },
+  {
+    "id": "c-088",
+    "name": "飫肥埜 紫亜",
+    "system": "CoC7",
+    "job": "大道芸人",
+    "state": "survived"
+  },
+  {
+    "id": "c-087",
+    "name": "赤星 鼓",
+    "system": "CoC6",
+    "job": "大学教授",
+    "state": "survived"
+  },
+  {
+    "id": "c-086",
+    "name": "蒼井 瀬奈",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-085",
+    "name": "タケシ",
+    "system": "エモクロアTRPG",
+    "job": "ホムンクルス",
+    "state": "survived"
+  },
+  {
+    "id": "c-084",
+    "name": "使法 冰鞠",
+    "system": "CoC6",
+    "job": "HO1「カミ」",
+    "state": "survived"
+  },
+  {
+    "id": "c-083",
+    "name": "本間 為太郎",
+    "system": "CoC6",
+    "job": "HO2「ヒト」",
+    "state": "survived"
+  },
+  {
+    "id": "c-082",
+    "name": "瀬・BASS・張",
+    "system": "CoC6",
+    "job": "運転手",
+    "state": "survived"
+  },
+  {
+    "id": "c-081",
+    "name": "マダム・スミス",
+    "system": "CoC6",
+    "job": "セレブ",
+    "state": "survived"
+  },
+  {
+    "id": "c-080",
+    "name": "南忠 虎之介",
+    "system": "CoC6",
+    "job": "子供番組のアシスタント",
+    "state": "survived"
+  },
+  {
+    "id": "c-079",
+    "name": "襟元 正",
+    "system": "CoC6",
+    "job": "警察",
+    "state": "survived"
+  },
+  {
+    "id": "c-078",
+    "name": "猿渡 半蔵",
+    "system": "エモクロアTRPG",
+    "job": "用心棒（忍者）",
+    "state": "survived"
+  },
+  {
+    "id": "c-077",
+    "name": "美浜 新一",
+    "system": "エモクロアTRPG",
+    "job": "フリーライター",
+    "state": "survived"
+  },
+  {
+    "id": "c-076",
+    "name": "赤木 花緒",
+    "system": "エモクロアTRPG",
+    "job": "職人",
+    "state": "survived"
+  },
+  {
+    "id": "c-075",
+    "name": "ゴブ太",
+    "system": "エモクロアTRPG",
+    "job": "ゴブリン",
+    "state": "survived"
+  },
+  {
+    "id": "c-074",
+    "name": "土巣 巧一",
+    "system": "CoC6",
+    "job": "相撲",
+    "state": "survived"
+  },
+  {
+    "id": "c-073",
+    "name": "言己 金录",
+    "system": "CoC6",
+    "job": " 旅人",
+    "state": "survived"
+  },
+  {
+    "id": "c-072",
+    "name": "シノ",
+    "system": "CoC6",
+    "job": "HO2「ヒト」",
+    "state": "lost"
+  },
+  {
+    "id": "c-071",
+    "name": "桐ケ谷 唯人",
+    "system": "エモクロアTRPG",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-070",
+    "name": "道明寺 満",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-069",
+    "name": "爆食 太",
+    "system": "エモクロアTRPG",
+    "job": "大食いする人",
+    "state": "survived"
+  },
+  {
+    "id": "c-068",
+    "name": "響野 大和",
+    "system": "CoC6",
+    "job": "音楽教授",
+    "state": "survived"
+  },
+  {
+    "id": "c-067",
+    "name": "茅野 彩芽",
+    "system": "CoC6",
+    "job": "警察官 刑事部",
+    "state": "lost"
+  },
+  {
+    "id": "c-066",
+    "name": "千燈 守",
+    "system": "CoC6",
+    "job": "営業",
+    "state": "lost"
+  },
+  {
+    "id": "c-065",
+    "name": "瀬戸 桐",
+    "system": "CoC6",
+    "job": "喫茶店の店長",
+    "state": "lost"
+  },
+  {
+    "id": "c-064",
+    "name": "霧崎 ミスティ",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-063",
+    "name": "鳴村 自由",
+    "system": "エモクロアTRPG",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-062",
+    "name": "金梨 エリカ",
+    "system": "CoC6",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-061",
+    "name": "一地九 破竹",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-060",
+    "name": "柊 あきら",
+    "system": "CoC6",
+    "job": "女子高生",
+    "state": "survived"
+  },
+  {
+    "id": "c-059",
+    "name": "雨月 倫人",
+    "system": "CoC6",
+    "job": "高校生",
+    "state": "survived"
+  },
+  {
+    "id": "c-058",
+    "name": "壇前 戌葉",
+    "system": "エモクロアTRPG",
+    "job": "ペットショップ",
+    "state": "survived"
+  },
+  {
+    "id": "c-057",
+    "name": "ウナギ",
+    "system": "CoC6",
+    "job": "ギャル",
+    "state": "survived"
+  },
+  {
+    "id": "c-056",
+    "name": "冰鞠",
+    "system": "CoC6",
+    "job": "無垢の神",
+    "state": "survived"
+  },
+  {
+    "id": "c-055",
+    "name": "久次良 諒氏",
+    "system": "CoC6",
+    "job": "鯨漁師",
+    "state": "survived"
+  },
+  {
+    "id": "c-054",
+    "name": "C",
+    "system": "CoC6",
+    "job": "捜査員",
+    "state": "survived"
+  },
+  {
+    "id": "c-053",
+    "name": "鷲見 天馬",
+    "system": "CoC6",
+    "job": "警備員",
+    "state": "survived"
+  },
+  {
+    "id": "c-052",
+    "name": "裏戸 学",
+    "system": "CoC6",
+    "job": "内科医",
+    "state": "survived"
+  },
+  {
+    "id": "c-051",
+    "name": "山岩 直瑠",
+    "system": "CoC6",
+    "job": "看護師",
+    "state": "survived"
+  },
+  {
+    "id": "c-050",
+    "name": "使法 まき",
+    "system": "CoC6",
+    "job": "大学生(心理学)",
+    "state": "survived"
+  },
+  {
+    "id": "c-049",
+    "name": "ニコライ・デムス・オフターディンガー",
+    "system": "CoC6",
+    "job": "軍人",
+    "state": "survived"
+  },
+  {
+    "id": "c-048",
+    "name": "ソフィア=フォン=アレクサンドリア",
+    "system": "CoC6",
+    "job": "パティシエ",
+    "state": "survived"
+  },
+  {
+    "id": "c-047",
+    "name": "黒埼 苺",
+    "system": "CoC6",
+    "job": "苺農家",
+    "state": "survived"
+  },
+  {
+    "id": "c-046",
+    "name": "竹之井 花",
+    "system": "CoC6",
+    "job": "ドラマー",
+    "state": "survived"
+  },
+  {
+    "id": "c-045",
+    "name": "ヒン＝ジャック＝ヴァレンタイン",
+    "system": "CoC6",
+    "job": "新聞記者",
+    "state": "survived"
+  },
+  {
+    "id": "c-044",
+    "name": "ホッカーリ",
+    "system": "CoC6",
+    "job": "警官",
+    "state": "survived"
+  },
+  {
+    "id": "c-043",
+    "name": "松川 響",
+    "system": "CoC7",
+    "job": "駄菓子屋の店員",
+    "state": "survived"
+  },
+  {
+    "id": "c-042",
+    "name": "筋肉 盛三郎",
+    "system": "CoC7",
+    "job": "ボディービルダー",
+    "state": "survived"
+  },
+  {
+    "id": "c-041",
+    "name": "井ノ倉 一稀",
+    "system": "CoC7",
+    "job": "画家",
+    "state": "survived"
+  },
+  {
+    "id": "c-040",
+    "name": "白築 道理",
+    "system": "CoC6",
+    "job": "漁師",
+    "state": "survived"
+  },
+  {
+    "id": "c-039",
+    "name": "才賀 爽",
+    "system": "CoC6",
+    "job": "",
+    "state": "survived"
+  },
+  {
+    "id": "c-038",
+    "name": "天童 彩",
+    "system": "CoC6",
+    "job": "電気屋",
+    "state": "survived"
+  },
+  {
+    "id": "c-037",
+    "name": "大門 薫",
+    "system": "CoC6",
+    "job": "動画投稿者",
+    "state": "survived"
+  },
+  {
+    "id": "c-036",
+    "name": "乾坤 はち",
+    "system": "CoC7",
+    "job": "ギャンブラー",
+    "state": "survived"
+  },
+  {
+    "id": "c-035",
+    "name": "若林 全",
+    "system": "CoC6",
+    "job": "ホスト",
+    "state": "survived"
+  },
+  {
+    "id": "c-034",
+    "name": "水郡 優陽",
+    "system": "CoC6",
+    "job": "マシンキーパー",
+    "state": "survived"
+  },
+  {
+    "id": "c-033",
+    "name": "夜釣 良",
+    "system": "CoC6",
+    "job": "教授",
+    "state": "survived"
+  },
+  {
+    "id": "c-032",
+    "name": "煉獄 ロウリュ朗",
+    "system": "CoC6",
+    "job": "大学生/熱波師",
+    "state": "survived"
+  },
+  {
+    "id": "c-031",
+    "name": "早乙女 玲央",
+    "system": "CoC6",
+    "job": "臨床開発モニター",
+    "state": "survived"
+  },
+  {
+    "id": "c-030",
+    "name": "戸川 猛",
+    "system": "CoC7",
+    "job": "刑事",
+    "state": "survived"
+  },
+  {
+    "id": "c-029",
+    "name": "鱒 栄冶",
+    "system": "CoC6",
+    "job": "教授",
+    "state": "survived"
+  },
+  {
+    "id": "c-028",
+    "name": "空乃 アナゴ",
+    "system": "CoC7",
+    "job": "諜報部員",
+    "state": "survived"
+  },
+  {
+    "id": "c-027",
+    "name": "山野 うつぼ",
+    "system": "CoC6",
+    "job": "山岳ガイド",
+    "state": "survived"
+  },
+  {
+    "id": "c-026",
+    "name": "一宮 七",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-025",
+    "name": "腰御 剛",
+    "system": "CoC6",
+    "job": "養護教諭",
+    "state": "survived"
+  },
+  {
+    "id": "c-024",
+    "name": "紫川 伸地",
+    "system": "CoC7",
+    "job": "スポーツタレント",
+    "state": "survived"
+  },
+  {
+    "id": "c-023",
+    "name": "神矢 弦",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-022",
+    "name": "狼谷 ひとり",
+    "system": "CoC6",
+    "job": "格闘家",
+    "state": "survived"
+  },
+  {
+    "id": "c-021",
+    "name": "馬子亜 侍武郎",
+    "system": "CoC6",
+    "job": "私立探偵",
+    "state": "survived"
+  },
+  {
+    "id": "c-020",
+    "name": "風切 男児",
+    "system": "CoC6",
+    "job": "警察官",
+    "state": "survived"
+  },
+  {
+    "id": "c-019",
+    "name": "花咲 ひとり",
+    "system": "CoC7",
+    "job": "俳優",
+    "state": "survived"
+  },
+  {
+    "id": "c-018",
+    "name": "知多 大牙",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-017",
+    "name": "悪杉 悪男",
+    "system": "CoC6",
+    "job": "修理屋",
+    "state": "survived"
+  },
+  {
+    "id": "c-016",
+    "name": "小守 優子",
+    "system": "CoC6",
+    "job": "学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-015",
+    "name": "龍角 読",
+    "system": "CoC6",
+    "job": "本屋の娘",
+    "state": "survived"
+  },
+  {
+    "id": "c-014",
+    "name": "夜廻 三蔵",
+    "system": "CoC6",
+    "job": "人類学者",
+    "state": "survived"
+  },
+  {
+    "id": "c-013",
+    "name": "橘 流々",
+    "system": "CoC6",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-012",
+    "name": "海野 なまず",
+    "system": "CoC6",
+    "job": "フリーター",
+    "state": "survived"
+  },
+  {
+    "id": "c-011",
+    "name": "水無 藍華",
+    "system": "CoC7",
+    "job": "大学生",
+    "state": "survived"
+  },
+  {
+    "id": "c-010",
+    "name": "皐月 翔瑠",
+    "system": "CoC6",
+    "job": "殺し屋",
+    "state": "survived"
+  },
+  {
+    "id": "c-009",
+    "name": "名瀬 裕理",
+    "system": "CoC6",
+    "job": "警備員",
+    "state": "lost"
+  },
+  {
+    "id": "c-008",
+    "name": "朝蟹上 海",
+    "system": "CoC6",
+    "job": "大学教授(海洋学)",
+    "state": "lost"
+  },
+  {
+    "id": "c-007",
+    "name": "鮫乃 安田院",
+    "system": "CoC6",
+    "job": "漁師",
+    "state": "survived"
+  },
+  {
+    "id": "c-006",
+    "name": "ボン・チャンエイ",
+    "system": "CoC6",
+    "job": "ムエタイ道場師範",
+    "state": "survived"
+  },
+  {
+    "id": "c-005",
+    "name": "Laurel Tashglym",
+    "system": "CoC6",
+    "job": "お嬢様",
+    "state": "lost"
+  },
+  {
+    "id": "c-004",
+    "name": "ニンゲン",
+    "system": "CoC6",
+    "job": "HO1「カミ」",
+    "state": "lost"
+  },
+  {
+    "id": "c-003",
+    "name": "宝九燈 蓮",
+    "system": "CoC6",
+    "job": "ギャンブラー",
+    "state": "survived"
+  },
+  {
+    "id": "c-002",
+    "name": "禍野 夢子",
+    "system": "CoC6",
+    "job": "オカルトマニア",
+    "state": "survived"
+  },
+  {
+    "id": "c-001",
+    "name": "右坂 弦介",
+    "system": "CoC6",
+    "job": "作家",
+    "state": "rescued"
+  }
+]

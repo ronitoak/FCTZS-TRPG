@@ -74,6 +74,7 @@
         .join("");
       root.innerHTML = `
         <p><a href="scenarios.html">← 一覧へ</a></p>
+        <img class="scenarios-cover" src="img/scenario_default.png" alt="${escapeHtml(s.title || "")}">
         <h1>${escapeHtml(s.title || "（無題）")}</h1>
         <p><strong>システム:</strong> ${escapeHtml(s.system)} · <strong>作者:</strong> ${escapeHtml(s.author)}</p>
         <p><strong>人数:</strong> ${escapeHtml(s.min_players)}〜${escapeHtml(s.max_players)} · <strong>目安時間:</strong> ${escapeHtml(s.play_time_minutes)} 分</p>
@@ -85,23 +86,23 @@
       document.title = `${s.title || "シナリオ"} | FCTZS 公開スナップショット`;
       return;
     }
-    const rows = scenarios
+    const cards = scenarios
       .map(
         (s) => `
-      <tr>
-        <td><a href="scenarios.html?id=${encodeURIComponent(s.id)}">${escapeHtml(s.title)}</a></td>
-        <td>${escapeHtml(s.system)}</td>
-        <td>${escapeHtml(s.author)}</td>
-        <td>${escapeHtml(s.min_players)}〜${escapeHtml(s.max_players)}</td>
-      </tr>`
+      <article class="scenarios-card">
+        <img class="scenarios-cover" src="img/scenario_default.png" alt="${escapeHtml(s.title)}" loading="lazy">
+        <h2 class="scenarios-title"><a class="scenarios-link" href="scenarios.html?id=${encodeURIComponent(s.id)}">${escapeHtml(s.title)}</a></h2>
+        <div class="scenarios-meta">
+          ${s.system ? `<div>System: ${escapeHtml(s.system)}</div>` : ""}
+          <div>Players: ${s.min_players === s.max_players ? `${escapeHtml(s.min_players)}人` : `${escapeHtml(s.min_players)}〜${escapeHtml(s.max_players)}人`}</div>
+          ${s.play_time_minutes ? `<div>Time: ${escapeHtml(s.play_time_minutes)}分</div>` : ""}
+        </div>
+      </article>`
       )
       .join("");
     root.innerHTML = `
       <h1>シナリオ</h1>
-      <table class="data-table">
-        <thead><tr><th>タイトル</th><th>システム</th><th>作者</th><th>人数</th></tr></thead>
-        <tbody>${rows || "<tr><td colspan=\"4\">データがありません</td></tr>"}</tbody>
-      </table>
+      <div class="scenarios-grid">${cards || "<p>データがありません</p>"}</div>
     `;
   }
 
@@ -109,23 +110,22 @@
     renderNav("characters.html");
     const root = document.getElementById("snapshot-main");
     const characters = await loadData("characters");
-    const rows = characters
+    const cards = characters
       .map(
         (c) => `
-      <tr>
-        <td>${escapeHtml(c.name)}</td>
-        <td>${escapeHtml(c.system)}</td>
-        <td>${escapeHtml(c.job)}</td>
-        <td>${escapeHtml(c.state)}</td>
-      </tr>`
+      <article class="character-card ${escapeHtml(c.state || "")}">
+        <img class="character-thumb" src="img/character_default.png" alt="${escapeHtml(c.name)}" loading="lazy">
+        <h2 class="character-title">${escapeHtml(c.name)}</h2>
+        <div class="character-meta">
+          <div>職業: ${escapeHtml(c.job || "—")}</div>
+          <div>System: ${escapeHtml(c.system || "—")}</div>
+        </div>
+      </article>`
       )
       .join("");
     root.innerHTML = `
       <h1>キャラクター</h1>
-      <table class="data-table">
-        <thead><tr><th>名前</th><th>システム</th><th>職業</th><th>状態</th></tr></thead>
-        <tbody>${rows || "<tr><td colspan=\"4\">データがありません</td></tr>"}</tbody>
-      </table>
+      <div class="character-grid">${cards || "<p>データがありません</p>"}</div>
     `;
   }
 
@@ -156,24 +156,23 @@
       `;
       return;
     }
-    const rows = sessions
+    const cards = sessions
       .map(
         (s) => `
-      <tr>
-        <td><a href="sessions.html?id=${encodeURIComponent(s.id)}">${escapeHtml(s.title)}</a></td>
-        <td>${escapeHtml(scenarioTitleById(scenarios, s.scenario_id))}</td>
-        <td>${escapeHtml((s.character_names || []).join("、"))}</td>
-        <td>${formatDateTime(s.updated_at)}</td>
-      </tr>`
+      <article class="sessions-card">
+        <img class="scenarios-cover" src="img/scenario_default.png" alt="${escapeHtml(s.title)}" loading="lazy">
+        <h2 class="scenarios-title"><a class="scenarios-link" href="sessions.html?id=${encodeURIComponent(s.id)}">${escapeHtml(s.title)}</a></h2>
+        <div class="scenarios-meta">
+          <div>${escapeHtml(scenarioTitleById(scenarios, s.scenario_id))}</div>
+          <div>${escapeHtml((s.character_names || []).join("、"))}</div>
+        </div>
+      </article>`
       )
       .join("");
     root.innerHTML = `
       <h1>セッション記録</h1>
       <p class="u-muted">終了した卓のみ掲載しています（予定・進行中は含みません）。</p>
-      <table class="data-table">
-        <thead><tr><th>卓名</th><th>シナリオ</th><th>参加キャラ</th><th>更新</th></tr></thead>
-        <tbody>${rows || "<tr><td colspan=\"4\">データがありません</td></tr>"}</tbody>
-      </table>
+      <div class="sessions-grid">${cards || "<p>データがありません</p>"}</div>
     `;
   }
 

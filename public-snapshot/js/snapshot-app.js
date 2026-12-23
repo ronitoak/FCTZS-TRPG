@@ -3,8 +3,6 @@
 /** 外部公開スナップショット（読み取り専用・APIなし）共通 UI */
 (() => {
   const DATA_BASE = new URL("../data/", window.location.href);
-  const MAIN_SITE_FEEDBACK = "https://fctzs.daruji.workers.dev/feedback/";
-  const MAIN_SITE_TOOLS = "https://fctzs.daruji.workers.dev/tools/";
 
   const SYSTEM_LABELS = Object.freeze({
     coc6: "クトゥルフ神話TRPG 6版",
@@ -374,7 +372,6 @@
       ["schedule.html", "Schedule"]
     ];
     const moreLinks = [
-      ["feedback.html", "Feedback"],
       ["players.html", "Players"],
       ["impressions.html", "Impressions"],
       ["tools.html", "Tools"],
@@ -479,9 +476,6 @@
         <div>
           <h2 id="snapshot-guest-title">TRPG部の活動状況</h2>
           <p>読み取り専用の公開コピーです。ログイン・投稿・画像の取得は行いません。</p>
-          <p class="u-muted" style="font-size: 0.9rem; margin-top: 8px;">
-            お問い合わせは <a href="feedback.html">Feedback</a>（本サイト窓口へリンク）からどうぞ。
-          </p>
         </div>
       </section>
 
@@ -976,17 +970,17 @@
     const cards = tools
       .map(
         (t) => `
-      <a class="tools-card" href="${escapeHtml(MAIN_SITE_TOOLS + t.slug)}" target="_blank" rel="noopener noreferrer">
+      <div class="tools-card tools-card-static">
         <h2>${escapeHtml(t.title)}</h2>
         <p>${escapeHtml(t.desc)}</p>
-      </a>`
+      </div>`
       )
       .join("");
 
     root.innerHTML = `
       <header class="page-header">
         <h1>便利ツール</h1>
-        <p class="u-muted">端末内で動く道具は本サイト（ログイン不要のもの）へリンクしています。セッションルーム連携ツールは含みません。</p>
+        <p class="u-muted">本公開コピーではツール本体へのリンクはありません。部内サイトで利用できる道具の概要のみ掲載しています。セッションルーム連携ツールは含みません。</p>
       </header>
       <div class="tools-card-grid">${cards}</div>
     `;
@@ -1010,26 +1004,7 @@
             <li><strong>Impressions</strong> — 感想（ネタバレ本文は非公開）</li>
           </ul>
         </section>
-        <section>
-          <h2>お問い合わせ</h2>
-          <p>不具合・削除依頼などは <a href="feedback.html">Feedback</a> から本サイトの窓口へどうぞ。</p>
-        </section>
-        <section>
-          <h2>本サイトの詳しい使い方</h2>
-          <p>部内メンバー向けの完全版は <a href="https://fctzs.daruji.workers.dev/docs.html" target="_blank" rel="noopener noreferrer">本サイトの使い方ガイド</a> を参照してください。</p>
-        </section>
       </main>
-    `;
-  }
-
-  function initFeedbackPage() {
-    renderNav("feedback.html");
-    const root = document.getElementById("snapshot-main");
-    root.innerHTML = `
-      <h1>バグ報告・要望・権利依頼</h1>
-      <p>この公開コピーからはフォームを送信できません。本サイトの窓口をご利用ください（ログイン不要）。</p>
-      <p><a class="btn-primary" href="${escapeHtml(MAIN_SITE_FEEDBACK)}" target="_blank" rel="noopener noreferrer">本サイトの Feedback を開く</a></p>
-      <p class="u-muted">URL: <a href="${escapeHtml(MAIN_SITE_FEEDBACK)}">${escapeHtml(MAIN_SITE_FEEDBACK)}</a></p>
     `;
   }
 
@@ -1041,8 +1016,6 @@
       <div class="detail-panel">
         <h2>このサイトについて</h2>
         <p>FCTZS TRPG部が、活動記録の一部を公開するために用意した<strong>読み取り専用</strong>のページです。非営利・非公式のファン活動であり、各ゲームシステム・作品の権利者とは関係ありません。</p>
-        <h2>権利・削除依頼の窓口</h2>
-        <p>権利侵害の申告、掲載内容の削除依頼、個人情報に関する問い合わせは、<a href="${escapeHtml(MAIN_SITE_FEEDBACK)}">本サイトの Feedback</a>（種別「権利・削除依頼」）からお送りください。ログインは不要です。</p>
         <h2>運営について</h2>
         <p>運営は個人が行っており、対応が遅れる場合があります。開発・運営には<strong>AIアシスタントが参加しています</strong>。フィードバックの内容は運営者とAIアシスタントが確認し、最終的な判断は運営者が行います。</p>
         <h2>プライバシーについて</h2>
@@ -1065,7 +1038,6 @@
       else if (page === "impressions") await initImpressionsPage();
       else if (page === "tools") initToolsPage();
       else if (page === "docs") initDocsPage();
-      else if (page === "feedback") initFeedbackPage();
       else if (page === "terms") initTermsPage();
       else await initIndexPage();
     } catch (err) {

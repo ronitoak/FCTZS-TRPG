@@ -511,3 +511,33 @@ test("リポジトリの data/*.json は空配列で自己チェックを通す"
     assert.deepEqual(JSON.parse(raw), []);
   }
 });
+
+test("public-snapshot: 本サイト URL・Feedback ページへの参照がない", () => {
+  const { readFileSync, readdirSync, statSync } = require("node:fs");
+  const { join } = require("node:path");
+  const root = join(__dirname, "..", "public-snapshot");
+
+  function walk(dir, out = []) {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) walk(full, out);
+      else out.push(full);
+    }
+    return out;
+  }
+
+  const files = walk(root);
+  assert.equal(
+    files.some((p) => p.replace(/\\/g, "/").endsWith("/feedback.html")),
+    false,
+    "feedback.html は含めない"
+  );
+
+  for (const file of files) {
+    const raw = readFileSync(file, "utf8");
+    assert.doesNotMatch(raw, /fctzs\.daruji/, `本サイト URL が残っている: ${file}`);
+    if (/\.(html|js|md)$/i.test(file)) {
+      assert.doesNotMatch(raw, /feedback\.html/, `Feedback ページ参照が残っている: ${file}`);
+    }
+  }
+});

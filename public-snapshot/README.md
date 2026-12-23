@@ -58,8 +58,6 @@ npx --yes serve . -p 4173
 2. 生成された `public-snapshot/data/*.json` を目視確認する
 3. Cloudflare の別プロジェクト `fctzs-static` へ、`public-snapshot/` の中身をアップロードする
 
-Feedback は [本サイトの窓口](https://fctzs.daruji.workers.dev/feedback/) へリンクします。
-
 ## テスト
 
 ```bash

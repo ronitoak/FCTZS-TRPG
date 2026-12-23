@@ -3335,6 +3335,15 @@ dialog.modal::backdrop {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
+.tools-card-static {
+  cursor: default;
+}
+
+.tools-card-static:hover {
+  border-color: var(--border, #dee2e6);
+  box-shadow: none;
+}
+
 .tools-card h2 {
   margin: 0 0 0.4rem;
   font-size: 1.1rem;

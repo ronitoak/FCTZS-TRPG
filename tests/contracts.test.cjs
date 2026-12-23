@@ -558,14 +558,14 @@ test("主要画面のDOM描画先は維持される", () => {
   const contracts = {
     "index.html": ["guest-dashboard", "member-dashboard", "home-calendar-grid", "my-style-matches", "top-comments-root", "top-impressions-root"],
     "character/detail.html": ["character-detail", "comments-root"],
-    "scenarios/detail.html": ["scenario-detail", "comments-root"],
+    "scenarios/detail.html": ["scenario-detail", "comments-root", "scenario-play-create-modal", "scenario-play-choice-modal"],
     "sessions/detail.html": ["session-detail", "comments-root"],
     "recruit/index.html": ["recruit-list-container"],
     "impressions/index.html": ["impressions-list", "impressions-form-root"],
     "vote/index.html": ["vote-main", "vote-character-list", "vote-scenario-list", "vote-quote-form", "vote-npc-scenario", "vote-npc-name"],
     "player/detail.html": ["player-detail-root", "availability-modal"],
     "schedule/index.html": ["calendar-grid", "compare-modal", "free-players-modal", "free-players-btn", "free-players-date", "free-players-result", "compare-btn"],
-    "recruit/detail.html": ["recruit-detail-root", "edit-recruit-modal", "edit-recruit-form"],
+    "recruit/detail.html": ["recruit-detail-root", "edit-recruit-modal", "edit-recruit-form", "apply-role-modal"],
     "sessions/create.html": ["character-search", "extra-player-select", "btn-add-extra-player"]
   };
 

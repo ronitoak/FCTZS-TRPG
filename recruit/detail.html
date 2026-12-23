@@ -18,16 +18,36 @@
         <p>読み込み中…</p>
     </section>
 
+    <dialog id="apply-role-modal" class="modal">
+      <div class="modal-content" style="max-width: 420px;">
+        <h3>応募する役割</h3>
+        <p class="u-muted" id="apply-role-hint"></p>
+        <form id="apply-role-form">
+          <div class="form-group">
+            <label for="apply-applicant-role">役割</label>
+            <select id="apply-applicant-role" name="applicant_role" class="form-control" required>
+              <option value="PL">プレイヤー（PL）</option>
+              <option value="GM">ゲームマスター（GM）</option>
+            </select>
+          </div>
+          <div class="modal-actions">
+            <button type="submit" class="btn-primary">応募する</button>
+            <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
     <!-- 募集内容編集モーダル：recruit_detail.js が既存値の反映と更新を制御 -->
     <dialog id="edit-recruit-modal" class="modal">
       <div class="modal-content" style="max-width: 520px;">
         <h3>募集内容の編集</h3>
         <form id="edit-recruit-form">
           <div class="form-group">
-            <label>募集の種類</label>
-            <select name="recruit_role" class="form-control" required>
-              <option value="PL">PLを募集する</option>
-              <option value="GM">GMを募集する</option>
+            <label>あなたの役割</label>
+            <select name="owner_role" class="form-control" required>
+              <option value="PL">プレイヤー（PL）として募集する</option>
+              <option value="GM">ゲームマスター（GM）として募集する</option>
             </select>
           </div>
           <div class="form-group">

@@ -185,6 +185,9 @@ async function main() {
             onerror="this.onerror=null; this.src='${fallback}';"
             alt="${Utils.escapeHtml(scenario.title ?? scenario.id)}"
             loading="lazy">
+          <div class="scenario-play-want-wrap">
+            <button type="button" id="btn-scenario-play-want" class="btn-primary btn-scenario-play-want" ${canReact ? "" : "disabled"} title="${canReact ? "参加者募集を作成または参加" : "ログインが必要です"}">遊びたい‼️</button>
+          </div>
         </div>
 
         <div class="scenario-detail-info">
@@ -303,6 +306,114 @@ async function main() {
         Utils.showToast("気になるの更新に失敗しました: " + (err.message || err), "error");
       } finally {
         interestBtn.disabled = false;
+      }
+    });
+
+    function openScenarioPlayCreateModal() {
+      const modal = document.getElementById("scenario-play-create-modal");
+      const form = document.getElementById("scenario-play-create-form");
+      if (!modal || !form || !scenario) return;
+      form.owner_role.value = "PL";
+      form.min_count.value = scenario.min_players !== undefined ? scenario.min_players : 1;
+      form.target_count.value = scenario.max_players !== undefined ? scenario.max_players : 4;
+      const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+      const deadlineInput = document.getElementById("scenario-play-deadline");
+      if (deadlineInput) {
+        deadlineInput.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      }
+      form.memo.value = "";
+      modal.showModal();
+    }
+
+    async function handleScenarioPlayWant() {
+      if (!canReact || !myPlayer) {
+        Utils.showToast("参加者募集には Discord ログインが必要です。", "error");
+        return;
+      }
+      try {
+        const openRecruits = await Utils.apiGet(
+          "recruitments",
+          `scenario_id=eq.${encodeURIComponent(scenario.id)}&status=eq.open&select=id,owner_player_id,owner_role,recruit_role,status&order=created_at.desc`
+        );
+        const list = Array.isArray(openRecruits) ? openRecruits : [];
+        const mine = list.find((r) => String(r.owner_player_id) === String(myPlayer.player_id));
+        if (mine?.id) {
+          Utils.showToast("進行中の自分の募集へ移動します。", "info");
+          location.href = `../recruit/detail.html?id=${encodeURIComponent(mine.id)}`;
+          return;
+        }
+        const others = list.filter((r) => String(r.owner_player_id) !== String(myPlayer.player_id));
+        if (others.length) {
+          const choiceModal = document.getElementById("scenario-play-choice-modal");
+          const actions = document.getElementById("scenario-play-choice-actions");
+          if (!choiceModal || !actions) return;
+          actions.innerHTML = "";
+          others.forEach((rec, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = idx === 0 ? "btn-primary" : "btn-secondary";
+            btn.textContent = idx === 0 ? "いちばん新しい募集に応募する" : `募集（${rec.id}）を見る`;
+            btn.addEventListener("click", () => {
+              location.href = `../recruit/detail.html?id=${encodeURIComponent(rec.id)}`;
+            });
+            actions.appendChild(btn);
+          });
+          document.getElementById("btn-scenario-play-create-new")?.addEventListener("click", () => {
+            choiceModal.close();
+            openScenarioPlayCreateModal();
+          }, { once: true });
+          choiceModal.showModal();
+          return;
+        }
+        openScenarioPlayCreateModal();
+      } catch (err) {
+        console.error(err);
+        Utils.showToast("募集情報の取得に失敗しました: " + (err.message || err), "error");
+      }
+    }
+
+    document.getElementById("btn-scenario-play-want")?.addEventListener("click", handleScenarioPlayWant);
+
+    document.getElementById("scenario-play-create-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!myPlayer || !scenario) return;
+      const form = e.target;
+      const minCount = parseInt(form.min_count.value, 10);
+      const targetCount = parseInt(form.target_count.value, 10);
+      const deadlineLocal = String(form.deadline.value || "").trim();
+      if (!Number.isFinite(minCount) || !Number.isFinite(targetCount) || minCount < 1 || targetCount < minCount) {
+        Utils.showToast("PL人数の下限・上限を確認してください", "error");
+        return;
+      }
+      if (!deadlineLocal) {
+        Utils.showToast("応募締切を指定してください", "error");
+        return;
+      }
+      const ownerRole = form.owner_role.value;
+      const submitBtn = form.querySelector("button[type=submit]");
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const payload = [{
+          owner_role: ownerRole,
+          recruit_role: ownerRole === "GM" ? "PL" : "GM",
+          scenario_id: scenario.id,
+          min_count: minCount,
+          target_count: targetCount,
+          selection_mode: form.selection_mode.value || "first_come",
+          deadline: new Date(deadlineLocal).toISOString(),
+          memo: form.memo.value || null
+        }];
+        const created = await Utils.apiPost("recruitments", payload);
+        const row = Array.isArray(created) ? created[0] : created;
+        Utils.showToast("参加者募集を作成しました。", "success");
+        document.getElementById("scenario-play-create-modal")?.close();
+        if (row?.id) {
+          location.href = `../recruit/detail.html?id=${encodeURIComponent(row.id)}`;
+        }
+      } catch (err) {
+        console.error(err);
+        Utils.showToast("募集の作成に失敗しました: " + (err.message || err), "error");
+        if (submitBtn) submitBtn.disabled = false;
       }
     });
 

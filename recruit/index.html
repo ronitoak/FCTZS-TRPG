@@ -64,7 +64,7 @@
       <p>ここで募集してみてね～</p>
     </header>
 
-    <button id="btn-open-recruit-modal" class="btn-primary">＋ 新しく募集を立てる</button>
+    <button id="btn-open-recruit-modal" class="btn-primary">参加者を募集する</button>
 
     <!-- 募集カード一覧：recruit.js が応募状況を含むカードを描画 -->
     <div id="recruit-list-container" class="card-grid" style="margin-top: 24px;">
@@ -74,7 +74,7 @@
     <!-- 新規募集モーダル：recruit.js が募集主・シナリオ候補を補完して登録 -->
     <dialog id="recruit-modal" class="modal">
         <div class="modal-content">
-            <h2 style="margin-bottom: 16px;">新規募集の作成</h2>
+            <h2 style="margin-bottom: 16px;">参加者募集の作成</h2>
             <form id="recruit-form">
                 <div class="form-group">
                     <label>募集主</label>
@@ -82,11 +82,12 @@
                 </div>
                 
                 <div class="form-group">
-                    <label>募集の種類</label>
-                    <select name="recruit_role" required class="form-control">
-                        <option value="PL">PLを募集する</option>
-                        <option value="GM">GMを募集する</option>
+                    <label>あなたの役割</label>
+                    <select name="owner_role" required class="form-control">
+                        <option value="PL" selected>プレイヤー（PL）として募集する</option>
+                        <option value="GM">ゲームマスター（GM）として募集する</option>
                     </select>
+                    <small class="u-muted">参加者募集では、募集主が GM か PL かを選び、足りない枠を応募で埋めます。</small>
                 </div>
 
                 <div class="form-group">

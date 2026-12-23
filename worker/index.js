@@ -19,6 +19,7 @@ import SessionRoom from "./session-room.cjs";
 import SessionRoomApi from "./session-room-api.cjs";
 import { filterRequiredRejection } from "./postgrest-filter-guard.cjs";
 import Feedback from "./feedback.cjs";
+import Recruitment from "./recruitment.cjs";
 
 // worker/worker.js は実エントリではなく、このファイルをデプロイ対象として扱う。
 // URLやテーブル名の散在は変更漏れを生むため、外部契約に関わる固定値をここへ集約する。
@@ -183,7 +184,7 @@ const RUN_LIST_SELECT = "id,title,scenario_id,gm_id,status,image_url,updated_at,
 const SESSION_LIST_SELECT = "id,run_id,start,status,title";
 const PLAYER_LIST_SELECT = "player_id,player_name,user_id,discord_id";
 const SCENARIO_LIST_SELECT = "id,title,system,author,image_url,updated_at,trend_story_chaos,trend_avatar_clear,trend_harmony_active,min_players,max_players,play_time_minutes";
-const RECRUITMENT_LIST_SELECT = "id,owner_player_id,owner_player_name,scenario_id,scenario_title,scenario_image_url,recruit_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,memo,status,created_at,applicant_count";
+const RECRUITMENT_LIST_SELECT = "id,owner_player_id,owner_player_name,scenario_id,scenario_title,scenario_image_url,owner_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,memo,status,created_at,applicant_count";
 const SCENARIO_SUMMARY_SELECT = `${SCENARIO_LIST_SELECT},run_count`;
 const PLAYER_DETAIL_SUMMARY_SELECT = "player_id,player_name,memo,icon_url,profile_text,tier_list_first,tier_list_second,tier_list_third,desire_avatar,desire_story,desire_clear,desire_chaos,desire_active,desire_harmony,character_count";
 
@@ -1158,7 +1159,7 @@ function shuffleInPlace(array) {
 async function fetchRecruitmentForApply(env, recruitmentId) {
   const { res, text } = await sbServiceFetch(
     env,
-    `/rest/v1/${SUPABASE_TABLES.recruitments}?id=eq.${encodeURIComponent(recruitmentId)}&select=id,owner_player_id,scenario_id,target_count,min_count,deadline,selection_mode,lottery_drawn_at,status&limit=1`
+    `/rest/v1/${SUPABASE_TABLES.recruitments}?id=eq.${encodeURIComponent(recruitmentId)}&select=id,owner_player_id,owner_role,recruit_role,scenario_id,target_count,min_count,deadline,selection_mode,lottery_drawn_at,status&limit=1`
   );
   if (!res.ok) return { error: text, status: res.status, recruit: null };
   const rows = JSON.parse(text) || [];
@@ -3121,7 +3122,7 @@ async function handleGet(request, env, url) {
     if (request.method === "GET" && url.pathname === "/api/recruitment_list") {
       const query = appendSafeViewQuery(
         url,
-        ["id", "status", "owner_player_id", "scenario_id", "recruit_role"],
+        ["id", "status", "owner_player_id", "scenario_id", "owner_role"],
         ["created_at", "status", "applicant_count"],
         "created_at.desc",
         RECRUITMENT_LIST_SELECT
@@ -5089,9 +5090,17 @@ async function handlePost(request, env, ctx, url) {
           return jsonErr("deadline must be in the future", 400);
         }
 
+        const ownerRole = Recruitment.resolveOwnerRoleFromPayload(row);
+        if (!ownerRole) {
+          return jsonErr("owner_role must be GM or PL", 400);
+        }
+        const roleSync = Recruitment.syncLegacyRecruitRoleOnWrite(ownerRole);
+
         recruitPayload.push({
           ...row,
           owner_player_id: callerPlayerId,
+          owner_role: roleSync.owner_role,
+          recruit_role: roleSync.recruit_role,
           target_count: targetCount,
           min_count: minCount,
           selection_mode: selectionMode,
@@ -5158,12 +5167,13 @@ async function handlePost(request, env, ctx, url) {
 
       const { res: appRes, text: appText } = await sbServiceFetch(
         env,
-        `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id,created_at`
+        `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id,applicant_role,created_at`
       );
       if (!appRes.ok) return jsonErr("Applicants lookup failed", appRes.status, { detail: appText });
       const applicants = JSON.parse(appText) || [];
-      const capacity = Math.max(1, Number(recruit.target_count) || 1);
-      if (applicants.length <= capacity) {
+      const plApplicants = Recruitment.filterPlApplicantsForLottery(recruit, applicants);
+      const capacity = Recruitment.lotteryPlWinnerCount(recruit);
+      if (plApplicants.length <= capacity) {
         for (const a of applicants) {
           await sbServiceFetch(
             env,
@@ -5172,16 +5182,19 @@ async function handlePost(request, env, ctx, url) {
           );
         }
       } else {
-        const shuffled = shuffleInPlace([...applicants]);
+        const shuffled = shuffleInPlace([...plApplicants]);
         const winners = new Set(shuffled.slice(0, capacity).map(a => String(a.player_id)));
         for (const a of applicants) {
+          const isPl = Recruitment.normalizeApplicantRole(a, recruit) === "PL";
           await sbServiceFetch(
             env,
             `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&player_id=eq.${encodeURIComponent(a.player_id)}`,
             {
               method: "PATCH",
               headers: { Prefer: "return=minimal" },
-              body: { is_selected: winners.has(String(a.player_id)) }
+              body: {
+                is_selected: isPl ? winners.has(String(a.player_id)) : true
+              }
             }
           );
         }
@@ -5224,24 +5237,34 @@ async function handlePost(request, env, ctx, url) {
       const gate = assertRecruitmentAcceptingApplicants(recruit);
       if (!gate.ok) return jsonErr(gate.message, gate.status);
 
+      const roleResolved = Recruitment.resolveApplicantRoleForApply(recruit, first?.applicant_role);
+      if (!roleResolved.ok) {
+        return jsonErr(roleResolved.message, roleResolved.status || 400);
+      }
+
       if (normalizeRecruitSelectionMode(recruit.selection_mode) === "first_come") {
         const { res: countRes, text: countText } = await sbServiceFetch(
           env,
-          `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id`
+          `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id,applicant_role`
         );
         if (countRes.ok) {
           const existing = JSON.parse(countText) || [];
-          if (existing.length >= Number(recruit.target_count || 0)) {
-            return jsonErr("Recruitment is full", 409);
+          const accept = Recruitment.canAcceptApplicant(recruit, existing, roleResolved.role);
+          if (!accept.ok) {
+            return jsonErr(accept.message, accept.status || 409);
           }
         }
       }
+
+      const bodyWithRole = Array.isArray(applicantPayload)
+        ? applicantPayload.map(row => ({ ...row, applicant_role: roleResolved.role }))
+        : { ...applicantPayload, applicant_role: roleResolved.role };
 
       const { res, text } = await sbFetch(
         env,
         request,
         `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}`,
-        { method: "POST", headers: { Prefer: "return=representation" }, body: applicantPayload }
+        { method: "POST", headers: { Prefer: "return=representation" }, body: bodyWithRole }
       );
       if (res.ok) {
         ctx.waitUntil(checkAndNotifyIfFulfilled(recruitmentId, env));
@@ -6048,16 +6071,20 @@ async function registerParticipant(recruitmentId, discordUser, env) {
     if (!gate.ok) {
       throw new Error(gate.message);
     }
+    let existingApplicants = [];
+    const { res: countRes, text: countText } = await sbServiceFetch(
+      env,
+      `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id,applicant_role`
+    );
+    if (countRes.ok) {
+      existingApplicants = JSON.parse(countText) || [];
+    }
+
+    const applicantRole = Recruitment.defaultApplicantRoleForDiscordJoin(recruit, existingApplicants);
     if (normalizeRecruitSelectionMode(recruit.selection_mode) === "first_come") {
-      const { res: countRes, text: countText } = await sbServiceFetch(
-        env,
-        `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id`
-      );
-      if (countRes.ok) {
-        const existing = JSON.parse(countText) || [];
-        if (existing.length >= Number(recruit.target_count || 0)) {
-          throw new Error("Recruitment is full");
-        }
+      const accept = Recruitment.canAcceptApplicant(recruit, existingApplicants, applicantRole);
+      if (!accept.ok) {
+        throw new Error(accept.message);
       }
     }
 
@@ -6070,7 +6097,8 @@ async function registerParticipant(recruitmentId, discordUser, env) {
       },
       body: {
         recruitment_id: recruitmentId,
-        player_id: player.player_id
+        player_id: player.player_id,
+        applicant_role: applicantRole
       }
     });
 
@@ -6116,8 +6144,9 @@ async function recruited(data, env) {
     const recruiterName = playerData[0]?.player_name || data.owner_player_id || "不明な募集者";
     const scenarioTitle = scenarioRow?.title || data.scenario_id || "シナリオ未設定";
 
-    const role = data.recruit_role === 'PL' ? 'プレイヤー(PL)' : 'ゲームマスター(GM)';
-    const capacityText = formatRecruitCapacityText(data.min_count, data.target_count);
+    const recruitRow = { ...data, owner_role: data.owner_role || data.recruit_role };
+    const lines = Recruitment.buildDiscordRecruitLines(recruitRow, { ownerName: recruiterName, applicants: [] });
+    const capacityText = Recruitment.formatRecruitCapacityText(data.min_count, data.target_count);
     const modeLabel = normalizeRecruitSelectionMode(data.selection_mode) === "lottery" ? "抽選" : "先着";
     const deadlineText = data.deadline
       ? new Date(data.deadline).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })
@@ -6133,11 +6162,11 @@ async function recruited(data, env) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        content: `**新規募集**`,
+        content: `**新規参加者募集**`,
         embeds: [{
             image: { url: scenarioImageUrl },
-            title: `【${role}募集】${scenarioTitle}`,
-            description: `**【募集主】**\n- ${recruiterName}\n**【募集人数】**\n- ${capacityText}\n**【方式】**\n- ${modeLabel}\n**【締切】**\n- ${deadlineText}\n**【メモ】**\n${memo}`,
+            title: Recruitment.buildDiscordRecruitTitle(scenarioTitle),
+            description: `**【募集主】**\n- ${recruiterName}（${lines.ownerRoleLabel}）\n**【枠】**\n- ${lines.gmLine}\n- ${lines.plLine}\n**【PL人数レンジ】**\n- ${capacityText}\n**【方式】**\n- ${modeLabel}\n**【締切】**\n- ${deadlineText}\n**【メモ】**\n${memo}`,
             color: DISCORD_COLORS.recruitment,
             url: detailUrl,
         }],
@@ -6170,12 +6199,12 @@ async function checkAndNotifyIfFulfilled(recruitmentId, env) {
   try {
     const { res: recruitRes, text: recruitText } = await sbServiceFetch(
       env,
-      `/rest/v1/${SUPABASE_TABLES.recruitments}?id=eq.${encodeURIComponent(recruitmentId)}&select=target_count,min_count,owner_player_id,scenario_id,status,selection_mode,deadline`
+      `/rest/v1/${SUPABASE_TABLES.recruitments}?id=eq.${encodeURIComponent(recruitmentId)}&select=target_count,min_count,owner_player_id,owner_role,recruit_role,scenario_id,status,selection_mode,deadline`
     );
 
     const { res: applicantsRes, text: applicantsText } = await sbServiceFetch(
       env,
-      `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id`
+      `/rest/v1/${SUPABASE_TABLES.recruitmentApplicants}?recruitment_id=eq.${encodeURIComponent(recruitmentId)}&select=player_id,applicant_role`
     );
 
     if (recruitRes.ok && applicantsRes.ok) {
@@ -6190,7 +6219,7 @@ async function checkAndNotifyIfFulfilled(recruitmentId, env) {
         if (mode !== "first_come") return;
 
         // 再通知を防ぐため、募集中から初めて定員へ到達した場合だけ状態更新と通知を行う。
-        if (recruit.status === "open" && applicants.length >= recruit.target_count) {
+        if (recruit.status === "open" && Recruitment.isRecruitmentFulfilled(recruit, applicants)) {
 
           await sbServiceFetch(env, `/rest/v1/${SUPABASE_TABLES.recruitments}?id=eq.${encodeURIComponent(recruitmentId)}`, {
             method: 'PATCH',

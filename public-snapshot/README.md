@@ -1,6 +1,12 @@
 # 外部公開用スナップショットサイト
 
-FCTZS TRPG 部の **読み取り専用** 公開コピーです。画像・ログイン・投稿機能はありません。
+FCTZS TRPG 部の **読み取り専用** 公開コピーです。本サイトと同じレイアウト（`css/style.css`・カードグリッド）で、次だけを除きます。
+
+- Discord ログイン
+- 作成・編集・削除・応募・コメント投稿などの書き込み
+- R2 画像取得（`img/` のデフォルト画像に差し替え）
+
+なりチャ・セッションルーム・投票は含みません。
 
 ## データの生成
 
@@ -19,13 +25,15 @@ node scripts/build-public-snapshot.mjs
 - `user_id`
 - `r2.dev`
 
+リポジトリにコミットする `data/*.json` は **空配列 `[]` のみ** とし、実データはデプロイ前にビルドで生成します。
+
 ### シナリオ紹介文の除外
 
-`scripts/public-snapshot-exclusions.json` に、紹介文（`description`）を公開しないシナリオ ID の JSON 配列を書きます。初期値は空配列 `[]` です。2026-12-22の決定により、紹介文はそのまま掲載し、除外リストは空のまま運用します。
+`scripts/public-snapshot-exclusions.json` に、紹介文（`description`）を公開しないシナリオ ID の JSON 配列を書きます。初期値は空配列 `[]` です。
 
 ## ローカルでの閲覧
 
-リポジトリルートで静的サーバを立て、`/public-snapshot/` を開きます。CSSは生成時に `public-snapshot/css/style.css` へコピーされます。
+リポジトリルートで静的サーバを立て、`/public-snapshot/` を開きます。CSS は生成時に `public-snapshot/css/style.css` へコピーされます（リポジトリにも同梱）。
 
 ```bash
 npx --yes serve . -p 4173
@@ -36,14 +44,18 @@ npx --yes serve . -p 4173
 
 `public-snapshot/` だけをホスティングする場合:
 
-1. `node scripts/build-public-snapshot.mjs` で JSON を生成（`css/style.css` も `public-snapshot/css/` へコピーされる）
+1. `node scripts/build-public-snapshot.mjs` で JSON を生成
 2. 生成された `public-snapshot/data/*.json` を目視確認する
-3. Cloudflare の別プロジェクト `fctzs-static`（https://fctzs-static.daruji.workers.dev）へ、`public-snapshot/` の中身をアップロードする
+3. Cloudflare の別プロジェクト `fctzs-static` へ、`public-snapshot/` の中身をアップロードする
+
+Feedback は [本サイトの窓口](https://fctzs.daruji.workers.dev/feedback/) へリンクします。
 
 ## テスト
 
 ```bash
 node --test tests/public-snapshot.test.cjs
+# または
+node --test tests/*.test.cjs
 ```
 
 ホワイトリスト整形と自己チェックは `scripts/public-snapshot-lib.cjs` を対象にしています。

@@ -11,11 +11,17 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const {
   assertSnapshotJsonSafe,
+  buildOngoingPublic,
+  buildPassedScenarioNamesByCharacter,
   buildSessionsPublic,
+  extractExternalPassedTitles,
   normalizeExcludedScenarioIds,
   pickCharacterPublic,
   pickImpressionPublic,
-  pickScenarioPublic
+  pickPlayerPublic,
+  pickRecruitPublic,
+  pickScenarioPublic,
+  pickSchedulePublic
 } = require("./public-snapshot-lib.cjs");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -28,7 +34,12 @@ const TABLES = {
   runs: "runs",
   sessions: "sessions",
   impressions: "impressions",
-  runCharacters: "run_characters"
+  runCharacters: "run_characters",
+  runPlayers: "run_players",
+  players: "players",
+  playerProfiles: "player_profiles",
+  recruitments: "recruitments",
+  recruitmentApplicants: "recruitment_applicants"
 };
 
 /**
@@ -63,6 +74,29 @@ function asRows(rows) {
   return Array.isArray(rows) ? rows : [];
 }
 
+function scenarioTitleById(scenarioRows) {
+  const map = new Map();
+  for (const row of asRows(scenarioRows)) {
+    const id = String(row?.id ?? "").trim();
+    if (!id) continue;
+    map.set(id, row.title ?? null);
+  }
+  return map;
+}
+
+function isActiveRecruitment(recruit) {
+  if (!recruit) return false;
+  if (recruit.status === "open" || recruit.status === "fulfilled") return true;
+  if (
+    recruit.status === "closed" &&
+    String(recruit.selection_mode) === "lottery" &&
+    !recruit.lottery_drawn_at
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * @param {{ fetchPage: (path: string) => Promise<unknown> }} deps
  * @param {string[]} excludedScenarioIds
@@ -70,51 +104,143 @@ function asRows(rows) {
 export async function buildPublicSnapshotPayload(deps, excludedScenarioIds) {
   const excludedSet = new Set(normalizeExcludedScenarioIds(excludedScenarioIds));
 
-  const [scenarioRows, characterRows, impressionRows] = await Promise.all([
+  const [scenarioRows, characterRows, impressionRows, allRuns, allSessions] = await Promise.all([
     deps.fetchPage(`/${TABLES.scenarios}?select=*&order=title.asc`),
     deps.fetchPage(
       `/${TABLES.characters}?select=id,name,system,job,state&order=id.desc`
     ),
-    deps.fetchPage(`/${TABLES.impressions}?select=*&order=created_at.desc`)
+    deps.fetchPage(`/${TABLES.impressions}?select=*&order=created_at.desc`),
+    deps.fetchPage(`/${TABLES.runs}?select=id,title,scenario_id,status,updated_at&order=updated_at.desc`),
+    deps.fetchPage(`/${TABLES.sessions}?select=id,run_id,title,start,status&order=start.asc`)
   ]);
 
-  const runs = asRows(
-    await deps.fetchPage(`/${TABLES.runs}?select=id,title,scenario_id,status,updated_at&status=eq.done&order=updated_at.desc`)
-  );
-  const runIds = runs.map((r) => String(r.id)).filter(Boolean);
+  const scenarioTitleMap = scenarioTitleById(scenarioRows);
+  const runs = asRows(allRuns);
+  const sessionRows = asRows(allSessions);
+
+  const doneRuns = runs.filter((r) => String(r?.status ?? "") === "done");
+  const runIds = doneRuns.map((r) => String(r.id)).filter(Boolean);
   let runCharacterRows = [];
-  let sessionRows = [];
+  let doneSessionRows = sessionRows;
   if (runIds.length > 0) {
     const encoded = runIds.map(encodeURIComponent).join(",");
-    [runCharacterRows, sessionRows] = await Promise.all([
-      deps.fetchPage(
+    runCharacterRows = asRows(
+      await deps.fetchPage(
         `/${TABLES.runCharacters}?select=run_id,character_id,sort_order&run_id=in.(${encoded})&order=sort_order.asc`
-      ),
-      deps.fetchPage(
-        `/${TABLES.sessions}?select=id,run_id,title,start,status&run_id=in.(${encoded})&order=start.asc`
       )
-    ]);
-    runCharacterRows = asRows(runCharacterRows);
-    sessionRows = asRows(sessionRows);
+    );
+    doneSessionRows = sessionRows.filter((s) => runIds.includes(String(s.run_id)));
   }
 
   const characterById = new Map(
     asRows(characterRows).map((row) => [String(row.id), { name: row.name }])
   );
 
+  const passedByChar = buildPassedScenarioNamesByCharacter(
+    runCharacterRows,
+    doneRuns,
+    scenarioTitleMap
+  );
+
   const scenarios = asRows(scenarioRows)
     .map((row) => pickScenarioPublic(row, excludedSet))
     .filter(Boolean);
-  const characters = asRows(characterRows).map(pickCharacterPublic).filter(Boolean);
+  const characters = asRows(characterRows)
+    .map((row) =>
+      pickCharacterPublic(row, passedByChar.get(String(row.id)) || [])
+    )
+    .filter(Boolean);
   const impressions = asRows(impressionRows).map(pickImpressionPublic).filter(Boolean);
   const sessions = buildSessionsPublic(
-    runs,
+    doneRuns,
     runCharacterRows,
     characterById,
-    sessionRows
+    doneSessionRows
   );
 
-  return { scenarios, characters, sessions, impressions };
+  const scheduledSessions = sessionRows.filter((s) => String(s?.status ?? "") === "scheduled");
+  const runById = new Map(runs.map((r) => [String(r.id), r]));
+  const schedule = scheduledSessions
+    .map((row) => {
+      const run = runById.get(String(row.run_id));
+      const title = scenarioTitleMap.get(String(run?.scenario_id ?? "")) || run?.title || null;
+      return pickSchedulePublic(row, title);
+    })
+    .filter(Boolean)
+    .sort((a, b) => String(a.start).localeCompare(String(b.start)));
+
+  const ongoing = buildOngoingPublic(runs, scenarioTitleMap, sessionRows);
+
+  const [recruitmentRows, applicantRows, playerRows, profileRows, runPlayerRows] =
+    await Promise.all([
+      deps.fetchPage(
+        `/${TABLES.recruitments}?select=id,scenario_id,owner_role,recruit_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,status,created_at&order=created_at.desc`
+      ),
+      deps.fetchPage(
+        `/${TABLES.recruitmentApplicants}?select=recruitment_id,applicant_role`
+      ),
+      deps.fetchPage(`/${TABLES.players}?select=player_id,player_name&order=player_name.asc`),
+      deps.fetchPage(
+        `/${TABLES.playerProfiles}?select=player_id,external_passed_scenarios`
+      ),
+      deps.fetchPage(`/${TABLES.runPlayers}?select=run_id,player_id`)
+    ]);
+
+  const applicantsByRecruitment = new Map();
+  for (const row of asRows(applicantRows)) {
+    const id = String(row?.recruitment_id ?? "").trim();
+    if (!id) continue;
+    if (!applicantsByRecruitment.has(id)) applicantsByRecruitment.set(id, []);
+    applicantsByRecruitment.get(id).push(row);
+  }
+
+  const recruit = asRows(recruitmentRows)
+    .filter(isActiveRecruitment)
+    .map((row) => {
+      const scenarioTitle =
+        scenarioTitleMap.get(String(row.scenario_id ?? "")) || null;
+      const applicants = applicantsByRecruitment.get(String(row.id)) || [];
+      return pickRecruitPublic(row, scenarioTitle, applicants);
+    })
+    .filter(Boolean);
+
+  const profilesByPlayer = new Map(
+    asRows(profileRows).map((p) => [String(p.player_id), p])
+  );
+  const doneRunIds = new Set(doneRuns.map((r) => String(r.id)));
+  const passedTitlesByPlayer = new Map();
+  for (const link of asRows(runPlayerRows)) {
+    const runId = String(link?.run_id ?? "").trim();
+    const playerId = String(link?.player_id ?? "").trim();
+    if (!runId || !playerId || !doneRunIds.has(runId)) continue;
+    const run = runs.find((r) => String(r.id) === runId);
+    const title = scenarioTitleMap.get(String(run?.scenario_id ?? "")) || "";
+    if (!title) continue;
+    if (!passedTitlesByPlayer.has(playerId)) passedTitlesByPlayer.set(playerId, []);
+    const list = passedTitlesByPlayer.get(playerId);
+    if (!list.includes(title)) list.push(title);
+  }
+
+  const players = asRows(playerRows)
+    .map((row) => {
+      const playerId = String(row.player_id ?? "").trim();
+      const fromRuns = passedTitlesByPlayer.get(playerId) || [];
+      const profile = profilesByPlayer.get(playerId);
+      const external = extractExternalPassedTitles(profile?.external_passed_scenarios);
+      return pickPlayerPublic(row.player_name, [...fromRuns, ...external]);
+    })
+    .filter((p) => p.name);
+
+  return {
+    scenarios,
+    characters,
+    sessions,
+    impressions,
+    schedule,
+    recruit,
+    players,
+    ongoing
+  };
 }
 
 /**
@@ -127,7 +253,11 @@ export function writePublicSnapshotFiles(payload, outDir) {
     scenarios: payload.scenarios,
     characters: payload.characters,
     sessions: payload.sessions,
-    impressions: payload.impressions
+    impressions: payload.impressions,
+    schedule: payload.schedule,
+    recruit: payload.recruit,
+    players: payload.players,
+    ongoing: payload.ongoing
   };
   for (const [name, data] of Object.entries(files)) {
     const json = JSON.stringify(data, null, 2);
@@ -163,7 +293,7 @@ async function main() {
   mkdirSync(cssDir, { recursive: true });
   copyFileSync(join(root, "css", "style.css"), join(cssDir, "style.css"));
   console.log(
-    `Wrote public-snapshot/data/*.json (scenarios=${payload.scenarios.length}, characters=${payload.characters.length}, sessions=${payload.sessions.length}, impressions=${payload.impressions.length})`
+    `Wrote public-snapshot/data/*.json (scenarios=${payload.scenarios.length}, characters=${payload.characters.length}, sessions=${payload.sessions.length}, impressions=${payload.impressions.length}, schedule=${payload.schedule.length}, recruit=${payload.recruit.length}, players=${payload.players.length}, ongoing=${payload.ongoing.length})`
   );
 }
 

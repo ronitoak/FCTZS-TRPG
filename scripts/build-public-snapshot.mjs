@@ -146,7 +146,7 @@ export async function buildPublicSnapshotPayload(deps, excludedScenarioIds) {
       `/${TABLES.characterAttributes}?select=character_id,key,value_int,value_emotion`
     ),
     deps.fetchPage(
-      `/${TABLES.characterStatusParams}?select=character_id,kind,label,value,max,sort_order&order=kind.asc,sort_order.asc`
+      `/${TABLES.characterStatusParams}?select=character_id,kind,label,value,max_value,sort_order&order=kind.asc,sort_order.asc`
     ),
     deps.fetchPage(
       `/${TABLES.characterSkillList}?select=character_id,name,sort_order,base_value,override_value,display_value`

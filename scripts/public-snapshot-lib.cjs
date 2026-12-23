@@ -186,7 +186,7 @@ function pickCharacterStatusParamPublic(row) {
     kind: row.kind ?? null,
     label: row.label ?? null,
     value: row.value ?? null,
-    max: row.max ?? null,
+    max: row.max_value ?? row.max ?? null,
     sort_order: row.sort_order ?? null
   };
 }

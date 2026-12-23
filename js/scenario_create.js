@@ -36,6 +36,7 @@ Utils.domReady(async () => {
             title: fd.get("title"),
             system: fd.get("system"),
             author: fd.get("author") || null,
+            official_url: fd.get("official_url") || null,
             description: fd.get("description") || null,
             notes: fd.get("notes") || null,
             image_url: imageUrl,

@@ -14,6 +14,15 @@
     other: "その他"
   });
 
+  const TREND_TAG_DEFINITIONS = Object.freeze([
+    ["trend_story_chaos", "story", "trend-story", "物語重視"],
+    ["trend_story_chaos", "chaos", "trend-chaos", "混沌歓迎"],
+    ["trend_avatar_clear", "avatar", "trend-avatar", "RP・没入"],
+    ["trend_avatar_clear", "clear", "trend-clear", "攻略重視"],
+    ["trend_harmony_active", "harmony", "trend-harmony", "協調重視"],
+    ["trend_harmony_active", "active", "trend-active", "主体推奨"]
+  ]);
+
   function escapeHtml(value) {
     return String(value ?? "")
       .replace(/&/g, "&amp;")
@@ -25,6 +34,164 @@
   function systemDisplayName(system) {
     const key = String(system ?? "").trim();
     return SYSTEM_LABELS[key] || key || "—";
+  }
+
+  function getTrendTagsHtml(scenario, { detailed = false } = {}) {
+    if (!scenario) return "";
+    const tags = TREND_TAG_DEFINITIONS.filter(([field, value]) => scenario[field] === value).map(
+      ([, , className, label]) => `<span class="trend-tag ${className}">${escapeHtml(label)}</span>`
+    );
+    if (tags.length === 0) return "";
+    const gap = detailed ? 8 : 4;
+    const margin = detailed ? 10 : 8;
+    return `<div class="trend-tags-container" style="display: flex; gap: ${gap}px; flex-wrap: wrap; margin-top: ${margin}px; margin-bottom: ${margin}px;">${tags.join("")}</div>`;
+  }
+
+  function recruitSelectionModeLabel(mode) {
+    const m = String(mode ?? "").trim();
+    if (m === "lottery") return "抽選";
+    if (m === "first_come") return "先着";
+    return m || "—";
+  }
+
+  function playerPageHref(name) {
+    return `players.html?name=${encodeURIComponent(String(name ?? ""))}`;
+  }
+
+  function renderDetailChips(items, valueKey = "value") {
+    if (!items || items.length === 0) {
+      return '<p class="character-detail-muted">未登録</p>';
+    }
+    const chips = items
+      .map((it) => {
+        const label = it.label ?? it.key ?? it.name ?? "—";
+        const val =
+          it[valueKey] ??
+          it.display_value ??
+          it.value_int ??
+          it.value_emotion ??
+          it.value ??
+          "—";
+        return `<span class="character-detail-chip"><span class="character-detail-chip-key">${escapeHtml(label)}</span><span class="character-detail-chip-val">${escapeHtml(String(val))}</span></span>`;
+      })
+      .join("");
+    return `<div class="character-detail-chips">${chips}</div>`;
+  }
+
+  function renderSnapshotCharacterDetail(character, scenarios) {
+    const c = character;
+    const scenarioById = new Map((scenarios || []).map((s) => [String(s.id), s]));
+    const profileRows = [
+      ["職業", c.job],
+      ["年齢", c.age],
+      ["性別", c.gender],
+      ["身長", c.height != null ? `${c.height}cm` : ""],
+      ["体重", c.weight != null ? `${c.weight}kg` : ""],
+      ["出身", c.origin],
+      ["プレイヤー", c.player_name],
+      ["システム", systemDisplayName(c.system)]
+    ];
+    if (c.system === "ガイアケアTRPG") {
+      if (c.race) profileRows.push(["種族", c.race]);
+      if (c.original_species) profileRows.push(["原種", c.original_species]);
+    }
+    const profileHtml = profileRows
+      .filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "")
+      .map(
+        ([label, value]) =>
+          `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(String(value))}</td></tr>`
+      )
+      .join("");
+
+    const statusRows = (c.status_params || []).filter((r) => String(r.kind) === "status");
+    const paramRows = (c.status_params || []).filter((r) => String(r.kind) === "param");
+    const attrRows = Array.isArray(c.attributes) ? c.attributes : [];
+    const abilityChips = [];
+    if (paramRows.length) {
+      for (const p of paramRows) {
+        abilityChips.push({ label: p.label, value: p.value });
+      }
+    } else if (attrRows.length) {
+      const defs = Array.isArray(c.system_attribute_defs) ? c.system_attribute_defs : [];
+      const intDefs = defs.filter((d) => d.kind === "int");
+      if (intDefs.length) {
+        const attrMap = new Map(attrRows.map((a) => [String(a.key), a]));
+        for (const def of intDefs) {
+          const entry = attrMap.get(String(def.key));
+          if (entry?.value_int != null) {
+            abilityChips.push({ label: def.label || def.key, value: entry.value_int });
+          }
+        }
+      } else {
+        for (const a of attrRows) {
+          if (a.value_int != null) abilityChips.push({ label: a.key, value: a.value_int });
+        }
+      }
+    }
+
+    const skills = (c.skills || [])
+      .slice()
+      .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.name).localeCompare(String(b.name), "ja"));
+
+    const passedIds = Array.isArray(c.passed_scenario_ids) ? c.passed_scenario_ids : [];
+    const passedHtml = passedIds.length
+      ? `<ul class="character-detail-scenario-list">${passedIds
+          .map((sid) => {
+            const s = scenarioById.get(String(sid));
+            return `<li><a class="character-detail-link" href="scenarios.html?id=${encodeURIComponent(sid)}">${escapeHtml(s?.title ?? sid)}</a></li>`;
+          })
+          .join("")}</ul>`
+      : '<p class="character-detail-muted">なし</p>';
+
+    const reading = c.reading ? `<span class="character-detail-reading">(${escapeHtml(c.reading)})</span>` : "";
+
+    return `
+      <p><a href="characters.html">← 一覧へ</a></p>
+      <header class="character-detail-header" style="display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 20px;">
+        <h1 class="character-detail-title" style="margin: 0; border: none; padding: 0;">${escapeHtml(c.name)} ${reading}</h1>
+        ${c.state ? `<span class="character-detail-badge ${escapeHtml(c.state)}">${escapeHtml(stateLabel(c.state))}</span>` : ""}
+      </header>
+      <section class="character-detail-top">
+        <div class="character-detail-imagewrap">
+          <img class="character-detail-image" src="img/character_default.png" alt="${escapeHtml(c.name)}" loading="lazy">
+        </div>
+        <article class="character-detail-panel character-detail-profile">
+          <h2 class="character-detail-h2">プロフィール</h2>
+          <table class="character-detail-table"><tbody>${profileHtml || "<tr><td>—</td></tr>"}</tbody></table>
+        </article>
+      </section>
+      <section class="character-detail-bottom">
+        <div class="character-detail-panels">
+          <div class="character-detail-tripanel">
+            <article class="character-detail-panel">
+              <h2 class="character-detail-h2">ステータス</h2>
+              ${renderDetailChips(
+                statusRows.map((s) => ({
+                  label: s.label,
+                  value: s.max != null ? `${s.value} / ${s.max}` : s.value
+                }))
+              )}
+            </article>
+            <article class="character-detail-panel">
+              <h2 class="character-detail-h2">能力値／パラメータ</h2>
+              ${renderDetailChips(abilityChips)}
+            </article>
+            <article class="character-detail-panel">
+              <h2 class="character-detail-h2">技能</h2>
+              ${
+                skills.length
+                  ? renderDetailChips(skills, "display_value")
+                  : '<p class="character-detail-muted">（初期値以上の技能なし）</p>'
+              }
+            </article>
+          </div>
+        </div>
+      </section>
+      <section class="character-detail-scenarios">
+        <h2 class="character-detail-h2">通過シナリオ</h2>
+        ${passedHtml}
+      </section>
+    `;
   }
 
   /** public-snapshot-lib.cjs の filterSnapshot* と同等（ブラウザ用） */
@@ -64,11 +231,13 @@
     if (!keywordLower) return true;
     const name = String(character?.name ?? "").toLowerCase();
     const job = String(character?.job ?? "").toLowerCase();
+    const player = String(character?.player_name ?? "").toLowerCase();
     const systemKey = String(character?.system ?? "").toLowerCase();
     const systemLabel = systemDisplayName(character?.system).replace(/—/g, "").toLowerCase();
     return (
       name.includes(keywordLower) ||
       job.includes(keywordLower) ||
+      player.includes(keywordLower) ||
       systemKey.includes(keywordLower) ||
       (systemLabel && systemLabel.includes(keywordLower))
     );
@@ -105,14 +274,18 @@
         const passedHtml = passed.length
           ? `<div>通過: ${escapeHtml(passed.join("、"))}</div>`
           : "";
+        const playerLine = c.player_name
+          ? `<div>プレイヤー: <a href="${escapeHtml(playerPageHref(c.player_name))}">${escapeHtml(c.player_name)}</a></div>`
+          : "";
         return `
       <article class="character-card ${escapeHtml(c.state || "")}">
         <img class="character-thumb" src="img/character_default.png" alt="${escapeHtml(c.name)}" loading="lazy">
-        <h2 class="character-title">${escapeHtml(c.name)}</h2>
+        <h2 class="character-title"><a class="scenarios-link" href="characters.html?id=${encodeURIComponent(c.id)}">${escapeHtml(c.name)}</a></h2>
         <div class="character-meta">
           <div>職業: ${escapeHtml(c.job || "—")}</div>
           <div>状態: ${escapeHtml(stateLabel(c.state))}</div>
           <div>System: ${escapeHtml(systemDisplayName(c.system))}</div>
+          ${playerLine}
           ${passedHtml}
         </div>
       </article>`;
@@ -340,20 +513,60 @@
         root.innerHTML = "<p>シナリオが見つかりません。</p>";
         return;
       }
-      const trends = Object.entries(s)
-        .filter(([k]) => k.startsWith("trend_"))
-        .map(([k, v]) => `<li>${escapeHtml(k)}: ${escapeHtml(v)}</li>`)
-        .join("");
+      const minP = s.min_players ?? 1;
+      const maxP = s.max_players ?? 4;
+      const playersLabel = minP === maxP ? `${minP}人` : `${minP} 〜 ${maxP}人`;
+      const playMin = s.play_time_minutes ?? 180;
+      const passed = Array.isArray(s.passed_characters) ? s.passed_characters : [];
+      const passedHtml = passed.length
+        ? `<div class="scenario-detail-characters">${passed
+            .map((ch) => {
+              const nm = escapeHtml(ch.name ?? ch.id);
+              return `<a class="character-chip" href="characters.html?id=${encodeURIComponent(ch.id)}"><img class="character-chip-icon" src="img/character_default.png" alt="${nm}" loading="lazy"><span class="character-chip-name">${nm}</span></a>`;
+            })
+            .join("")}</div>`
+        : '<p class="scenario-detail-muted"><small>通過キャラクターはまだ登録されていません</small></p>';
+      const interestCount = Number(s.interest_count) || 0;
       root.innerHTML = `
         <p><a href="scenarios.html">← 一覧へ</a></p>
-        <img class="scenarios-cover" src="img/scenario_default.png" alt="${escapeHtml(s.title || "")}">
-        <h1>${escapeHtml(s.title || "（無題）")}</h1>
-        <p><strong>システム:</strong> ${escapeHtml(systemDisplayName(s.system))} · <strong>作者:</strong> ${escapeHtml(s.author)}</p>
-        <p><strong>人数:</strong> ${escapeHtml(s.min_players)}〜${escapeHtml(s.max_players)} · <strong>目安時間:</strong> ${escapeHtml(s.play_time_minutes)} 分</p>
-        ${s.official_url ? `<p><strong>公式:</strong> <a href="${escapeHtml(s.official_url)}" rel="noopener noreferrer">${escapeHtml(s.official_url)}</a></p>` : ""}
-        ${s.notes ? `<div class="detail-panel"><strong>基本情報</strong><br>${renderMultiline(s.notes)}</div>` : ""}
-        ${trends ? `<div class="detail-panel"><strong>傾向</strong><ul>${trends}</ul></div>` : ""}
-        ${s.description ? `<div class="detail-panel"><strong>紹介</strong><br>${renderMultiline(s.description)}</div>` : "<p class=\"u-muted\">紹介文は公開されていません。</p>"}
+        <header class="scenario-detail-header">
+          <div class="scenario-detail-header-row">
+            <h1 class="scenario-detail-title">${escapeHtml(s.title || "（無題）")}</h1>
+            <div class="scenario-reaction-actions">
+              <span class="btn-scenario-reaction" style="cursor: default; opacity: 1;" title="閲覧のみ">
+                <span class="scenario-reaction-label">気になる</span>
+                <span class="scenario-reaction-count">${escapeHtml(interestCount)}</span>
+              </span>
+            </div>
+          </div>
+          <p class="scenario-detail-muted u-muted"><small>気になる人数は表示のみです（操作できません）。</small></p>
+        </header>
+        <section class="scenario-detail-top">
+          <div class="scenario-detail-imagewrap">
+            <img class="scenario-detail-cover" src="img/scenario_default.png" alt="${escapeHtml(s.title || "")}" loading="lazy">
+          </div>
+          <div class="scenario-detail-info">
+            <h2 class="scenario-detail-h2">シナリオ情報</h2>
+            <div class="scenario-info-meta">
+              <div><strong>タイトル:</strong> ${escapeHtml(s.title)}</div>
+              <div><strong>システム:</strong> ${escapeHtml(systemDisplayName(s.system))}</div>
+              ${s.author ? `<div><strong>作者:</strong> ${escapeHtml(s.author)}</div>` : ""}
+              ${/^https?:\/\//.test(String(s.official_url || "")) ? `<div><strong>公式ページ:</strong> <a href="${escapeHtml(s.official_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.official_url)}</a></div>` : ""}
+              <div><strong>プレイ人数:</strong> ${escapeHtml(playersLabel)}</div>
+              <div><strong>プレイ時間:</strong> ${escapeHtml(playMin)}分 (約 ${escapeHtml(Math.round((playMin / 60) * 10) / 10)}時間)</div>
+            </div>
+            ${getTrendTagsHtml(s, { detailed: true })}
+            ${s.notes ? `<div class="scenario-base-info"><div><strong>基本情報:</strong><br>${renderMultiline(s.notes)}</div></div>` : ""}
+          </div>
+        </section>
+        <article class="scenario-detail-panel scenario-detail-intro-card">
+          <h2 class="scenario-detail-h2">イントロダクション</h2>
+          <p class="scenario-detail-desc">${s.description ? renderMultiline(s.description) : '<span class="u-muted">紹介文は公開されていません。</span>'}</p>
+        </article>
+        <section class="scenario-detail-section">
+          <h2 class="scenario-detail-h2">通過キャラクター</h2>
+          ${passedHtml}
+        </section>
       `;
       document.title = `${s.title || "シナリオ"} | FCTZS TRPG部（公開）`;
       return;
@@ -397,7 +610,21 @@
   async function initCharactersPage() {
     renderNav("characters.html");
     const root = document.getElementById("snapshot-main");
-    const characters = await loadData("characters");
+    const id = getQueryParam("id");
+    const [characters, scenarios] = await Promise.all([
+      loadData("characters"),
+      loadData("scenarios").catch(() => [])
+    ]);
+  if (id) {
+    const row = (Array.isArray(characters) ? characters : []).find((c) => String(c.id) === String(id));
+    if (!row) {
+      root.innerHTML = "<p>キャラクターが見つかりません。</p>";
+      return;
+    }
+    root.innerHTML = renderSnapshotCharacterDetail(row, scenarios);
+    document.title = `${row.name || "キャラクター"} | FCTZS TRPG部（公開）`;
+    return;
+  }
     const allCharacters = Array.isArray(characters) ? characters : [];
 
     const updateCharacterList = (keyword) => {
@@ -417,7 +644,7 @@
         <h3 style="margin-top: 0; margin-bottom: 10px; font-size: 16px;">検索</h3>
         <div class="filter-controls" style="margin-bottom: 15px;">
           <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 200px;">
-            <label for="filter-keyword" style="display: block; font-weight: bold; margin-bottom: 5px;">キーワード (名前・システム・職業)</label>
+            <label for="filter-keyword" style="display: block; font-weight: bold; margin-bottom: 5px;">キーワード (名前・プレイヤー・システム・職業)</label>
             <input type="text" id="filter-keyword" placeholder="キーワードを入力" class="form-control" style="width: 100%;" autocomplete="off">
           </div>
         </div>
@@ -445,6 +672,17 @@
         root.innerHTML = "<p>セッション記録が見つかりません。</p>";
         return;
       }
+      const scen = scenarios.find((sc) => String(sc.id) === String(row.scenario_id));
+      const scenLink = scen
+        ? `<a href="scenarios.html?id=${encodeURIComponent(scen.id)}">${escapeHtml(scen.title)}</a>`
+        : escapeHtml(scenarioTitleById(scenarios, row.scenario_id));
+      const charLinks = (row.characters || [])
+        .map((ch) => `<a href="characters.html?id=${encodeURIComponent(ch.id)}">${escapeHtml(ch.name)}</a>`)
+        .join("、");
+      const plNames = (row.player_names || []).filter(Boolean);
+      const plHtml = plNames.length
+        ? plNames.map((n) => `<a href="${escapeHtml(playerPageHref(n))}">${escapeHtml(n)}</a>`).join("、")
+        : "—";
       const recs = (row.records || [])
         .map(
           (r) =>
@@ -454,8 +692,16 @@
       root.innerHTML = `
         <p><a href="sessions.html">← 一覧へ</a></p>
         <h1>${escapeHtml(row.title || "（無題）")}</h1>
-        <p><strong>シナリオ:</strong> ${escapeHtml(scenarioTitleById(scenarios, row.scenario_id))}</p>
-        <p><strong>参加キャラ:</strong> ${escapeHtml((row.character_names || []).join("、")) || "—"}</p>
+        <div class="detail-panel">
+          <table class="character-detail-table">
+            <tbody>
+              <tr><th>シナリオ</th><td>${scenLink}</td></tr>
+              <tr><th>GM</th><td>${row.gm_name ? `<a href="${escapeHtml(playerPageHref(row.gm_name))}">${escapeHtml(row.gm_name)}</a>` : "—"}</td></tr>
+              <tr><th>プレイヤー</th><td>${plHtml}</td></tr>
+              <tr><th>参加キャラ</th><td>${charLinks || escapeHtml((row.character_names || []).join("、")) || "—"}</td></tr>
+            </tbody>
+          </table>
+        </div>
         <h2>開催記録（終了分のみ）</h2>
         <ul>${recs || "<li>記録なし</li>"}</ul>
       `;
@@ -469,6 +715,8 @@
         <h2 class="scenarios-title"><a class="scenarios-link" href="sessions.html?id=${encodeURIComponent(s.id)}">${escapeHtml(s.title)}</a></h2>
         <div class="scenarios-meta">
           <div>${escapeHtml(scenarioTitleById(scenarios, s.scenario_id))}</div>
+          ${s.gm_name ? `<div>GM: ${escapeHtml(s.gm_name)}</div>` : ""}
+          ${(s.player_names || []).length ? `<div>PL: ${escapeHtml(s.player_names.join("、"))}</div>` : ""}
           <div>${escapeHtml((s.character_names || []).join("、"))}</div>
         </div>
       </article>`
@@ -484,8 +732,70 @@
   async function initRecruitPage() {
     renderNav("recruit.html");
     const root = document.getElementById("snapshot-main");
-    const recruitments = await loadData("recruit");
-    const statusLabels = { open: "募集中", fulfilled: "満員", closed: "終了" };
+    const id = getQueryParam("id");
+    const [recruitments, scenarios] = await Promise.all([
+      loadData("recruit"),
+      loadData("scenarios").catch(() => [])
+    ]);
+    const statusLabels = { open: "募集中", fulfilled: "満員", closed: "締切" };
+
+    if (id) {
+      const r = (Array.isArray(recruitments) ? recruitments : []).find(
+        (row) => String(row.id) === String(id)
+      );
+      if (!r) {
+        root.innerHTML = "<p>募集が見つかりません。</p>";
+        return;
+      }
+      const ownerRole = String(r.owner_role || "PL").toUpperCase();
+      const gmLine = r.gm_open ? "GM: 募集中" : "GM: 確定";
+      const plLine = `PL: ${escapeHtml(r.pl_filled)} / ${escapeHtml(r.pl_need)}人`;
+      const status = statusLabels[r.status] || r.status || "—";
+      const scen = (scenarios || []).find((s) => String(s.id) === String(r.scenario_id));
+      const scenLink = r.scenario_id
+        ? `<a href="scenarios.html?id=${encodeURIComponent(r.scenario_id)}">${escapeHtml(r.scenario_title || scen?.title || r.scenario_id)}</a>`
+        : escapeHtml(r.scenario_title || "未定");
+      const applicantTags = (r.applicants || [])
+        .map((app) => {
+          let suffix = `（${escapeHtml(app.role || "PL")}）`;
+          if (app.is_selected === true) suffix += "当選";
+          if (app.is_selected === false) suffix += "落選";
+          return `<span class="tag" style="display:inline-block;background:var(--bg-color);padding:4px 10px;border-radius:12px;margin:4px;border:1px solid var(--border-color);">${escapeHtml(app.name)}${suffix}</span>`;
+        })
+        .join("");
+      root.innerHTML = `
+        <p><a href="recruit.html">← 一覧へ</a></p>
+        <header class="scenario-detail-header">
+          <h1 class="scenario-detail-title">${escapeHtml(r.scenario_title || "未定")}</h1>
+          <span class="recruit-role-badge">募集主: ${escapeHtml(ownerRole)}</span>
+        </header>
+        <section class="scenario-detail-top">
+          <div class="scenario-detail-imagewrap">
+            <img class="scenario-detail-cover" src="img/scenario_default.png" alt="" loading="lazy">
+          </div>
+          <div class="scenario-detail-info">
+            <h2 class="scenario-detail-h2">募集情報</h2>
+            <div class="scenario-info-meta">
+              <div><strong>シナリオ</strong> ${scenLink}</div>
+              <div><strong>募集主:</strong> ${r.owner_name ? `<a href="${escapeHtml(playerPageHref(r.owner_name))}">${escapeHtml(r.owner_name)}</a>` : "—"}（${escapeHtml(ownerRole)}）</div>
+              <div><strong>募集状態:</strong> ${escapeHtml(status)}</div>
+              <div><strong>枠:</strong> ${escapeHtml(gmLine)} ／ ${plLine}</div>
+              <div><strong>PL人数レンジ:</strong> ${escapeHtml(r.capacity_label || "—")}</div>
+              <div><strong>方式:</strong> ${escapeHtml(recruitSelectionModeLabel(r.selection_mode))}</div>
+              <div><strong>応募締切:</strong> ${formatDateTime(r.deadline)}</div>
+            </div>
+            ${scen ? getTrendTagsHtml(scen) : ""}
+            ${r.memo ? `<div class="scenario-base-info"><div><strong>自由記入欄:</strong><br>${renderMultiline(r.memo)}</div></div>` : ""}
+          </div>
+        </section>
+        <section class="scenario-detail-section">
+          <h2 class="scenario-detail-h2">現在の応募者</h2>
+          <div class="scenario-detail-characters">${applicantTags || '<p class="scenario-detail-muted"><small>まだ応募はありません</small></p>'}</div>
+        </section>
+      `;
+      document.title = `${r.scenario_title || "募集"} | FCTZS TRPG部（公開）`;
+      return;
+    }
 
     const cards = (Array.isArray(recruitments) ? recruitments : [])
       .map((r) => {
@@ -494,12 +804,15 @@
         const gmLine = r.gm_open ? "GM: 募集中" : "GM: 確定";
         const plLine = `PL: ${escapeHtml(r.pl_filled)} / ${escapeHtml(r.pl_need)}人`;
         const status = statusLabels[r.status] || r.status || "—";
+        const ownerLine = r.owner_name
+          ? `<div>募集主: ${escapeHtml(ownerRole)} · <a href="${escapeHtml(playerPageHref(r.owner_name))}">${escapeHtml(r.owner_name)}</a></div>`
+          : `<div><span class="recruit-role-badge">募集主: ${escapeHtml(ownerRole)}</span></div>`;
         return `
         <article class="scenarios-card recruit-card ${gmWanted ? "gm-wanted" : ""}" style="border-left: 4px solid var(--primary-color); padding-left: 12px;">
           <img class="scenarios-cover" src="img/scenario_default.png" alt="" loading="lazy">
-          <h2 class="scenarios-title">${escapeHtml(r.scenario_title || "未定")}</h2>
+          <h2 class="scenarios-title"><a class="scenarios-link" href="recruit.html?id=${encodeURIComponent(r.id)}">${escapeHtml(r.scenario_title || "未定")}</a></h2>
           <div class="scenarios-meta">
-            <div><span class="recruit-role-badge">募集主: ${escapeHtml(ownerRole)}</span></div>
+            ${ownerLine}
             <div>締切: ${formatDateTime(r.deadline)}</div>
             <div>${gmLine} ／ ${plLine}</div>
             <div>枠: ${escapeHtml(r.capacity_label || "—")} · ${escapeHtml(status)}</div>
@@ -520,24 +833,34 @@
     const root = document.getElementById("snapshot-main");
     const schedule = await loadData("schedule");
     const rows = (Array.isArray(schedule) ? schedule : [])
-      .map(
-        (row) => `
+      .map((row) => {
+        const players = (row.player_names || []).filter(Boolean);
+        const playerCell = players.length
+          ? players.map((n) => `<a href="${escapeHtml(playerPageHref(n))}">${escapeHtml(n)}</a>`).join("、")
+          : "—";
+        const gmCell = row.gm_name
+          ? `<a href="${escapeHtml(playerPageHref(row.gm_name))}">${escapeHtml(row.gm_name)}</a>`
+          : "—";
+        const title = row.scenario_title || row.run_title || "（不明）";
+        return `
       <tr>
         <td>${formatDateTime(row.start)}</td>
-        <td>${escapeHtml(row.scenario_title || "（不明）")}</td>
-      </tr>`
-      )
+        <td>${escapeHtml(title)}</td>
+        <td>${gmCell}</td>
+        <td>${playerCell}</td>
+      </tr>`;
+      })
       .join("");
 
     root.innerHTML = `
       <h1>セッションカレンダー</h1>
-      <p class="u-muted">予定の一覧です（日時・シナリオ名のみ）。入力・比較機能はありません。</p>
+      <p class="u-muted">予定の一覧です。入力・比較機能はありません。</p>
       <div class="detail-panel" style="overflow-x: auto;">
         <table class="table" style="width: 100%; border-collapse: collapse;">
           <thead>
-            <tr><th style="text-align:left;padding:8px;">日時</th><th style="text-align:left;padding:8px;">シナリオ</th></tr>
+            <tr><th style="text-align:left;padding:8px;">日時</th><th style="text-align:left;padding:8px;">シナリオ</th><th style="text-align:left;padding:8px;">GM</th><th style="text-align:left;padding:8px;">プレイヤー</th></tr>
           </thead>
-          <tbody>${rows || '<tr><td colspan="2">予定がありません</td></tr>'}</tbody>
+          <tbody>${rows || '<tr><td colspan="4">予定がありません</td></tr>'}</tbody>
         </table>
       </div>
     `;
@@ -546,16 +869,64 @@
   async function initPlayersPage() {
     renderNav("players.html");
     const root = document.getElementById("snapshot-main");
+    const nameParam = getQueryParam("name");
     const players = await loadData("players");
-    const cards = (Array.isArray(players) ? players : [])
+    const allPlayers = Array.isArray(players) ? players : [];
+
+    if (nameParam != null && String(nameParam).trim() !== "") {
+      const p = allPlayers.find((row) => String(row.name) === String(nameParam));
+      if (!p) {
+        root.innerHTML = "<p>プレイヤーが見つかりません。</p>";
+        return;
+      }
+      const passed = (p.passed_scenarios || []).filter(Boolean);
+      const passedList = passed.length
+        ? `<ul>${passed.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`
+        : '<p class="u-muted">通過記録なし</p>';
+      const gmList = (p.gm_scenarios || []).filter(Boolean);
+      const gmHtml = gmList.length
+        ? `<ul>${gmList.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`
+        : '<p class="u-muted">GM履歴はまだありません</p>';
+      const chars = (p.characters || []).filter(Boolean);
+      const charHtml = chars.length
+        ? `<div class="scenario-detail-characters">${chars
+            .map(
+              (c) =>
+                `<a class="character-chip" href="characters.html?id=${encodeURIComponent(c.id)}"><img class="character-chip-icon" src="img/character_default.png" alt="${escapeHtml(c.name)}" loading="lazy"><span class="character-chip-name">${escapeHtml(c.name)}</span></a>`
+            )
+            .join("")}</div>`
+        : '<p class="u-muted">登録キャラクターなし</p>';
+      root.innerHTML = `
+        <p><a href="players.html">← 一覧へ</a></p>
+        <h1>${escapeHtml(p.name)}</h1>
+        <div class="player-detail-grid player-detail-grid--columns">
+          <section class="detail-panel">
+            <h2 class="scenario-detail-h2">通過シナリオ</h2>
+            ${passedList}
+          </section>
+          <section class="detail-panel">
+            <h2 class="scenario-detail-h2">GM経験済シナリオ</h2>
+            ${gmHtml}
+          </section>
+        </div>
+        <section class="detail-panel" style="margin-top:1rem;">
+          <h2 class="scenario-detail-h2">所持キャラクター</h2>
+          ${charHtml}
+        </section>
+      `;
+      document.title = `${p.name} | FCTZS TRPG部（公開）`;
+      return;
+    }
+
+    const cards = allPlayers
       .map((p) => {
         const passed = (p.passed_scenarios || []).filter(Boolean);
         const list = passed.length
-          ? `<ul>${passed.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`
+          ? `<ul>${passed.slice(0, 5).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}${passed.length > 5 ? `<li class="u-muted">他 ${passed.length - 5} 件…</li>` : ""}</ul>`
           : "<p class=\"u-muted\">通過記録なし</p>";
         return `
         <article class="detail-panel" style="margin-bottom: 1rem;">
-          <h2 style="margin-top:0;">${escapeHtml(p.name)}</h2>
+          <h2 style="margin-top:0;"><a href="${escapeHtml(playerPageHref(p.name))}">${escapeHtml(p.name)}</a></h2>
           <h3 style="font-size: 1rem;">通過シナリオ</h3>
           ${list}
         </article>`;
@@ -564,7 +935,7 @@
 
     root.innerHTML = `
       <h1>プレイヤー</h1>
-      <p class="u-muted">名前と通過記録のみ掲載しています。</p>
+      <p class="u-muted">名前と通過記録・所持キャラの概要です（閲覧のみ）。</p>
       <div class="card-grid">${cards || "<p>データがありません</p>"}</div>
     `;
   }
@@ -634,9 +1005,9 @@
           <h2>閲覧できる内容</h2>
           <ul>
             <li><strong>Home</strong> — 直近予定と進行中セッションの概要</li>
-            <li><strong>Characters / Sessions / Scenarios</strong> — 部の記録（画像は共通プレースホルダ）</li>
-            <li><strong>Recruit / Schedule</strong> — 募集状況・予定一覧（応募・入力なし）</li>
-            <li><strong>Players / Impressions</strong> — 通過記録・感想（ネタバレ本文は非公開）</li>
+            <li><strong>Characters / Sessions / Scenarios</strong> — 一覧と詳細（キャラ能力・技能・ステータス含む。画像はプレースホルダ）</li>
+            <li><strong>Recruit / Schedule / Players</strong> — 募集・予定・プレイヤー詳細（プレイヤー名表示・応募・入力なし）</li>
+            <li><strong>Impressions</strong> — 感想（ネタバレ本文は非公開）</li>
           </ul>
         </section>
         <section>

@@ -12,16 +12,24 @@ const require = createRequire(import.meta.url);
 const {
   assertSnapshotJsonSafe,
   buildOngoingPublic,
+  buildPassedCharactersByScenario,
+  buildPassedScenarioIdsByCharacter,
   buildPassedScenarioNamesByCharacter,
   buildSessionsPublic,
+  countScenarioInterests,
   extractExternalPassedTitles,
+  groupRowsByCharacterId,
   normalizeExcludedScenarioIds,
   pickCharacterPublic,
+  pickCharacterAttributePublic,
+  pickCharacterSkillPublic,
+  pickCharacterStatusParamPublic,
   pickImpressionPublic,
   pickPlayerPublic,
   pickRecruitPublic,
   pickScenarioPublic,
-  pickSchedulePublic
+  pickSchedulePublic,
+  pickSystemAttributeDefPublic
 } = require("./public-snapshot-lib.cjs");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,6 +46,12 @@ const TABLES = {
   runPlayers: "run_players",
   players: "players",
   playerProfiles: "player_profiles",
+  characterScenarios: "character_scenarios",
+  characterAttributes: "character_attributes",
+  characterStatusParams: "character_status_params",
+  characterSkillList: "character_skill_list",
+  systemAttributes: "system_attributes",
+  scenarioInterests: "scenario_interests",
   recruitments: "recruitments",
   recruitmentApplicants: "recruitment_applicants"
 };
@@ -107,12 +121,53 @@ export async function buildPublicSnapshotPayload(deps, excludedScenarioIds) {
   const [scenarioRows, characterRows, impressionRows, allRuns, allSessions] = await Promise.all([
     deps.fetchPage(`/${TABLES.scenarios}?select=*&order=title.asc`),
     deps.fetchPage(
-      `/${TABLES.characters}?select=id,name,system,job,state&order=id.desc`
+      `/${TABLES.characters}?select=id,name,reading,system,job,state,age,gender,height,weight,origin,memo,race,original_species,player_id&order=id.desc`
     ),
     deps.fetchPage(`/${TABLES.impressions}?select=*&order=created_at.desc`),
-    deps.fetchPage(`/${TABLES.runs}?select=id,title,scenario_id,status,updated_at&order=updated_at.desc`),
+    deps.fetchPage(
+      `/${TABLES.runs}?select=id,title,scenario_id,status,updated_at,gm_id&order=updated_at.desc`
+    ),
     deps.fetchPage(`/${TABLES.sessions}?select=id,run_id,title,start,status&order=start.asc`)
   ]);
+
+  const [
+    interestRows,
+    characterScenarioRows,
+    allCharAttributes,
+    allStatusParams,
+    allSkillRows,
+    systemAttrRows
+  ] = await Promise.all([
+    deps.fetchPage(`/${TABLES.scenarioInterests}?select=scenario_id`),
+    deps.fetchPage(
+      `/${TABLES.characterScenarios}?select=scenario_id,character_id`
+    ),
+    deps.fetchPage(
+      `/${TABLES.characterAttributes}?select=character_id,key,value_int,value_emotion`
+    ),
+    deps.fetchPage(
+      `/${TABLES.characterStatusParams}?select=character_id,kind,label,value,max,sort_order&order=kind.asc,sort_order.asc`
+    ),
+    deps.fetchPage(
+      `/${TABLES.characterSkillList}?select=character_id,name,sort_order,base_value,override_value,display_value`
+    ),
+    deps.fetchPage(
+      `/${TABLES.systemAttributes}?select=system,key,label,kind,sort_order&order=system.asc,sort_order.asc`
+    )
+  ]);
+
+  const interestCountByScenario = countScenarioInterests(interestRows);
+  const attrsByChar = groupRowsByCharacterId(allCharAttributes);
+  const statusByChar = groupRowsByCharacterId(allStatusParams);
+  const skillsByChar = groupRowsByCharacterId(allSkillRows);
+  const systemDefsBySystem = new Map();
+  for (const row of asRows(systemAttrRows)) {
+    const sys = String(row?.system ?? "").trim();
+    if (!sys) continue;
+    if (!systemDefsBySystem.has(sys)) systemDefsBySystem.set(sys, []);
+    const picked = pickSystemAttributeDefPublic(row);
+    if (picked) systemDefsBySystem.get(sys).push(picked);
+  }
 
   const scenarioTitleMap = scenarioTitleById(scenarioRows);
   const runs = asRows(allRuns);
@@ -135,56 +190,116 @@ export async function buildPublicSnapshotPayload(deps, excludedScenarioIds) {
   const characterById = new Map(
     asRows(characterRows).map((row) => [String(row.id), { name: row.name }])
   );
+  const passedCharsByScenario = buildPassedCharactersByScenario(
+    characterScenarioRows,
+    characterById
+  );
 
   const passedByChar = buildPassedScenarioNamesByCharacter(
     runCharacterRows,
     doneRuns,
     scenarioTitleMap
   );
+  const passedIdsByChar = buildPassedScenarioIdsByCharacter(runCharacterRows, doneRuns);
+  for (const row of asRows(characterScenarioRows)) {
+    const cid = String(row?.character_id ?? "").trim();
+    const sid = String(row?.scenario_id ?? "").trim();
+    if (!cid || !sid) continue;
+    if (!passedIdsByChar.has(cid)) passedIdsByChar.set(cid, []);
+    const list = passedIdsByChar.get(cid);
+    if (!list.includes(sid)) list.push(sid);
+  }
 
   const scenarios = asRows(scenarioRows)
-    .map((row) => pickScenarioPublic(row, excludedSet))
+    .map((row) => {
+      const sid = String(row?.id ?? "").trim();
+      const passed = passedCharsByScenario.get(sid) || [];
+      const interest = interestCountByScenario.get(sid) || 0;
+      return pickScenarioPublic(row, excludedSet, interest, passed);
+    })
     .filter(Boolean);
+
+  const [playerRowsEarly] = await Promise.all([
+    deps.fetchPage(`/${TABLES.players}?select=player_id,player_name&order=player_name.asc`)
+  ]);
+  const playerNameById = new Map(
+    asRows(playerRowsEarly).map((p) => [String(p.player_id), p.player_name ?? null])
+  );
+
   const characters = asRows(characterRows)
-    .map((row) =>
-      pickCharacterPublic(row, passedByChar.get(String(row.id)) || [])
-    )
+    .map((row) => {
+      const cid = String(row.id);
+      const pid = String(row.player_id ?? "").trim();
+      const playerName = pid ? playerNameById.get(pid) ?? null : null;
+      const passedNames = [...(passedByChar.get(cid) || [])];
+      const passedIds = [...(passedIdsByChar.get(cid) || [])];
+      for (const sid of passedIds) {
+        const title = scenarioTitleMap.get(sid);
+        if (title && !passedNames.includes(title)) passedNames.push(title);
+      }
+      const sys = String(row.system ?? "").trim();
+      const detailParts = {
+        attributes: (attrsByChar.get(cid) || [])
+          .map(pickCharacterAttributePublic)
+          .filter(Boolean),
+        status_params: (statusByChar.get(cid) || [])
+          .map(pickCharacterStatusParamPublic)
+          .filter(Boolean),
+        skills: (skillsByChar.get(cid) || []).map(pickCharacterSkillPublic).filter(Boolean),
+        system_attribute_defs: systemDefsBySystem.get(sys) || []
+      };
+      return pickCharacterPublic(row, passedNames, passedIds, playerName, detailParts);
+    })
     .filter(Boolean);
   const impressions = asRows(impressionRows).map(pickImpressionPublic).filter(Boolean);
+  const [recruitmentRows, applicantRows, profileRows, runPlayerRows] = await Promise.all([
+    deps.fetchPage(
+      `/${TABLES.recruitments}?select=id,scenario_id,owner_role,recruit_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,status,created_at,memo,owner_player_id&order=created_at.desc`
+    ),
+    deps.fetchPage(
+      `/${TABLES.recruitmentApplicants}?select=recruitment_id,applicant_role,player_id,is_selected`
+    ),
+    deps.fetchPage(
+      `/${TABLES.playerProfiles}?select=player_id,external_passed_scenarios`
+    ),
+    deps.fetchPage(`/${TABLES.runPlayers}?select=run_id,player_id`)
+  ]);
+
+  const playerRows = playerRowsEarly;
+
   const sessions = buildSessionsPublic(
     doneRuns,
     runCharacterRows,
     characterById,
-    doneSessionRows
+    doneSessionRows,
+    playerNameById,
+    runPlayerRows
   );
 
   const scheduledSessions = sessionRows.filter((s) => String(s?.status ?? "") === "scheduled");
   const runById = new Map(runs.map((r) => [String(r.id), r]));
+  const playersByRun = new Map();
+  for (const link of asRows(runPlayerRows)) {
+    const runId = String(link?.run_id ?? "").trim();
+    const pid = String(link?.player_id ?? "").trim();
+    if (!runId || !pid) continue;
+    if (!playersByRun.has(runId)) playersByRun.set(runId, []);
+    const name = playerNameById.get(pid);
+    if (name) playersByRun.get(runId).push(name);
+  }
   const schedule = scheduledSessions
     .map((row) => {
       const run = runById.get(String(row.run_id));
       const title = scenarioTitleMap.get(String(run?.scenario_id ?? "")) || run?.title || null;
-      return pickSchedulePublic(row, title);
+      const gmId = String(run?.gm_id ?? "").trim();
+      const gmName = gmId ? playerNameById.get(gmId) ?? null : null;
+      const plNames = playersByRun.get(String(row.run_id)) || [];
+      return pickSchedulePublic(row, title, run?.title ?? null, gmName, plNames);
     })
     .filter(Boolean)
     .sort((a, b) => String(a.start).localeCompare(String(b.start)));
 
   const ongoing = buildOngoingPublic(runs, scenarioTitleMap, sessionRows);
-
-  const [recruitmentRows, applicantRows, playerRows, profileRows, runPlayerRows] =
-    await Promise.all([
-      deps.fetchPage(
-        `/${TABLES.recruitments}?select=id,scenario_id,owner_role,recruit_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,status,created_at&order=created_at.desc`
-      ),
-      deps.fetchPage(
-        `/${TABLES.recruitmentApplicants}?select=recruitment_id,applicant_role`
-      ),
-      deps.fetchPage(`/${TABLES.players}?select=player_id,player_name&order=player_name.asc`),
-      deps.fetchPage(
-        `/${TABLES.playerProfiles}?select=player_id,external_passed_scenarios`
-      ),
-      deps.fetchPage(`/${TABLES.runPlayers}?select=run_id,player_id`)
-    ]);
 
   const applicantsByRecruitment = new Map();
   for (const row of asRows(applicantRows)) {
@@ -200,7 +315,9 @@ export async function buildPublicSnapshotPayload(deps, excludedScenarioIds) {
       const scenarioTitle =
         scenarioTitleMap.get(String(row.scenario_id ?? "")) || null;
       const applicants = applicantsByRecruitment.get(String(row.id)) || [];
-      return pickRecruitPublic(row, scenarioTitle, applicants);
+      const ownerId = String(row.owner_player_id ?? "").trim();
+      const ownerName = ownerId ? playerNameById.get(ownerId) ?? null : null;
+      return pickRecruitPublic(row, scenarioTitle, applicants, ownerName, playerNameById);
     })
     .filter(Boolean);
 
@@ -221,13 +338,41 @@ export async function buildPublicSnapshotPayload(deps, excludedScenarioIds) {
     if (!list.includes(title)) list.push(title);
   }
 
+  const charactersByPlayerId = new Map();
+  for (const ch of asRows(characterRows)) {
+    const pid = String(ch.player_id ?? "").trim();
+    if (!pid) continue;
+    if (!charactersByPlayerId.has(pid)) charactersByPlayerId.set(pid, []);
+    charactersByPlayerId.get(pid).push(ch);
+  }
+  const gmTitlesByPlayer = new Map();
+  for (const link of asRows(runPlayerRows)) {
+    const runId = String(link?.run_id ?? "").trim();
+    const playerId = String(link?.player_id ?? "").trim();
+    if (!runId || !playerId) continue;
+    const run = runs.find((r) => String(r.id) === runId);
+    if (String(run?.gm_id ?? "") !== playerId) continue;
+    const title = scenarioTitleMap.get(String(run?.scenario_id ?? "")) || "";
+    if (!title) continue;
+    if (!gmTitlesByPlayer.has(playerId)) gmTitlesByPlayer.set(playerId, []);
+    const list = gmTitlesByPlayer.get(playerId);
+    if (!list.includes(title)) list.push(title);
+  }
+
   const players = asRows(playerRows)
     .map((row) => {
       const playerId = String(row.player_id ?? "").trim();
       const fromRuns = passedTitlesByPlayer.get(playerId) || [];
       const profile = profilesByPlayer.get(playerId);
       const external = extractExternalPassedTitles(profile?.external_passed_scenarios);
-      return pickPlayerPublic(row.player_name, [...fromRuns, ...external]);
+      const charSummaries = charactersByPlayerId.get(playerId) || [];
+      const gmTitles = gmTitlesByPlayer.get(playerId) || [];
+      return pickPlayerPublic(
+        row.player_name,
+        [...fromRuns, ...external],
+        charSummaries,
+        gmTitles
+      );
     })
     .filter((p) => p.name);
 

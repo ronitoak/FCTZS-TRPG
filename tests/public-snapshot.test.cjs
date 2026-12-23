@@ -4,12 +4,17 @@ const assert = require("node:assert/strict");
 const {
   FORBIDDEN_SNAPSHOT_SUBSTRINGS,
   assertSnapshotJsonSafe,
+  buildOngoingPublic,
+  buildPassedScenarioNamesByCharacter,
   buildSessionsPublic,
   findForbiddenSnapshotSubstrings,
   normalizeExcludedScenarioIds,
   pickCharacterPublic,
   pickImpressionPublic,
-  pickScenarioPublic
+  pickPlayerPublic,
+  pickRecruitPublic,
+  pickScenarioPublic,
+  pickSchedulePublic
 } = require("../scripts/public-snapshot-lib.cjs");
 
 test("除外シナリオIDの正規化", () => {
@@ -43,22 +48,26 @@ test("シナリオ: 列ホワイトリストと trend_*、除外時は descripti
   assert.equal(open.description, "secret pitch");
 });
 
-test("キャラクター: テキスト項目のみ", () => {
-  const picked = pickCharacterPublic({
-    id: "c1",
-    name: "N",
-    system: "coc7",
-    job: "J",
-    state: "survived",
-    player_id: "p1",
-    image_url: "x"
-  });
+test("キャラクター: 通過シナリオ名付きテキスト項目のみ", () => {
+  const picked = pickCharacterPublic(
+    {
+      id: "c1",
+      name: "N",
+      system: "coc7",
+      job: "J",
+      state: "survived",
+      player_id: "p1",
+      image_url: "x"
+    },
+    ["シナリオA"]
+  );
   assert.deepEqual(picked, {
     id: "c1",
     name: "N",
     system: "coc7",
     job: "J",
-    state: "survived"
+    state: "survived",
+    passed_scenario_names: ["シナリオA"]
   });
 });
 
@@ -102,6 +111,67 @@ test("セッション記録: 終了卓のみ・予定セッション除外・キ
   assert.equal(out[0].records.length, 1);
   assert.equal(out[0].records[0].title, "完走");
   assert.equal(Object.prototype.hasOwnProperty.call(out[0], "gm_id"), false);
+});
+
+test("募集: 応募者名なし・埋まり具合のみ", () => {
+  const picked = pickRecruitPublic(
+    {
+      id: "rec1",
+      owner_role: "GM",
+      target_count: 3,
+      min_count: 2,
+      deadline: "2099-01-01",
+      status: "open"
+    },
+    "シナリオX",
+    [{ applicant_role: "PL" }, { applicant_role: "PL" }]
+  );
+  assert.equal(picked.scenario_title, "シナリオX");
+  assert.equal(picked.owner_role, "GM");
+  assert.equal(picked.pl_filled, 2);
+  assert.equal(picked.pl_need, 3);
+  assert.equal(picked.gm_open, false);
+  assert.equal(picked.capacity_label, "2-3人");
+  assert.equal(Object.prototype.hasOwnProperty.call(picked, "owner_player_id"), false);
+});
+
+test("予定: 日時とシナリオ名のみ", () => {
+  const row = pickSchedulePublic(
+    { id: "ses1", start: "2026-05-01T12:00:00Z", status: "scheduled", run_id: "r1" },
+    "タイトル"
+  );
+  assert.deepEqual(row, {
+    id: "ses1",
+    start: "2026-05-01T12:00:00Z",
+    scenario_title: "タイトル"
+  });
+});
+
+test("プレイヤー: 名前と通過タイトルのみ", () => {
+  const row = pickPlayerPublic("太郎", ["A", "B", "A"]);
+  assert.deepEqual(row, { name: "太郎", passed_scenarios: ["A", "B"] });
+});
+
+test("キャラ通過シナリオ名の集計", () => {
+  const map = new Map([["s1", "シナリオ1"]]);
+  const byChar = buildPassedScenarioNamesByCharacter(
+    [{ run_id: "r1", character_id: "c1" }],
+    [{ id: "r1", status: "done", scenario_id: "s1" }],
+    map
+  );
+  assert.deepEqual(byChar.get("c1"), ["シナリオ1"]);
+});
+
+test("進行中卓: プレイヤー名なし", () => {
+  const scenMap = new Map([["s1", "S"]]);
+  const out = buildOngoingPublic(
+    [{ id: "r1", title: "卓", scenario_id: "s1", status: "active" }],
+    scenMap,
+    [{ run_id: "r1", start: "2099-06-01T15:00:00Z", status: "scheduled" }]
+  );
+  assert.equal(out.length, 1);
+  assert.equal(out[0].scenario_title, "S");
+  assert.equal(out[0].next_start, new Date("2099-06-01T15:00:00Z").toISOString());
 });
 
 test("自己チェック: 禁止部分文字列検出", () => {
@@ -160,6 +230,13 @@ test("buildPublicSnapshotPayload: モック Supabase で整形結果を検証", 
               scenario_id: "s1",
               status: "done",
               updated_at: "2026-01-01"
+            },
+            {
+              id: "r2",
+              title: "Active",
+              scenario_id: "s1",
+              status: "active",
+              updated_at: "2026-01-02"
             }
           ];
         }
@@ -174,8 +251,39 @@ test("buildPublicSnapshotPayload: モック Supabase で整形結果を検証", 
               title: "完走",
               start: "2026-01-01",
               status: "done"
+            },
+            {
+              id: "rec2",
+              run_id: "r2",
+              title: "次回",
+              start: "2099-06-01T12:00:00Z",
+              status: "scheduled"
             }
           ];
+        }
+        if (path.includes("/recruitments")) {
+          return [
+            {
+              id: "rc1",
+              scenario_id: "s1",
+              owner_role: "PL",
+              target_count: 2,
+              deadline: "2099-01-01",
+              status: "open"
+            }
+          ];
+        }
+        if (path.includes("/recruitment_applicants")) {
+          return [{ recruitment_id: "rc1", applicant_role: "GM" }];
+        }
+        if (path.includes("/players")) {
+          return [{ player_id: "p1", player_name: "太郎" }];
+        }
+        if (path.includes("/player_profiles")) {
+          return [{ player_id: "p1", external_passed_scenarios: [{ id: "x", title: "部活外" }] }];
+        }
+        if (path.includes("/run_players")) {
+          return [{ run_id: "r1", player_id: "p1" }];
         }
         return [];
       }
@@ -186,13 +294,53 @@ test("buildPublicSnapshotPayload: モック Supabase で整形結果を検証", 
   assert.equal(payload.scenarios[0].description, null);
   assert.equal(payload.impressions[0].body, null);
   assert.equal(payload.sessions[0].character_names[0], "Hero");
+  assert.equal(payload.characters[0].passed_scenario_names[0], "S");
+  assert.equal(payload.recruit[0].gm_open, false);
+  assert.equal(payload.schedule.length, 1);
+  assert.equal(payload.ongoing.length, 1);
+  assert.equal(payload.players[0].passed_scenarios.includes("S"), true);
+  assert.equal(payload.players[0].passed_scenarios.includes("部活外"), true);
 
   const dir = mkdtempSync(join(tmpdir(), "fctzs-snap-"));
   try {
     writePublicSnapshotFiles(payload, dir);
     const imp = readFileSync(join(dir, "impressions.json"), "utf8");
     assert.equal(assertSnapshotJsonSafe(imp).ok, true);
+    const names = [
+      "scenarios",
+      "characters",
+      "sessions",
+      "impressions",
+      "schedule",
+      "recruit",
+      "players",
+      "ongoing"
+    ];
+    for (const name of names) {
+      assert.equal(assertSnapshotJsonSafe(readFileSync(join(dir, `${name}.json`), "utf8")).ok, true);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("リポジトリの data/*.json は空配列で自己チェックを通す", () => {
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const dir = join(__dirname, "..", "public-snapshot", "data");
+  const names = [
+    "scenarios",
+    "characters",
+    "sessions",
+    "impressions",
+    "schedule",
+    "recruit",
+    "players",
+    "ongoing"
+  ];
+  for (const name of names) {
+    const raw = readFileSync(join(dir, `${name}.json`), "utf8");
+    assert.equal(assertSnapshotJsonSafe(raw).ok, true);
+    assert.deepEqual(JSON.parse(raw), []);
   }
 });

@@ -7,7 +7,10 @@ const {
   buildOngoingPublic,
   buildPassedScenarioNamesByCharacter,
   buildSessionsPublic,
+  filterSnapshotCharacters,
+  filterSnapshotScenarios,
   findForbiddenSnapshotSubstrings,
+  formatSnapshotListCount,
   normalizeExcludedScenarioIds,
   pickCharacterPublic,
   pickImpressionPublic,
@@ -16,6 +19,61 @@ const {
   pickScenarioPublic,
   pickSchedulePublic
 } = require("../scripts/public-snapshot-lib.cjs");
+
+test("スナップショット一覧検索: シナリオ（タイトル・作者・システム）", () => {
+  const rows = [
+    { id: "1", title: "Dark House", author: "Alice", system: "coc7" },
+    { id: "2", title: "忍者", author: "Bob", system: "shinobigami" },
+    { id: "3", title: "その他卓", author: "Carol", system: "other" }
+  ];
+  assert.equal(filterSnapshotScenarios(rows, "").length, 3);
+  assert.deepEqual(
+    filterSnapshotScenarios(rows, "dark").map((r) => r.id),
+    ["1"]
+  );
+  assert.deepEqual(
+    filterSnapshotScenarios(rows, "alice").map((r) => r.id),
+    ["1"]
+  );
+  assert.deepEqual(
+    filterSnapshotScenarios(rows, "COC7").map((r) => r.id),
+    ["1"]
+  );
+  assert.deepEqual(
+    filterSnapshotScenarios(rows, "シノビ").map((r) => r.id),
+    ["2"]
+  );
+  assert.equal(filterSnapshotScenarios(rows, "nomatch").length, 0);
+});
+
+test("スナップショット一覧検索: キャラクター（名前・システム・職業）", () => {
+  const rows = [
+    { id: "c1", name: "探偵太郎", system: "coc7", job: "私家探偵" },
+    { id: "c2", name: "忍ハナ", system: "shinobigami", job: "くノ一" }
+  ];
+  assert.equal(filterSnapshotCharacters(rows, "  ").length, 2);
+  assert.deepEqual(
+    filterSnapshotCharacters(rows, "太郎").map((r) => r.id),
+    ["c1"]
+  );
+  assert.deepEqual(
+    filterSnapshotCharacters(rows, "ソード").map((r) => r.id),
+    []
+  );
+  assert.deepEqual(
+    filterSnapshotCharacters(rows, "クトゥルフ").map((r) => r.id),
+    ["c1"]
+  );
+  assert.deepEqual(
+    filterSnapshotCharacters(rows, "くノ").map((r) => r.id),
+    ["c2"]
+  );
+});
+
+test("スナップショット一覧件数表示", () => {
+  assert.equal(formatSnapshotListCount(5, 5), "全 5 件");
+  assert.equal(formatSnapshotListCount(2, 5), "2 件 / 全 5 件");
+});
 
 test("除外シナリオIDの正規化", () => {
   assert.deepEqual(normalizeExcludedScenarioIds([" a ", "a", "", null]), ["a"]);

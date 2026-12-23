@@ -27,6 +27,99 @@
     return SYSTEM_LABELS[key] || key || "—";
   }
 
+  /** public-snapshot-lib.cjs の filterSnapshot* と同等（ブラウザ用） */
+  function normalizeSnapshotSearchKeyword(keyword) {
+    return String(keyword ?? "").trim().toLowerCase();
+  }
+
+  function formatSnapshotListCount(shown, total) {
+    const n = Number(shown) || 0;
+    const t = Number(total) || 0;
+    if (n === t) return `全 ${t} 件`;
+    return `${n} 件 / 全 ${t} 件`;
+  }
+
+  function scenarioMatchesSnapshotKeyword(scenario, keywordLower) {
+    if (!keywordLower) return true;
+    const title = String(scenario?.title ?? "").toLowerCase();
+    const author = String(scenario?.author ?? "").toLowerCase();
+    const systemKey = String(scenario?.system ?? "").toLowerCase();
+    const systemLabel = systemDisplayName(scenario?.system).replace(/—/g, "").toLowerCase();
+    return (
+      title.includes(keywordLower) ||
+      author.includes(keywordLower) ||
+      systemKey.includes(keywordLower) ||
+      (systemLabel && systemLabel.includes(keywordLower))
+    );
+  }
+
+  function filterSnapshotScenarios(scenarios, keyword) {
+    const list = Array.isArray(scenarios) ? scenarios : [];
+    const kw = normalizeSnapshotSearchKeyword(keyword);
+    if (!kw) return list.slice();
+    return list.filter((row) => scenarioMatchesSnapshotKeyword(row, kw));
+  }
+
+  function characterMatchesSnapshotKeyword(character, keywordLower) {
+    if (!keywordLower) return true;
+    const name = String(character?.name ?? "").toLowerCase();
+    const job = String(character?.job ?? "").toLowerCase();
+    const systemKey = String(character?.system ?? "").toLowerCase();
+    const systemLabel = systemDisplayName(character?.system).replace(/—/g, "").toLowerCase();
+    return (
+      name.includes(keywordLower) ||
+      job.includes(keywordLower) ||
+      systemKey.includes(keywordLower) ||
+      (systemLabel && systemLabel.includes(keywordLower))
+    );
+  }
+
+  function filterSnapshotCharacters(characters, keyword) {
+    const list = Array.isArray(characters) ? characters : [];
+    const kw = normalizeSnapshotSearchKeyword(keyword);
+    if (!kw) return list.slice();
+    return list.filter((row) => characterMatchesSnapshotKeyword(row, kw));
+  }
+
+  function renderScenarioCards(scenarios) {
+    return scenarios
+      .map(
+        (s) => `
+      <article class="scenarios-card">
+        <img class="scenarios-cover" src="img/scenario_default.png" alt="${escapeHtml(s.title)}" loading="lazy">
+        <h2 class="scenarios-title"><a class="scenarios-link" href="scenarios.html?id=${encodeURIComponent(s.id)}">${escapeHtml(s.title)}</a></h2>
+        <div class="scenarios-meta">
+          ${s.system ? `<div>System: ${escapeHtml(systemDisplayName(s.system))}</div>` : ""}
+          <div>Players: ${s.min_players === s.max_players ? `${escapeHtml(s.min_players)}人` : `${escapeHtml(s.min_players)}〜${escapeHtml(s.max_players)}人`}</div>
+          ${s.play_time_minutes ? `<div>Time: ${escapeHtml(s.play_time_minutes)}分</div>` : ""}
+        </div>
+      </article>`
+      )
+      .join("");
+  }
+
+  function renderCharacterCards(characters) {
+    return characters
+      .map((c) => {
+        const passed = (c.passed_scenario_names || []).filter(Boolean);
+        const passedHtml = passed.length
+          ? `<div>通過: ${escapeHtml(passed.join("、"))}</div>`
+          : "";
+        return `
+      <article class="character-card ${escapeHtml(c.state || "")}">
+        <img class="character-thumb" src="img/character_default.png" alt="${escapeHtml(c.name)}" loading="lazy">
+        <h2 class="character-title">${escapeHtml(c.name)}</h2>
+        <div class="character-meta">
+          <div>職業: ${escapeHtml(c.job || "—")}</div>
+          <div>状態: ${escapeHtml(stateLabel(c.state))}</div>
+          <div>System: ${escapeHtml(systemDisplayName(c.system))}</div>
+          ${passedHtml}
+        </div>
+      </article>`;
+      })
+      .join("");
+  }
+
   function formatDateTime(iso) {
     if (!iso) return "—";
     const d = new Date(iso);
@@ -265,54 +358,80 @@
       document.title = `${s.title || "シナリオ"} | FCTZS TRPG部（公開）`;
       return;
     }
-    const cards = scenarios
-      .map(
-        (s) => `
-      <article class="scenarios-card">
-        <img class="scenarios-cover" src="img/scenario_default.png" alt="${escapeHtml(s.title)}" loading="lazy">
-        <h2 class="scenarios-title"><a class="scenarios-link" href="scenarios.html?id=${encodeURIComponent(s.id)}">${escapeHtml(s.title)}</a></h2>
-        <div class="scenarios-meta">
-          ${s.system ? `<div>System: ${escapeHtml(systemDisplayName(s.system))}</div>` : ""}
-          <div>Players: ${s.min_players === s.max_players ? `${escapeHtml(s.min_players)}人` : `${escapeHtml(s.min_players)}〜${escapeHtml(s.max_players)}人`}</div>
-          ${s.play_time_minutes ? `<div>Time: ${escapeHtml(s.play_time_minutes)}分</div>` : ""}
-        </div>
-      </article>`
-      )
-      .join("");
+    const allScenarios = Array.isArray(scenarios) ? scenarios : [];
+    const updateScenarioList = (keyword) => {
+      const filtered = filterSnapshotScenarios(allScenarios, keyword);
+      const countEl = document.getElementById("snapshot-scenarios-count");
+      const gridEl = document.getElementById("snapshot-scenarios-grid");
+      if (countEl) countEl.textContent = formatSnapshotListCount(filtered.length, allScenarios.length);
+      if (gridEl) {
+        gridEl.innerHTML =
+          filtered.length > 0 ? renderScenarioCards(filtered) : "<p>該当するシナリオがありません</p>";
+      }
+    };
+
     root.innerHTML = `
       <h1>シナリオ集</h1>
       <p>この部活動で遊んだシナリオたち</p>
-      <div class="scenarios-grid">${cards || "<p>データがありません</p>"}</div>
+      <div class="search-filter-panel">
+        <h3 style="margin-top: 0; margin-bottom: 10px; font-size: 16px;">検索・絞り込み</h3>
+        <div class="filter-controls" style="margin-bottom: 15px;">
+          <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 200px;">
+            <label for="filter-keyword" style="display: block; font-weight: bold; margin-bottom: 5px;">キーワード (タイトル・作者・システム)</label>
+            <input type="text" id="filter-keyword" placeholder="キーワードを入力" class="form-control" style="width: 100%;" autocomplete="off">
+          </div>
+        </div>
+      </div>
+      <p id="snapshot-scenarios-count" class="u-muted" style="font-size: 0.85rem; margin: 0 0 10px;">${escapeHtml(formatSnapshotListCount(allScenarios.length, allScenarios.length))}</p>
+      <div class="scenarios-grid" id="snapshot-scenarios-grid">${
+        allScenarios.length > 0 ? renderScenarioCards(allScenarios) : "<p>データがありません</p>"
+      }</div>
     `;
+
+    const filterKeyword = document.getElementById("filter-keyword");
+    if (filterKeyword) {
+      filterKeyword.addEventListener("input", () => updateScenarioList(filterKeyword.value));
+    }
   }
 
   async function initCharactersPage() {
     renderNav("characters.html");
     const root = document.getElementById("snapshot-main");
     const characters = await loadData("characters");
-    const cards = characters
-      .map((c) => {
-        const passed = (c.passed_scenario_names || []).filter(Boolean);
-        const passedHtml = passed.length
-          ? `<div>通過: ${escapeHtml(passed.join("、"))}</div>`
-          : "";
-        return `
-      <article class="character-card ${escapeHtml(c.state || "")}">
-        <img class="character-thumb" src="img/character_default.png" alt="${escapeHtml(c.name)}" loading="lazy">
-        <h2 class="character-title">${escapeHtml(c.name)}</h2>
-        <div class="character-meta">
-          <div>職業: ${escapeHtml(c.job || "—")}</div>
-          <div>状態: ${escapeHtml(stateLabel(c.state))}</div>
-          <div>System: ${escapeHtml(systemDisplayName(c.system))}</div>
-          ${passedHtml}
-        </div>
-      </article>`;
-      })
-      .join("");
+    const allCharacters = Array.isArray(characters) ? characters : [];
+
+    const updateCharacterList = (keyword) => {
+      const filtered = filterSnapshotCharacters(allCharacters, keyword);
+      const countEl = document.getElementById("snapshot-characters-count");
+      const gridEl = document.getElementById("snapshot-characters-grid");
+      if (countEl) countEl.textContent = formatSnapshotListCount(filtered.length, allCharacters.length);
+      if (gridEl) {
+        gridEl.innerHTML =
+          filtered.length > 0 ? renderCharacterCards(filtered) : "<p>該当するキャラクターがありません</p>";
+      }
+    };
+
     root.innerHTML = `
       <h1>キャラクター</h1>
-      <div class="character-grid">${cards || "<p>データがありません</p>"}</div>
+      <div class="search-filter-panel">
+        <h3 style="margin-top: 0; margin-bottom: 10px; font-size: 16px;">検索</h3>
+        <div class="filter-controls" style="margin-bottom: 15px;">
+          <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 200px;">
+            <label for="filter-keyword" style="display: block; font-weight: bold; margin-bottom: 5px;">キーワード (名前・システム・職業)</label>
+            <input type="text" id="filter-keyword" placeholder="キーワードを入力" class="form-control" style="width: 100%;" autocomplete="off">
+          </div>
+        </div>
+      </div>
+      <p id="snapshot-characters-count" class="u-muted" style="font-size: 0.85rem; margin: 0 0 10px;">${escapeHtml(formatSnapshotListCount(allCharacters.length, allCharacters.length))}</p>
+      <div class="character-grid" id="snapshot-characters-grid">${
+        allCharacters.length > 0 ? renderCharacterCards(allCharacters) : "<p>データがありません</p>"
+      }</div>
     `;
+
+    const filterKeyword = document.getElementById("filter-keyword");
+    if (filterKeyword) {
+      filterKeyword.addEventListener("input", () => updateCharacterList(filterKeyword.value));
+    }
   }
 
   async function initSessionsPage() {

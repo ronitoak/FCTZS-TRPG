@@ -11,6 +11,72 @@ const FORBIDDEN_SNAPSHOT_SUBSTRINGS = Object.freeze([
   "r2.dev"
 ]);
 
+const SNAPSHOT_SYSTEM_LABELS = Object.freeze({
+  coc6: "クトゥルフ神話TRPG 6版",
+  coc7: "クトゥルフ神話TRPG 7版",
+  shinobigami: "シノビガミ",
+  swordworld: "ソードワールド2.5",
+  other: "その他"
+});
+
+function snapshotSystemDisplayName(system) {
+  const key = String(system ?? "").trim();
+  return SNAPSHOT_SYSTEM_LABELS[key] || key || "";
+}
+
+function normalizeSnapshotSearchKeyword(keyword) {
+  return String(keyword ?? "").trim().toLowerCase();
+}
+
+function formatSnapshotListCount(shown, total) {
+  const n = Number(shown) || 0;
+  const t = Number(total) || 0;
+  if (n === t) return `全 ${t} 件`;
+  return `${n} 件 / 全 ${t} 件`;
+}
+
+function scenarioMatchesSnapshotKeyword(scenario, keywordLower) {
+  if (!keywordLower) return true;
+  const title = String(scenario?.title ?? "").toLowerCase();
+  const author = String(scenario?.author ?? "").toLowerCase();
+  const systemKey = String(scenario?.system ?? "").toLowerCase();
+  const systemLabel = snapshotSystemDisplayName(scenario?.system).toLowerCase();
+  return (
+    title.includes(keywordLower) ||
+    author.includes(keywordLower) ||
+    systemKey.includes(keywordLower) ||
+    systemLabel.includes(keywordLower)
+  );
+}
+
+function filterSnapshotScenarios(scenarios, keyword) {
+  const list = Array.isArray(scenarios) ? scenarios : [];
+  const kw = normalizeSnapshotSearchKeyword(keyword);
+  if (!kw) return list.slice();
+  return list.filter((row) => scenarioMatchesSnapshotKeyword(row, kw));
+}
+
+function characterMatchesSnapshotKeyword(character, keywordLower) {
+  if (!keywordLower) return true;
+  const name = String(character?.name ?? "").toLowerCase();
+  const job = String(character?.job ?? "").toLowerCase();
+  const systemKey = String(character?.system ?? "").toLowerCase();
+  const systemLabel = snapshotSystemDisplayName(character?.system).toLowerCase();
+  return (
+    name.includes(keywordLower) ||
+    job.includes(keywordLower) ||
+    systemKey.includes(keywordLower) ||
+    systemLabel.includes(keywordLower)
+  );
+}
+
+function filterSnapshotCharacters(characters, keyword) {
+  const list = Array.isArray(characters) ? characters : [];
+  const kw = normalizeSnapshotSearchKeyword(keyword);
+  if (!kw) return list.slice();
+  return list.filter((row) => characterMatchesSnapshotKeyword(row, kw));
+}
+
 const SCENARIO_BASE_KEYS = [
   "id",
   "title",
@@ -334,6 +400,12 @@ function assertSnapshotJsonSafe(jsonString, needles = FORBIDDEN_SNAPSHOT_SUBSTRI
 
 module.exports = {
   FORBIDDEN_SNAPSHOT_SUBSTRINGS,
+  SNAPSHOT_SYSTEM_LABELS,
+  snapshotSystemDisplayName,
+  normalizeSnapshotSearchKeyword,
+  formatSnapshotListCount,
+  filterSnapshotScenarios,
+  filterSnapshotCharacters,
   normalizeExcludedScenarioIds,
   pickScenarioPublic,
   pickCharacterPublic,

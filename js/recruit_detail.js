@@ -81,10 +81,14 @@ function renderDetail() {
         : Utils.DEFAULT_SCENARIO_COVER;
     const fallback = Utils.DEFAULT_SCENARIO_COVER;
 
-    const isGMWanted = currentRecruit.recruit_role === "GM";
-    const roleBadge = isGMWanted
-        ? `<span class="recruit-role-badge" style="background:#fff5f5; color:#c53030; border: 1px solid #fc8181; padding: 4px 8px; border-radius: 4px; font-size: 0.9em; font-weight: bold;">GM募集</span>`
-        : `<span class="recruit-role-badge" style="background:#ebf8ff; color:#2b6cb0; border: 1px solid #90cdf4; padding: 4px 8px; border-radius: 4px; font-size: 0.9em; font-weight: bold;">PL募集</span>`;
+    const ownerRole = Utils.recruitOwnerRole(currentRecruit);
+    const roleBadge = `<span class="recruit-role-badge" style="background:#edf2f7; color:#2d3748; border: 1px solid #cbd5e0; padding: 4px 8px; border-radius: 4px; font-size: 0.9em; font-weight: bold;">参加者募集（募集主: ${ownerRole}）</span>`;
+
+    const playerNameById = new Map(allPlayers.map(p => [String(p.player_id), p.player_name]));
+    const slotLines = Utils.formatRecruitSlotLines(currentRecruit, currentApplicants, {
+        ownerName: ownerName,
+        playerNameById
+    });
 
     let statusText = "募集中";
     if (currentRecruit.status === "fulfilled") statusText = "満員";
@@ -95,19 +99,26 @@ function renderDetail() {
     const deadlineLabel = Utils.formatRecruitDeadline(currentRecruit.deadline);
     const deadlinePassed = Utils.isRecruitDeadlinePassed(currentRecruit);
     const canApply = currentRecruit.status === "open" && !deadlinePassed;
+    const plApplicantCount = currentApplicants.filter(
+        (a) => Utils.applicantRoleForRow(a, currentRecruit) === "PL"
+    ).length;
+    const plSlotCap = ownerRole === "PL"
+        ? Math.max(0, Number(currentRecruit.target_count || 1) - 1)
+        : Number(currentRecruit.target_count || 1);
     const needsLottery = String(currentRecruit.selection_mode) === "lottery"
         && !currentRecruit.lottery_drawn_at
         && (currentRecruit.status === "closed" || deadlinePassed)
-        && currentApplicants.length > Number(currentRecruit.target_count || 0);
+        && plApplicantCount > plSlotCap;
 
     const trendTagsHtml = scenarioObj ? Utils.getTrendTagsHtml(scenarioObj) : "";
 
     const applicantTags = currentApplicants.map(app => {
         const pObj = allPlayers.find(p => p.player_id === app.player_id);
         const name = pObj ? pObj.player_name : app.player_id;
-        let suffix = "";
-        if (app.is_selected === true) suffix = "（当選）";
-        if (app.is_selected === false) suffix = "（落選）";
+        const roleTag = Utils.applicantRoleForRow(app, currentRecruit) === "GM" ? "GM" : "PL";
+        let suffix = `（${roleTag}）`;
+        if (app.is_selected === true) suffix += "当選";
+        if (app.is_selected === false) suffix += "落選";
         return `<span class="tag" style="display: inline-block; background: var(--bg-color); padding: 4px 10px; border-radius: 12px; margin: 4px; border: 1px solid var(--border-color);">${Utils.escapeHtml(name + suffix)}</span>`;
     }).join("");
 
@@ -140,7 +151,8 @@ function renderDetail() {
                 <div><strong>シナリオ</strong> ${scenarioObj ? `<a class="session-detail-link" href="../scenarios/detail.html?id=${encodeURIComponent(currentRecruit.scenario_id)}">${Utils.escapeHtml(scenarioName ?? currentRecruit.scenario_id)}</a>` : "（不明）"}</div>
                 <div><strong>募集主:</strong> ${Utils.escapeHtml(ownerName)}</div>
                 <div><strong>募集状態:</strong> ${Utils.escapeHtml(statusText)}</div>
-                <div><strong>募集人数:</strong> ${Utils.escapeHtml(capacityLabel)} （現在の応募: ${currentApplicants.length}人）</div>
+                <div><strong>枠:</strong> ${Utils.escapeHtml(slotLines.gmLine)} ／ ${Utils.escapeHtml(slotLines.plLine)}</div>
+                <div><strong>PL人数レンジ:</strong> ${Utils.escapeHtml(capacityLabel)} （応募行: ${currentApplicants.length}件）</div>
                 <div><strong>方式:</strong> ${Utils.escapeHtml(modeLabel)}</div>
                 <div><strong>応募締切:</strong> ${Utils.escapeHtml(deadlineLabel)}</div>
             </div>
@@ -222,7 +234,7 @@ async function setupActionForms() {
         const modal = document.getElementById("edit-recruit-modal");
         const form = document.getElementById("edit-recruit-form");
         if (!modal || !form) return;
-        form.recruit_role.value = currentRecruit.recruit_role || "PL";
+        form.owner_role.value = Utils.recruitOwnerRole(currentRecruit) || "PL";
         form.min_count.value = currentRecruit.min_count || 1;
         form.target_count.value = currentRecruit.target_count || 1;
         form.selection_mode.value = currentRecruit.selection_mode || "first_come";
@@ -262,11 +274,13 @@ async function setupActionForms() {
                 return;
             }
             const deadlineIso = new Date(deadlineLocal).toISOString();
+            const ownerRole = form.owner_role.value;
             const submitBtn = form.querySelector("button[type=submit]");
             if (submitBtn) submitBtn.disabled = true;
             try {
                 await Utils.apiPatch("recruitments", {
-                    recruit_role: form.recruit_role.value,
+                    owner_role: ownerRole,
+                    recruit_role: ownerRole === "GM" ? "PL" : "GM",
                     scenario_id: form.scenario_id.value || null,
                     min_count: minCount,
                     target_count: targetCount,
@@ -291,7 +305,7 @@ async function setupActionForms() {
         extendInput.value = new Date(next.getTime() - next.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     }
 
-    document.getElementById("btn-apply")?.addEventListener("click", async () => {
+    async function submitApplication(applicantRole) {
         if (!me?.player_id) {
           Utils.showToast("ログイン中のプレイヤーを解決できません。", "error");
           return;
@@ -309,16 +323,58 @@ async function setupActionForms() {
         btn.disabled = true;
 
         try {
-            await Utils.apiPost("recruitment_applicants", [{
-                recruitment_id: currentRecruit.id
-            }]);
+            const payload = { recruitment_id: currentRecruit.id };
+            if (Utils.recruitOwnerRole(currentRecruit) === "PL") {
+                payload.applicant_role = applicantRole;
+            }
+            await Utils.apiPost("recruitment_applicants", [payload]);
             Utils.showToast("応募しました！", "success");
+            document.getElementById("apply-role-modal")?.close();
             await refreshRecruitDetail();
         } catch (err) {
             console.error(err);
             Utils.showToast("応募に失敗しました: " + (err.message || "特設サイト関連に報告してください。"), "error");
             btn.disabled = false;
         }
+    }
+
+    document.getElementById("btn-apply")?.addEventListener("click", async () => {
+        const ownerIsPl = Utils.recruitOwnerRole(currentRecruit) === "PL";
+        if (ownerIsPl) {
+            const gmTaken = currentApplicants.some(
+                (a) => Utils.applicantRoleForRow(a, currentRecruit) === "GM"
+            );
+            const modal = document.getElementById("apply-role-modal");
+            const select = document.getElementById("apply-applicant-role");
+            const hint = document.getElementById("apply-role-hint");
+            if (select) {
+                select.innerHTML = "";
+                const plOpt = document.createElement("option");
+                plOpt.value = "PL";
+                plOpt.textContent = "プレイヤー（PL）";
+                select.appendChild(plOpt);
+                if (!gmTaken) {
+                    const gmOpt = document.createElement("option");
+                    gmOpt.value = "GM";
+                    gmOpt.textContent = "ゲームマスター（GM）";
+                    select.appendChild(gmOpt);
+                }
+            }
+            if (hint) {
+                hint.textContent = gmTaken
+                    ? "GM 枠は埋まっています。PL として応募できます。"
+                    : "GM 枠は先着1人です。";
+            }
+            modal?.showModal();
+            return;
+        }
+        await submitApplication("PL");
+    });
+
+    document.getElementById("apply-role-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const role = document.getElementById("apply-applicant-role")?.value || "PL";
+        await submitApplication(role);
     });
 
     document.getElementById("btn-cancel-apply")?.addEventListener("click", async () => {

@@ -106,6 +106,54 @@
                 </form>
             </div>
         </dialog>
+
+        <dialog id="scenario-play-create-modal" class="modal">
+            <div class="modal-content" style="max-width: 520px;">
+                <h3>参加者募集を作成</h3>
+                <p class="u-muted">このシナリオで卓を組むための参加者募集を立てます。</p>
+                <form id="scenario-play-create-form">
+                    <div class="form-group">
+                        <label>あなたの役割</label>
+                        <select name="owner_role" class="form-control" required>
+                            <option value="PL" selected>プレイヤー（PL）</option>
+                            <option value="GM">ゲームマスター（GM）</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>PL人数（下限）</label>
+                        <input type="number" name="min_count" required min="1" max="100" class="form-control">
+                    </div>
+                    <div class="form-group">
+                        <label>PL人数（上限）</label>
+                        <input type="number" name="target_count" required min="1" max="100" class="form-control">
+                    </div>
+                    <div class="form-group">
+                        <label>応募締切</label>
+                        <input type="datetime-local" name="deadline" id="scenario-play-deadline" required class="form-control">
+                    </div>
+                    <div class="form-group">
+                        <label>備考（任意）</label>
+                        <textarea name="memo" rows="3" class="form-control" placeholder="希望日程や傾向など"></textarea>
+                    </div>
+                    <input type="hidden" name="selection_mode" value="first_come">
+                    <div class="modal-actions">
+                        <button type="submit" class="btn-primary">募集を作成する</button>
+                        <button type="button" data-close-modal class="btn-secondary">キャンセル</button>
+                    </div>
+                </form>
+            </div>
+        </dialog>
+
+        <dialog id="scenario-play-choice-modal" class="modal">
+            <div class="modal-content" style="max-width: 520px;">
+                <h3>このシナリオの進行中募集</h3>
+                <p class="u-muted" id="scenario-play-choice-text">ほかのメンバーの募集があります。応募するか、新しく募集を作成できます。</p>
+                <div id="scenario-play-choice-actions" class="modal-actions" style="flex-direction: column; align-items: stretch;"></div>
+                <button type="button" id="btn-scenario-play-create-new" class="btn-secondary" style="margin-top: 12px;">新しく参加者募集を作成する</button>
+                <button type="button" data-close-modal class="btn-secondary" style="margin-top: 8px;">閉じる</button>
+            </div>
+        </dialog>
+
         <!-- 感想：impressions.js（閲覧は公開） -->
         <div id="impressions-root"></div>
         <!-- コメント欄：comments.js の描画先 -->

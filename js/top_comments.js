@@ -60,9 +60,11 @@ async function fetchNameMaps() {
   const recruitmentMap = new Map();
   for (const r of recruitments || []) {
     if (r?.id) {
-      const roleLabel = r.recruit_role === "GM" ? "GM募集" : "PL募集";
+      const ownerRole = r.owner_role === "GM" || r.owner_role === "PL"
+        ? r.owner_role
+        : (r.recruit_role === "PL" ? "GM" : "PL");
       const scenTitle = r.scenario_id ? (scenarioMap.get(String(r.scenario_id)) || "シナリオ") : "オリジナル";
-      recruitmentMap.set(String(r.id), `${scenTitle}（${roleLabel}）`);
+      recruitmentMap.set(String(r.id), `${scenTitle}（参加者募集・募集主${ownerRole}）`);
     }
   }
 

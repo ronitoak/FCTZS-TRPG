@@ -570,6 +570,17 @@ a { color: inherit; text-decoration: none; }
   cursor: not-allowed;
 }
 
+.scenario-play-want-wrap {
+  margin-top: 16px;
+}
+
+.btn-scenario-play-want {
+  width: 100%;
+  font-size: 1.25rem;
+  padding: 16px 20px;
+  font-weight: bold;
+}
+
 .scenario-reaction-count {
   min-width: 1.5em;
   padding: 1px 7px;

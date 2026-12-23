@@ -64,9 +64,9 @@ async function loadRecruitments() {
         [allRecruitments, allApplicants] = await Promise.all([
             Utils.apiGetWithFallback(
                 "recruitment_list?order=created_at.desc",
-                "recruitments?select=id,owner_player_id,scenario_id,recruit_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,memo,status,created_at&order=created_at.desc"
+                "recruitments?select=id,owner_player_id,scenario_id,owner_role,recruit_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,memo,status,created_at&order=created_at.desc"
             ),
-            Utils.apiGet("recruitment_applicants?select=recruitment_id,player_id,is_selected")
+            Utils.apiGet("recruitment_applicants?select=recruitment_id,player_id,applicant_role,is_selected")
         ]);
 
         renderRecruitments();
@@ -105,30 +105,31 @@ function renderRecruitments() {
         const fallback = Utils.DEFAULT_SCENARIO_COVER;
 
         const applicantsForThis = allApplicants.filter(a => a.recruitment_id === recruit.id);
-        const currentCount = applicantsForThis.length;
+        const playerNameById = new Map(allPlayers.map(p => [String(p.player_id), p.player_name]));
+        const slotLines = Utils.formatRecruitSlotLines(recruit, applicantsForThis, {
+            ownerName: ownerName,
+            playerNameById
+        });
         const capacityLabel = Utils.formatRecruitCapacity(recruit);
         const modeLabel = Utils.recruitSelectionModeLabel(recruit.selection_mode);
         const isFulfilled = recruit.status === "fulfilled";
         const isLotteryPending = recruit.status === "closed"
             && String(recruit.selection_mode) === "lottery"
             && !recruit.lottery_drawn_at
-            && currentCount > Number(recruit.target_count || 0);
-        let progressLabel = `${currentCount} / ${capacityLabel}`;
+            && applicantsForThis.length > Number(recruit.target_count || 0);
+        let progressLabel = `${slotLines.gmLine} ／ ${slotLines.plLine}`;
         let progressColor = "inherit";
         if (isFulfilled) {
             progressLabel = "満員御礼！";
             progressColor = "var(--success-color)";
         } else if (isLotteryPending) {
-            progressLabel = `抽選待ち ${currentCount} / ${capacityLabel}`;
+            progressLabel = `抽選待ち（${slotLines.plLine}）`;
             progressColor = "#c05621";
-        } else if (recruit.status === "open" && String(recruit.selection_mode) !== "lottery" && currentCount >= Number(recruit.target_count || 0)) {
-            progressLabel = "満員御礼！";
-            progressColor = "var(--success-color)";
         }
 
         // カードDOMの生成
         const card = document.createElement("div");
-        card.className = `card recruit-card ${recruit.recruit_role === 'GM' ? 'gm-wanted' : ''}`;
+        card.className = `card recruit-card ${slotLines.ownerRole === 'GM' ? '' : 'gm-wanted'}`;
 
         const match = Utils.getMatchPresentation(
             Utils.calculateMatchScore(scenario, currentUserProfile)
@@ -138,7 +139,9 @@ function renderRecruitments() {
         // 参加者のチップ（名前タグ）を生成
         let applicantsHtml = applicantsForThis.map(a => {
             const p = allPlayers.find(pl => pl.player_id === a.player_id);
-            return `<span class="applicant-chip">${Utils.escapeHtml(p ? p.player_name : "不明")}</span>`;
+            const role = Utils.applicantRoleForRow(a, recruit);
+            const suffix = role === "GM" ? "（GM）" : "";
+            return `<span class="applicant-chip">${Utils.escapeHtml((p ? p.player_name : "不明") + suffix)}</span>`;
         }).join("");
 
         if (!applicantsHtml) applicantsHtml = "<span class='u-muted' style='font-size: 0.8rem;'>まだ応募はありません</span>";
@@ -153,10 +156,15 @@ function renderRecruitments() {
         card.innerHTML = `
             ${match.badgeHtml}
             <div class="recruit-header">
-                <span class="recruit-role-badge">${recruit.recruit_role === 'GM' ? 'GM募集' : 'PL募集'}</span>
+                <span class="recruit-role-badge">参加者募集</span>
                 <span class="recruit-progress" style="color: ${progressColor}">
-                    ${progressLabel}
+                    ${Utils.escapeHtml(progressLabel)}
                 </span>
+            </div>
+            <div class="recruit-slot-lines" style="font-size: 0.85rem; color: var(--text-muted);">
+                <div>${Utils.escapeHtml(slotLines.gmLine)}</div>
+                <div>${Utils.escapeHtml(slotLines.plLine)}</div>
+                <div class="u-muted">${Utils.escapeHtml(capacityLabel)} ／ ${Utils.escapeHtml(modeLabel)}</div>
             </div>
             <img class="scenario-detail-cover"
             src="${coverPath}"
@@ -238,7 +246,7 @@ function renderRecruitments() {
 document.getElementById("btn-open-recruit-modal")?.addEventListener("click", () => {
     const deadlineInput = document.getElementById("recruit-deadline");
     if (deadlineInput && !deadlineInput.value) {
-        const d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
         const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
             .toISOString()
             .slice(0, 16);
@@ -268,7 +276,7 @@ document.getElementById("recruit-form")?.addEventListener("submit", async (e) =>
 
     const payload = {
         owner_player_id: fd.get("owner_player_id"),
-        recruit_role: fd.get("recruit_role"),
+        owner_role: fd.get("owner_role"),
         scenario_id: fd.get("scenario_id") || null,
         min_count: minCount,
         target_count: targetCount,

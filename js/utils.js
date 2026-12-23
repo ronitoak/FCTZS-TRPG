@@ -1784,6 +1784,64 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     return d.getTime() <= now.getTime();
   }
 
+  function normalizeParticipantRole(role) {
+    const v = String(role ?? "").trim().toUpperCase();
+    if (v === "GM" || v === "PL") return v;
+    return null;
+  }
+
+  /** 募集主の役割（owner_role 優先、旧 recruit_role から推定）。 */
+  function recruitOwnerRole(recruit) {
+    const direct = normalizeParticipantRole(recruit?.owner_role);
+    if (direct) return direct;
+    const legacy = String(recruit?.recruit_role ?? "").trim().toUpperCase();
+    if (legacy === "PL") return "GM";
+    if (legacy === "GM") return "PL";
+    return "PL";
+  }
+
+  function applicantRoleForRow(applicant, recruit) {
+    const direct = normalizeParticipantRole(applicant?.applicant_role);
+    if (direct) return direct;
+    const legacy = String(recruit?.recruit_role ?? "").trim().toUpperCase();
+    if (legacy === "PL") return "PL";
+    if (legacy === "GM") return "GM";
+    return "PL";
+  }
+
+  /**
+   * 募集カード用の GM / PL 枠表示。
+   * @param {{ ownerName?: string, playerNameById?: Map<string,string> }} opts
+   */
+  function formatRecruitSlotLines(recruit, applicants, opts = {}) {
+    const ownerRole = recruitOwnerRole(recruit);
+    const ownerName = opts.ownerName || "募集主";
+    const nameById = opts.playerNameById || new Map();
+    const list = Array.isArray(applicants) ? applicants : [];
+    let gmName = null;
+    let plCount = 0;
+    list.forEach((row) => {
+      const role = applicantRoleForRow(row, recruit);
+      if (role === "GM" && !gmName) {
+        gmName = nameById.get(String(row.player_id)) || row.player_id;
+      }
+      if (role === "PL") plCount += 1;
+    });
+    const plNeed = Math.max(1, Number(recruit?.target_count) || 1);
+    const plFilled = ownerRole === "PL" ? plCount + 1 : plCount;
+
+    let gmLine;
+    if (ownerRole === "GM") {
+      gmLine = `GM: ${ownerName}`;
+    } else if (gmName) {
+      gmLine = `GM: ${gmName}`;
+    } else {
+      gmLine = "GM: 募集中";
+    }
+    const plLine = `PL: ${plFilled}/${plNeed}人`;
+    return { gmLine, plLine, ownerRole };
+  }
+
   // ---------- Export ----------
   window.Utils = Object.freeze({
     // Constants
@@ -1800,6 +1858,7 @@ const emotions = ["自己顕示(欲望)", "所有(欲望)", "本能(欲望)", "�
     getTrendTagsHtml, calculateMatchScore, getMatchPresentation,
     // Recruit helpers
     formatRecruitCapacity, formatRecruitDeadline, recruitSelectionModeLabel, isRecruitDeadlinePassed,
+    recruitOwnerRole, applicantRoleForRow, formatRecruitSlotLines,
     // Render
     renderHeader, initAuthAndHeader, loginWithDiscord, logout, closeOpenDialogs,
     renderCalendar, renderAvailabilityGrid, collectAvailabilityChanges, getAvailabilityStatusSymbol,

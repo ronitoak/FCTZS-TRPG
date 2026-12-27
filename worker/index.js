@@ -20,6 +20,7 @@ import SessionRoomApi from "./session-room-api.cjs";
 import { filterRequiredRejection } from "./postgrest-filter-guard.cjs";
 import Feedback from "./feedback.cjs";
 import Recruitment from "./recruitment.cjs";
+import Vote from "./vote.cjs";
 
 // worker/worker.js は実エントリではなく、このファイルをデプロイ対象として扱う。
 // URLやテーブル名の散在は変更漏れを生むため、外部契約に関わる固定値をここへ集約する。
@@ -86,6 +87,7 @@ const SUPABASE_TABLES = Object.freeze({
   systemSkillBases: "system_skill_bases",
   voteBallots: "vote_ballots",
   voteQuotes: "vote_quotes",
+  voteQuoteBallots: "vote_quote_ballots",
   sessionRooms: "session_rooms",
   sessionScenes: "session_scenes",
   sessionMessages: "session_messages",
@@ -707,6 +709,110 @@ async function assertVoteIdsExist(env, table, ids) {
   const missing = ids.filter(id => !found.has(id));
   if (missing.length > 0) {
     return { ok: false, status: 400, detail: `unknown ids: ${missing.join(",")}` };
+  }
+  return { ok: true };
+}
+
+function buildQuoteCandidateItem(env, quoteRow, characterRow) {
+  const characterId = quoteRow?.character_id != null ? String(quoteRow.character_id) : null;
+  const characterName = characterRow?.name != null ? String(characterRow.name) : null;
+  return {
+    id: quoteRow.id,
+    body: quoteRow.body,
+    character_id: characterId,
+    character_name: characterName,
+    character_image_url: Vote.resolveCharacterImageUrl({
+      characterId,
+      imageUrlFromDb: characterRow?.image_url ?? null,
+      defaultImageUrl: discordCharacterDefaultAvatarUrl(env),
+      siteUrl: resolveSiteUrl(env)
+    })
+  };
+}
+
+async function fetchCharactersByIds(env, ids) {
+  if (!ids.length) return new Map();
+  const encoded = ids.map(encodeURIComponent).join(",");
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.characters}?select=id,name,image_url&id=in.(${encoded})`
+  );
+  if (!res.ok) return new Map();
+  let rows;
+  try {
+    rows = JSON.parse(text);
+  } catch {
+    return new Map();
+  }
+  const map = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    map.set(String(row.id), row);
+  }
+  return map;
+}
+
+async function fetchScenariosByIds(env, ids) {
+  if (!ids.length) return new Map();
+  const encoded = ids.map(encodeURIComponent).join(",");
+  const { res, text } = await sbServiceFetch(
+    env,
+    `/rest/v1/${SUPABASE_TABLES.scenarios}?select=id,title,image_url&id=in.(${encoded})`
+  );
+  if (!res.ok) return new Map();
+  let rows;
+  try {
+    rows = JSON.parse(text);
+  } catch {
+    return new Map();
+  }
+  const map = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    map.set(String(row.id), row);
+  }
+  return map;
+}
+
+async function fetchApprovedVoteQuotes(env, year) {
+  const path = `/rest/v1/${SUPABASE_TABLES.voteQuotes}?select=id,body,character_id&year=eq.${year}&approved=eq.true&order=created_at.asc`;
+  const { res, text } = await sbServiceFetch(env, path);
+  if (!res.ok) return { ok: false, status: res.status, detail: text, quotes: [] };
+  let quotes;
+  try {
+    quotes = JSON.parse(text);
+  } catch {
+    return { ok: false, status: 502, detail: "failed to parse vote quotes", quotes: [] };
+  }
+  return { ok: true, quotes: Array.isArray(quotes) ? quotes : [] };
+}
+
+async function buildQuoteMetaMap(env, quotes) {
+  const characterIds = [...new Set(
+    quotes.map(row => row?.character_id).filter(Boolean).map(id => String(id))
+  )];
+  const charactersById = await fetchCharactersByIds(env, characterIds);
+  const metaById = new Map();
+  for (const quote of quotes) {
+    const id = String(quote.id);
+    const characterId = quote?.character_id != null ? String(quote.character_id) : null;
+    const characterRow = characterId ? charactersById.get(characterId) : null;
+    const item = buildQuoteCandidateItem(env, quote, characterRow);
+    metaById.set(id, item);
+  }
+  return metaById;
+}
+
+async function assertApprovedQuoteExists(env, year, quoteId) {
+  const path = `/rest/v1/${SUPABASE_TABLES.voteQuotes}?select=id&year=eq.${year}&id=eq.${encodeURIComponent(quoteId)}&approved=eq.true&limit=1`;
+  const { res, text } = await sbServiceFetch(env, path);
+  if (!res.ok) return { ok: false, status: res.status, detail: text };
+  let rows;
+  try {
+    rows = JSON.parse(text);
+  } catch {
+    return { ok: false, status: 502, detail: "failed to parse quote lookup" };
+  }
+  if (!Array.isArray(rows) || !rows[0]) {
+    return { ok: false, status: 400, detail: "invalid quote_id" };
   }
   return { ok: true };
 }
@@ -2596,6 +2702,110 @@ async function handleGet(request, env, url) {
         ballot: Array.isArray(ballots) && ballots[0] ? ballots[0] : null,
         quotes: Array.isArray(quotes) ? quotes : []
       });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/vote/quotes/candidates") {
+      const gate = Vote.resolveQuoteCandidatesGate(env);
+      if (!gate.open) {
+        return jsonErr("quote candidates not published yet", 403, { starts_at: gate.startsAt });
+      }
+      const fetched = await fetchApprovedVoteQuotes(env, gate.year);
+      if (!fetched.ok) {
+        return jsonErr("Vote quote candidates lookup failed", fetched.status, { detail: fetched.detail });
+      }
+      const characterIds = [...new Set(
+        fetched.quotes.map(row => row?.character_id).filter(Boolean).map(id => String(id))
+      )];
+      const charactersById = await fetchCharactersByIds(env, characterIds);
+      const items = fetched.quotes.map(row => {
+        const characterId = row?.character_id != null ? String(row.character_id) : null;
+        return buildQuoteCandidateItem(env, row, characterId ? charactersById.get(characterId) : null);
+      });
+      return jsonOk({ year: gate.year, items });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/vote/quotes/ballot/me") {
+      const callerPlayerId = await resolveCallerPlayerId(request, env);
+      if (!callerPlayerId) {
+        return jsonErr("Player mapping required", 403);
+      }
+      const gate = Vote.resolveQuoteCandidatesGate(env);
+      if (!gate.open) {
+        return jsonErr("quote candidates not published yet", 403, { starts_at: gate.startsAt });
+      }
+      const ballotPath = `/rest/v1/${SUPABASE_TABLES.voteQuoteBallots}?select=year,quote_id,created_at&year=eq.${gate.year}&player_id=eq.${encodeURIComponent(callerPlayerId)}&limit=1`;
+      const { res, text } = await sbServiceFetch(env, ballotPath);
+      if (!res.ok) return jsonErr("Vote quote ballot lookup failed", res.status, { detail: text });
+      let rows;
+      try {
+        rows = JSON.parse(text);
+      } catch {
+        return jsonErr("failed to parse vote quote ballot payload", 502);
+      }
+      const ballot = Array.isArray(rows) && rows[0] ? rows[0] : null;
+      return jsonOk({
+        year: gate.year,
+        quote_id: ballot?.quote_id ?? null
+      });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/vote/results") {
+      const gate = Vote.resolveVoteResultsGate(env);
+      if (!gate.open) {
+        return jsonErr("vote results not published yet", 403, { starts_at: gate.startsAt });
+      }
+      const year = gate.year;
+      const [ballotRes, quoteBallotRes, quotesFetched] = await Promise.all([
+        sbServiceFetch(
+          env,
+          `/rest/v1/${SUPABASE_TABLES.voteBallots}?select=character_ids,scenario_ids,npc_scenario,npc_name&year=eq.${year}`
+        ),
+        sbServiceFetch(
+          env,
+          `/rest/v1/${SUPABASE_TABLES.voteQuoteBallots}?select=quote_id&year=eq.${year}`
+        ),
+        fetchApprovedVoteQuotes(env, year)
+      ]);
+      if (!ballotRes.res.ok) {
+        return jsonErr("Vote ballots lookup failed", ballotRes.res.status, { detail: ballotRes.text });
+      }
+      if (!quoteBallotRes.res.ok) {
+        return jsonErr("Vote quote ballots lookup failed", quoteBallotRes.res.status, { detail: quoteBallotRes.text });
+      }
+      if (!quotesFetched.ok) {
+        return jsonErr("Vote quote candidates lookup failed", quotesFetched.status, { detail: quotesFetched.detail });
+      }
+      let ballots;
+      let quoteBallots;
+      try {
+        ballots = JSON.parse(ballotRes.text);
+        quoteBallots = JSON.parse(quoteBallotRes.text);
+      } catch {
+        return jsonErr("failed to parse vote results payload", 502);
+      }
+      const quoteMetaById = await buildQuoteMetaMap(env, quotesFetched.quotes);
+      const charIds = new Set();
+      const scenarioIds = new Set();
+      for (const ballot of Array.isArray(ballots) ? ballots : []) {
+        (ballot?.character_ids || []).forEach(id => {
+          if (id) charIds.add(String(id));
+        });
+        (ballot?.scenario_ids || []).forEach(id => {
+          if (id) scenarioIds.add(String(id));
+        });
+      }
+      const [charactersById, scenariosById] = await Promise.all([
+        fetchCharactersByIds(env, [...charIds]),
+        fetchScenariosByIds(env, [...scenarioIds])
+      ]);
+      const rankings = Vote.buildVoteResultsPayload({
+        ballots: Array.isArray(ballots) ? ballots : [],
+        quoteBallots: Array.isArray(quoteBallots) ? quoteBallots : [],
+        charactersById,
+        scenariosById,
+        quoteMetaById
+      });
+      return jsonOk({ year, ...rankings });
     }
 
         // ---- Characters ----
@@ -4624,6 +4834,52 @@ async function handlePost(request, env, ctx, url) {
       const savedRows = JSON.parse(text);
       const saved = Array.isArray(savedRows) ? savedRows[0] : savedRows;
       return jsonOk({ ballot: saved });
+    }
+
+    if (url.pathname === "/api/vote/quotes/ballot") {
+      const authUser = await getAuthenticatedUser(request, env);
+      if (!authUser?.id || !callerPlayerId) {
+        return jsonErr("Player mapping required", 403);
+      }
+      const ballotWindow = Vote.resolveQuoteBallotWindow(env);
+      if (!ballotWindow.open) {
+        return jsonErr("quote ballot closed", 403, {
+          starts_at: ballotWindow.startsAt,
+          ends_at: ballotWindow.endsAt
+        });
+      }
+      const parsed = Vote.parseQuoteBallotBody(body);
+      if (parsed.error) return jsonErr(parsed.error, 400);
+      const quoteCheck = await assertApprovedQuoteExists(env, ballotWindow.year, parsed.quoteId);
+      if (!quoteCheck.ok) {
+        const status = quoteCheck.status === 400 ? 400 : (quoteCheck.status || 502);
+        return jsonErr(status === 400 ? "invalid quote_id" : "Vote quote lookup failed", status, {
+          detail: quoteCheck.detail
+        });
+      }
+      const row = {
+        year: ballotWindow.year,
+        player_id: callerPlayerId,
+        quote_id: parsed.quoteId
+      };
+      const { res, text } = await sbServiceFetch(
+        env,
+        `/rest/v1/${SUPABASE_TABLES.voteQuoteBallots}?on_conflict=year,player_id`,
+        {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+          body: [row]
+        }
+      );
+      if (!res.ok) return jsonErr("Vote quote ballot save failed", res.status, { detail: text });
+      let savedRows;
+      try {
+        savedRows = JSON.parse(text);
+      } catch {
+        return jsonErr("failed to parse vote quote ballot save response", 502);
+      }
+      const saved = Array.isArray(savedRows) ? savedRows[0] : savedRows;
+      return jsonOk({ year: ballotWindow.year, quote_id: saved?.quote_id ?? parsed.quoteId });
     }
 
     if (url.pathname === "/api/vote/quotes") {

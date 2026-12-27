@@ -1991,6 +1991,89 @@ dialog.modal::backdrop {
     font-size: 0.85rem;
     margin-bottom: 0.25rem;
 }
+.vote-subnav {
+    margin: 0.75rem 0 1rem;
+}
+.vote-quote-candidate-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+.vote-quote-candidate {
+    display: grid;
+    grid-template-columns: auto 3.5rem 1fr;
+    gap: 0.75rem;
+    align-items: start;
+    padding: 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    cursor: pointer;
+}
+.vote-quote-candidate.is-selected {
+    border-color: var(--accent-color, #c45);
+    box-shadow: 0 0 0 1px var(--accent-color, #c45);
+}
+.vote-quote-candidate input {
+    margin-top: 0.35rem;
+}
+.vote-quote-candidate img {
+    width: 3.5rem;
+    height: 3.5rem;
+    object-fit: cover;
+    border-radius: 6px;
+}
+.vote-quote-candidate-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+}
+.vote-quote-candidate-meta strong {
+    font-size: 1rem;
+}
+.vote-quote-candidate-body {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.vote-results-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+.vote-results-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0;
+    border-top: 1px solid var(--border-color);
+}
+.vote-results-rank {
+    font-weight: 700;
+    min-width: 2.5rem;
+}
+.vote-results-item img {
+    width: 3rem;
+    height: 3rem;
+    object-fit: cover;
+    border-radius: 6px;
+}
+.vote-results-label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+    flex: 1;
+}
+.vote-results-label small {
+    color: var(--text-muted);
+}
+.vote-results-quote-body {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
 
 /* ==========================================
    Scenario Match & Details Search Styles

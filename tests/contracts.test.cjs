@@ -67,6 +67,9 @@ test("Workerは既存APIルートを互換入口として維持する", () => {
     "/api/vote",
     "/api/vote/me",
     "/api/vote/quotes",
+    "/api/vote/quotes/candidates",
+    "/api/vote/quotes/ballot/me",
+    "/api/vote/results",
     "/api/feedback",
     "/api/feedback/admin",
     "/api/upload",
@@ -420,6 +423,10 @@ test("年末投票ページはナビからリンクせず、トップの赤帯�
   assert.match(workerSource, /url\.pathname === "\/api\/vote"/);
   assert.match(workerSource, /url\.pathname === "\/api\/vote\/me"/);
   assert.match(workerSource, /url\.pathname === "\/api\/vote\/quotes"/);
+  assert.match(workerSource, /url\.pathname === "\/api\/vote\/quotes\/candidates"/);
+  assert.match(workerSource, /url\.pathname === "\/api\/vote\/quotes\/ballot\/me"/);
+  assert.match(workerSource, /url\.pathname === "\/api\/vote\/results"/);
+  assert.match(workerSource, /url\.pathname === "\/api\/vote\/quotes\/ballot"/);
   assert.match(workerSource, /must contain at most \$\{VOTE_ID_COUNT\} distinct ids/);
   assert.match(readFileSync(join(root, "js", "vote.js"), "utf8"), /キャラクターかシナリオを1つ以上選んでください/);
   assert.doesNotMatch(readFileSync(join(root, "vote", "index.html"), "utf8"), /それぞれ3つ選び/);

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>セリフ投票 | 年末人気投票 | FCTZS TRPG部</title>
+  <link rel="icon" href="https://github.com/ronitoak/FCTZS-TRPG/blob/main/img/favicon.ico?raw=true" type="image/png">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="container">
+    <nav id="common-nav" class="top-nav"></nav>
+    <hr />
+    <h1>セリフ投票</h1>
+    <p>公募から選んだセリフ候補の中から、好きな1つに投票してください（1人1票。再投票で上書きできます）。</p>
+    <p class="u-muted"><a href="index.html">← 年末人気投票トップ</a></p>
+
+    <p id="vote-quotes-window" class="vote-window"></p>
+    <div id="vote-quotes-gate" class="vote-gate"></div>
+
+    <div id="vote-quotes-main" hidden>
+      <div id="vote-quotes-list" class="vote-quote-candidate-list" aria-label="セリフ候補"></div>
+      <div class="vote-actions">
+        <button type="button" id="vote-quotes-submit-btn" class="btn-primary">このセリフに投票する</button>
+        <p id="vote-quotes-msg" class="vote-msg" aria-live="polite"></p>
+      </div>
+    </div>
+
+    <footer>
+      <hr />
+      <small><a href="../index.html">Back to Home</a></small>
+    </footer>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../js/init-supabase.js"></script>
+  <script src="../js/site-config.js"></script>
+  <script src="../js/utils.js"></script>
+  <script src="../js/vote-quotes.js"></script>
+</body>
+</html>

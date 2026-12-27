@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>投票結果 | 年末人気投票 | FCTZS TRPG部</title>
+  <link rel="icon" href="https://github.com/ronitoak/FCTZS-TRPG/blob/main/img/favicon.ico?raw=true" type="image/png">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div class="container">
+    <nav id="common-nav" class="top-nav"></nav>
+    <hr />
+    <h1>年末人気投票 結果</h1>
+    <p class="u-muted"><a href="index.html">← 年末人気投票トップ</a></p>
+
+    <div id="vote-results-gate" class="vote-gate"></div>
+
+    <div id="vote-results-main" hidden>
+      <section class="vote-section" aria-labelledby="vote-results-characters-title">
+        <h2 id="vote-results-characters-title">キャラクター部門</h2>
+        <div id="vote-results-characters"></div>
+      </section>
+      <section class="vote-section" aria-labelledby="vote-results-scenarios-title">
+        <h2 id="vote-results-scenarios-title">シナリオ部門</h2>
+        <div id="vote-results-scenarios"></div>
+      </section>
+      <section class="vote-section" aria-labelledby="vote-results-npc-title">
+        <h2 id="vote-results-npc-title">NPC部門</h2>
+        <div id="vote-results-npc"></div>
+      </section>
+      <section class="vote-section" aria-labelledby="vote-results-quotes-title">
+        <h2 id="vote-results-quotes-title">セリフ部門</h2>
+        <div id="vote-results-quotes"></div>
+      </section>
+    </div>
+
+    <footer>
+      <hr />
+      <small><a href="../index.html">Back to Home</a></small>
+    </footer>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../js/init-supabase.js"></script>
+  <script src="../js/site-config.js"></script>
+  <script src="../js/utils.js"></script>
+  <script src="../js/vote-results.js"></script>
+</body>
+</html>

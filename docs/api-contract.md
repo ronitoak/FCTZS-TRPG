@@ -11,7 +11,7 @@
 | Base URL | `https://fctzs-trpg.daruji.workers.dev`（`FCTZS_API_BASE` で変更可） |
 | 形式 | JSON |
 | CORS | `Access-Control-Allow-Origin: *`。許可ヘッダに `Authorization` / `Content-Type` / `X-Discord-Provider-Token` / `X-Feedback-Admin-Token` |
-| GET | 原則認証任意（付けると利用者 JWT が PostgREST へ転送される）。**Bearer 必須**（名簿連携が要るものは **403**）: `GET /api/me`、`GET /api/session-rooms` 系（例: `/api/session-rooms`、`/api/session-rooms/documents`）、`GET /api/vote/me` |
+| GET | 原則認証任意（付けると利用者 JWT が PostgREST へ転送される）。**Bearer 必須**（名簿連携が要るものは **403**）: `GET /api/me`、`GET /api/session-rooms` 系（例: `/api/session-rooms`、`/api/session-rooms/documents`）、`GET /api/vote/me`、`GET /api/vote/quotes/ballot/me` |
 | POST / PATCH / DELETE | 原則**有効な Bearer JWT 必須**（Auth API で実検証）。例外: `/api/interactions`（Ed25519）、`PATCH /api/player_profiles/external_passed`（認証不要）、`/api/feedback/admin`（`X-Feedback-Admin-Token`、Bearer 不要） |
 | Discord Interaction | `/api/interactions` のみ Ed25519。Bearer 不要。スラッシュコマンド `/session` は名簿連携済みの卓GM・参加PLだけが開催回を追加し、卓詳細と同じくその日の昼と夜を × にする。終了済み卓は候補に出さない。結果はチャンネルに表示する |
 | 卓チャンネル | `POST /api/runs` の `create_discord_channel: true`、または `POST /api/runs/discord-channel`。完結時の閲覧専用・削除は `POST /api/runs/discord-channel/access`。サーバー ID は Secret `DISCORD_GUILD_ID`。チャンネル ID は `runs.discord_channel_id` |
@@ -165,6 +165,21 @@ Web 実装: [`js/home.js`](../js/home.js) の `resolvePlayerLinkBanner`。
 | 403 | 対象行が別 Auth / 別 Discord に既に紐づいている |
 | 404 | 対象 `player_id` が存在しない |
 | 409 | 自分が別プレイヤーへ既連携、または自分の Discord が別行に登録済み |
+
+---
+
+## 年末人気投票（セリフ2段階目・結果）
+
+SQL: [`sql/vote-quote-stage2-2026-12.sql.md`](./sql/vote-quote-stage2-2026-12.sql.md)。既存1段階目は [`sql/vote.sql`](./sql/vote.sql)。
+
+| Method | Path | 認証 | 公開条件 |
+|--------|------|------|----------|
+| GET | `/api/vote/quotes/candidates` | 任意 | **2026-12-28T07:30+09:00** 以降。それ以前は **403**。`approved=true` の候補のみ。応答 `{ year, items: [{ id, body, character_id, character_name, character_image_url }] }`（投稿者情報なし） |
+| GET | `/api/vote/quotes/ballot/me` | Bearer + 名簿連携 | 候補公開以降。**403**（未連携）。応答 `{ year, quote_id }`（未投票は `null`） |
+| POST | `/api/vote/quotes/ballot` | Bearer + 名簿連携 | **2026-12-28T07:30+09:00** 〜 **2026-12-31T23:59:59+09:00**。ボディ `{ quote_id }`。1人1票・再投票で上書き（upsert）。期間外 **403** |
+| GET | `/api/vote/results` | 任意 | **2027-01-01T00:00+09:00** 以降。それ以前は **403**。キャラ・シナリオは順位点（1位3・2位2・3位1）と票数、NPC はシナリオ名＋NPC名の集計、セリフは票数順。投票者情報なし |
+
+時刻の上書き（任意）: `VOTE_QUOTE_CANDIDATES_START` / `VOTE_QUOTE_BALLOT_END` / `VOTE_RESULTS_START` / `VOTE_YEAR`。
 
 ---
 

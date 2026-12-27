@@ -7,19 +7,23 @@ const CANDIDATES_START_MS = Date.parse("2026-12-28T07:30:00+09:00");
 const BALLOT_END_MS = Date.parse("2026-12-31T23:59:59+09:00");
 const RESULTS_START_MS = Date.parse("2027-01-01T00:00:00+09:00");
 
-test("セリフ候補 API は公開時刻前は閉じる", () => {
-  const before = Vote.resolveQuoteCandidatesGate({}, CANDIDATES_START_MS - 1);
+test("セリフ候補 API は公開時刻未設定なら閉じたまま", () => {
+  const unset = Vote.resolveQuoteCandidatesGate({}, CANDIDATES_START_MS);
+  assert.equal(unset.open, false);
+  const env = { VOTE_QUOTE_CANDIDATES_START: "2026-12-28T07:30:00+09:00" };
+  const before = Vote.resolveQuoteCandidatesGate(env, CANDIDATES_START_MS - 1);
   assert.equal(before.open, false);
-  const at = Vote.resolveQuoteCandidatesGate({}, CANDIDATES_START_MS);
+  const at = Vote.resolveQuoteCandidatesGate(env, CANDIDATES_START_MS);
   assert.equal(at.open, true);
 });
 
 test("セリフ投票は公開〜年末のみ受付", () => {
-  const tooEarly = Vote.resolveQuoteBallotWindow({}, CANDIDATES_START_MS - 1);
+  const env = { VOTE_QUOTE_CANDIDATES_START: "2026-12-28T07:30:00+09:00" };
+  const tooEarly = Vote.resolveQuoteBallotWindow(env, CANDIDATES_START_MS - 1);
   assert.equal(tooEarly.open, false);
-  const mid = Vote.resolveQuoteBallotWindow({}, CANDIDATES_START_MS + 60_000);
+  const mid = Vote.resolveQuoteBallotWindow(env, CANDIDATES_START_MS + 60_000);
   assert.equal(mid.open, true);
-  const tooLate = Vote.resolveQuoteBallotWindow({}, BALLOT_END_MS + 1);
+  const tooLate = Vote.resolveQuoteBallotWindow(env, BALLOT_END_MS + 1);
   assert.equal(tooLate.open, false);
 });
 

@@ -81,7 +81,7 @@
     try {
       const data = await Utils.apiGet("vote/quotes/candidates");
       if (windowEl) {
-        windowEl.textContent = "投票受付: 2026/12/28 朝公開〜2026/12/31 23:59（日本時間）";
+        windowEl.textContent = "投票受付: 公開〜2026/12/31 23:59（日本時間）";
       }
       if (gateEl) gateEl.replaceChildren();
       if (mainEl) mainEl.hidden = false;
@@ -91,7 +91,7 @@
       if (isClosed) {
         if (windowEl) windowEl.textContent = "";
         if (gateEl) {
-          gateEl.innerHTML = "<p>セリフ候補と投票は <strong>12/28 朝</strong> に公開されます。</p>";
+          gateEl.innerHTML = "<p>セリフ候補と投票の公開時刻は未定です。</p>";
         }
         return;
       }

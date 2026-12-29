@@ -1991,6 +1991,8 @@ dialog.modal::backdrop {
     font-size: 0.85rem;
     margin-bottom: 0.25rem;
 }
+.vote-quote-cta { margin: 1rem 0 0.5rem; }
+.vote-quote-cta-btn { display: inline-block; padding: 0.9rem 1.6rem; font-size: 1.15rem; font-weight: bold; text-decoration: none; border-radius: 8px; }
 .vote-subnav {
     margin: 0.75rem 0 1rem;
 }

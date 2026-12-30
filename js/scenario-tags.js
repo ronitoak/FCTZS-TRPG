@@ -266,6 +266,82 @@
    *   }
    * } | { ok: false, errors: Array<{ field: string, code: string, message: string }> }}
    */
+  /**
+   * PATCH など一部フィールドのみ送る経路用。input に含まれる分類列だけ検証する。
+   * @param {unknown} input
+   * @returns {{
+   *   ok: true,
+   *   value: Partial<{
+   *     genre_tags: string[],
+   *     stage: string | null,
+   *     place_format_tags: string[],
+   *     motif_tags: string[],
+   *     ho_format_tags: string[],
+   *     caution_tags: string[]
+   *   }>
+   * } | { ok: false, errors: Array<{ field: string, code: string, message: string }> }}
+   */
+  function validateScenarioClassificationPartial(input) {
+    const base = input && typeof input === "object" ? /** @type {Record<string, unknown>} */ (input) : {};
+    const system = typeof base.system === "string" ? base.system : "";
+
+    /** @type {Array<{ field: string, code: string, message: string }>} */
+    const errors = [];
+    /** @type {Record<string, string[] | string | null>} */
+    const value = {};
+
+    for (const columnKey of CLASSIFICATION_ARRAY_COLUMNS) {
+      if (!Object.prototype.hasOwnProperty.call(base, columnKey)) continue;
+      const vocab = CLASSIFICATION_ARRAY_FACETS[columnKey];
+      const result = validateClassificationTagArray(base[columnKey], columnKey, vocab);
+      if (!result.ok) {
+        errors.push(...result.errors);
+      } else {
+        value[columnKey] = result.value;
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(base, "stage")) {
+      const stageResult = validateStage(base.stage);
+      if (!stageResult.ok) {
+        errors.push(...stageResult.errors);
+      } else if (stageResult.ok) {
+        value.stage = stageResult.value;
+      }
+    }
+
+    if (errors.length > 0) {
+      return { ok: false, errors };
+    }
+
+    if (system === MMG_SYSTEM) {
+      if (Object.prototype.hasOwnProperty.call(value, "stage") && value.stage !== null) {
+        errors.push({
+          field: "stage",
+          code: "mmg_stage_forbidden",
+          message: "マーダーミステリー（MMG）では舞台（stage）を設定できません"
+        });
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(value, "ho_format_tags")
+        && Array.isArray(value.ho_format_tags)
+        && value.ho_format_tags.includes(SECRET_HO_TAG)
+      ) {
+        errors.push({
+          field: "ho_format_tags",
+          code: "mmg_secret_ho_forbidden",
+          message: "マーダーミステリー（MMG）では秘匿HOを設定できません"
+        });
+      }
+    }
+
+    if (errors.length > 0) {
+      return { ok: false, errors };
+    }
+
+    return { ok: true, value };
+  }
+
   function validateScenarioClassification(input) {
     const base = input && typeof input === "object" ? /** @type {Record<string, unknown>} */ (input) : {};
     const system = typeof base.system === "string" ? base.system : "";
@@ -348,7 +424,8 @@
     SECRET_HO_TAG,
     validateClassificationTagArray,
     validateStage,
-    validateScenarioClassification
+    validateScenarioClassification,
+    validateScenarioClassificationPartial
   };
 
   if (typeof module !== "undefined" && module.exports) {

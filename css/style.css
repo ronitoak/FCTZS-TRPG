@@ -1076,6 +1076,72 @@ dialog.modal::backdrop {
   border: 1px solid #cbd5e1;
 }
 
+.scenario-classification-tag-link {
+  text-decoration: none;
+}
+
+.scenario-classification-tag-link:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.scenario-classification-tag--caution {
+  background-color: #fff7ed;
+  border-color: #fdba74;
+  color: #9a3412;
+}
+
+.scenario-detail-classification {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.scenario-detail-classification-heading {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.scenario-detail-classification-facet {
+  margin-bottom: 8px;
+}
+
+.scenario-detail-classification-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #64748b;
+  margin-bottom: 4px;
+}
+
+.scenario-classification-form {
+  margin-top: 12px;
+}
+
+.scenario-classification-group-label {
+  display: block;
+  font-weight: bold;
+  margin-bottom: 6px;
+  font-size: 0.9rem;
+}
+
+.scenario-classification-checkbox-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.scenario-classification-checkbox {
+  font-size: 0.82rem;
+  font-weight: normal;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  line-height: 1.35;
+}
+
 /* ---- カレンダーUI ---- */
 .calendar-wrapper {
   max-width: 1000px;

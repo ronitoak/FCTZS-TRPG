@@ -241,6 +241,22 @@ test("validateScenarioClassification: 正常系と MMG 制約", () => {
   assert.equal(mmgOk.ok, true);
 });
 
+test("validateScenarioClassificationPartial: 含まれる列だけ検証する", () => {
+  const partialOk = ST.validateScenarioClassificationPartial({
+    system: "CoC6",
+    genre_tags: ["日常"]
+  });
+  assert.equal(partialOk.ok, true);
+  assert.deepEqual(partialOk.value.genre_tags, ["日常"]);
+  assert.equal(Object.prototype.hasOwnProperty.call(partialOk.value, "stage"), false);
+
+  const partialMmg = ST.validateScenarioClassificationPartial({
+    system: "MMG",
+    stage: "現代日本"
+  });
+  assert.equal(partialMmg.ok, false);
+});
+
 const SCENARIO_CLASSIFICATION_SQL_PATH = path.join(
   __dirname,
   "../docs/sql/scenario-classification-2026-12.sql.md"

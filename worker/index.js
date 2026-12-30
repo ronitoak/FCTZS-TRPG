@@ -21,6 +21,7 @@ import { filterRequiredRejection } from "./postgrest-filter-guard.cjs";
 import Feedback from "./feedback.cjs";
 import Recruitment from "./recruitment.cjs";
 import Vote from "./vote.cjs";
+import ScenarioClassification from "./scenario-classification.cjs";
 
 // worker/worker.js は実エントリではなく、このファイルをデプロイ対象として扱う。
 // URLやテーブル名の散在は変更漏れを生むため、外部契約に関わる固定値をここへ集約する。
@@ -185,7 +186,7 @@ const CHARACTER_LIST_SELECT = "id,name,job,player_id,system,state,image_url,play
 const RUN_LIST_SELECT = "id,title,scenario_id,gm_id,status,image_url,updated_at,discord_channel_id";
 const SESSION_LIST_SELECT = "id,run_id,start,status,title";
 const PLAYER_LIST_SELECT = "player_id,player_name,user_id,discord_id";
-const SCENARIO_LIST_SELECT = "id,title,system,author,image_url,updated_at,trend_story_chaos,trend_avatar_clear,trend_harmony_active,min_players,max_players,play_time_minutes";
+const SCENARIO_LIST_SELECT = "id,title,system,author,image_url,updated_at,trend_story_chaos,trend_avatar_clear,trend_harmony_active,min_players,max_players,play_time_minutes,genre_tags,stage,place_format_tags,motif_tags,ho_format_tags,caution_tags";
 const RECRUITMENT_LIST_SELECT = "id,owner_player_id,owner_player_name,scenario_id,scenario_title,scenario_image_url,owner_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,memo,status,created_at,applicant_count";
 const SCENARIO_SUMMARY_SELECT = `${SCENARIO_LIST_SELECT},run_count`;
 const PLAYER_DETAIL_SUMMARY_SELECT = "player_id,player_name,memo,icon_url,profile_text,tier_list_first,tier_list_second,tier_list_third,desire_avatar,desire_story,desire_clear,desire_chaos,desire_active,desire_harmony,character_count";
@@ -5196,6 +5197,13 @@ async function handlePost(request, env, ctx, url) {
 
     // ---- 通常の Insert 系 ----
     if (url.pathname === "/api/scenarios") {
+      const classificationValidated = ScenarioClassification.buildValidatedClassificationForInsert(body);
+      if (!classificationValidated.ok) {
+        const msg = classificationValidated.errors.map((e) => e.message).join("; ");
+        return jsonErr(msg || "Invalid scenario classification", 400, {
+          errors: classificationValidated.errors
+        });
+      }
       const scenarioData = {
         title: body.title,
         system: body.system,
@@ -5209,7 +5217,8 @@ async function handlePost(request, env, ctx, url) {
         trend_harmony_active: body.trend_harmony_active || null,
         min_players: body.min_players !== undefined ? parseInt(body.min_players, 10) : 1,
         max_players: body.max_players !== undefined ? parseInt(body.max_players, 10) : 4,
-        play_time_minutes: body.play_time_minutes !== undefined ? parseInt(body.play_time_minutes, 10) : 180
+        play_time_minutes: body.play_time_minutes !== undefined ? parseInt(body.play_time_minutes, 10) : 180,
+        ...classificationValidated.value
       };
       const { res, text } = await sbFetch(env, request, `/rest/v1/${SUPABASE_TABLES.scenarios}`, { method: "POST", headers: { "Prefer": "return=representation" }, body: [scenarioData] });
       if (!res.ok) return jsonErr("Scenario Insert Failed", res.status, { detail: text });
@@ -5877,6 +5886,35 @@ async function handlePatch(request, env, ctx, url) {
       if (rejection) return jsonErr(rejection.error, rejection.status);
       try {
         const body = await request.json();
+        if (resource === SUPABASE_TABLES.scenarios && ScenarioClassification.bodyTouchesClassification(body)) {
+          let systemForMmg = typeof body.system === "string" ? body.system : "";
+          if (!systemForMmg) {
+            const idParam = new URLSearchParams(url.search).get("id");
+            const scenarioId = idParam && idParam.startsWith("eq.") ? decodeURIComponent(idParam.slice(3)) : "";
+            if (scenarioId) {
+              const { res: lookupRes, text: lookupText } = await sbFetch(
+                env,
+                request,
+                `/rest/v1/${SUPABASE_TABLES.scenarios}?select=system&id=eq.${encodeURIComponent(scenarioId)}&limit=1`
+              );
+              if (lookupRes.ok) {
+                const rows = JSON.parse(lookupText);
+                const row = Array.isArray(rows) ? rows[0] : null;
+                if (row?.system) systemForMmg = String(row.system);
+              }
+            }
+          }
+          const classificationValidated = ScenarioClassification.buildValidatedClassificationPatch(
+            body,
+            systemForMmg
+          );
+          if (!classificationValidated.ok) {
+            const msg = classificationValidated.errors.map((e) => e.message).join("; ");
+            return jsonErr(msg || "Invalid scenario classification", 400, {
+              errors: classificationValidated.errors
+            });
+          }
+        }
         const { res, text } = await sbFetch(env, request, `/rest/v1/${resource}${url.search}`, {
           method: "PATCH",
           headers: { "Prefer": "return=representation" },

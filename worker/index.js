@@ -5886,12 +5886,14 @@ async function handlePatch(request, env, ctx, url) {
       if (rejection) return jsonErr(rejection.error, rejection.status);
       try {
         const body = await request.json();
-        if (resource === SUPABASE_TABLES.scenarios && ScenarioClassification.bodyTouchesClassification(body)) {
-          let systemForMmg = typeof body.system === "string" ? body.system : "";
-          if (!systemForMmg) {
-            const idParam = new URLSearchParams(url.search).get("id");
-            const scenarioId = idParam && idParam.startsWith("eq.") ? decodeURIComponent(idParam.slice(3)) : "";
-            if (scenarioId) {
+        let patchBody = body;
+        if (resource === SUPABASE_TABLES.scenarios) {
+          const idParam = new URLSearchParams(url.search).get("id");
+          const scenarioId = idParam && idParam.startsWith("eq.") ? decodeURIComponent(idParam.slice(3)) : "";
+
+          if (ScenarioClassification.bodyTouchesClassification(body)) {
+            let systemForMmg = typeof body.system === "string" ? body.system : "";
+            if (!systemForMmg && scenarioId) {
               const { res: lookupRes, text: lookupText } = await sbFetch(
                 env,
                 request,
@@ -5903,22 +5905,40 @@ async function handlePatch(request, env, ctx, url) {
                 if (row?.system) systemForMmg = String(row.system);
               }
             }
-          }
-          const classificationValidated = ScenarioClassification.buildValidatedClassificationPatch(
-            body,
-            systemForMmg
-          );
-          if (!classificationValidated.ok) {
-            const msg = classificationValidated.errors.map((e) => e.message).join("; ");
-            return jsonErr(msg || "Invalid scenario classification", 400, {
-              errors: classificationValidated.errors
-            });
+            const classificationValidated = ScenarioClassification.buildValidatedClassificationPatch(
+              body,
+              systemForMmg
+            );
+            if (!classificationValidated.ok) {
+              const msg = classificationValidated.errors.map((e) => e.message).join("; ");
+              return jsonErr(msg || "Invalid scenario classification", 400, {
+                errors: classificationValidated.errors
+              });
+            }
+            patchBody = { ...body, ...classificationValidated.value };
+          } else if (ScenarioClassification.isSystemOnlyPatchToMmg(body) && scenarioId) {
+            const { res: lookupRes, text: lookupText } = await sbFetch(
+              env,
+              request,
+              `/rest/v1/${SUPABASE_TABLES.scenarios}?select=system,stage,ho_format_tags&id=eq.${encodeURIComponent(scenarioId)}&limit=1`
+            );
+            if (lookupRes.ok) {
+              const rows = JSON.parse(lookupText);
+              const existingRow = Array.isArray(rows) ? rows[0] : null;
+              const mmgCheck = ScenarioClassification.validateExistingRowForSystemOnlyMmgPatch(existingRow);
+              if (!mmgCheck.ok) {
+                const msg = mmgCheck.errors.map((e) => e.message).join("; ");
+                return jsonErr(msg || "Invalid scenario classification", 400, {
+                  errors: mmgCheck.errors
+                });
+              }
+            }
           }
         }
         const { res, text } = await sbFetch(env, request, `/rest/v1/${resource}${url.search}`, {
           method: "PATCH",
           headers: { "Prefer": "return=representation" },
-          body: body
+          body: JSON.stringify(patchBody)
         });
         if (!res.ok) return jsonErr(`${resource} update failed`, res.status, { detail: text });
         return new Response(text, { status: 200, headers: jsonHeaders });

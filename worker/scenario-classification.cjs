@@ -3,10 +3,7 @@
 /**
  * Worker 向けシナリオ分類の検証（語彙の正は ../js/scenario-tags.js）
  */
-const { createRequire } = require("module");
-
-const requireFromRepo = createRequire(__filename);
-const ScenarioTags = requireFromRepo("../js/scenario-tags.js");
+const ScenarioTags = require("../js/scenario-tags.js");
 
 const CLASSIFICATION_BODY_KEYS = Object.freeze([
   "genre_tags",
@@ -58,10 +55,52 @@ function buildValidatedClassificationPatch(body, systemForMmg) {
   return ScenarioTags.validateScenarioClassificationPartial(partialInput);
 }
 
+/** 分類列を送らず system だけ MMG に変える PATCH か */
+function isSystemOnlyPatchToMmg(body) {
+  if (!body || typeof body !== "object") return false;
+  if (!Object.prototype.hasOwnProperty.call(body, "system")) return false;
+  if (body.system !== ScenarioTags.MMG_SYSTEM) return false;
+  return !bodyTouchesClassification(body);
+}
+
+/**
+ * system のみ MMG へ変える PATCH 時、既存行の stage / 秘匿HO が MMG と両立するか。
+ * @param {{ system?: string, stage?: string | null, ho_format_tags?: string[] } | null | undefined} existingRow
+ */
+function validateExistingRowForSystemOnlyMmgPatch(existingRow) {
+  if (!existingRow || typeof existingRow !== "object") {
+    return { ok: true };
+  }
+  const existingSystem = typeof existingRow.system === "string" ? existingRow.system : "";
+  if (existingSystem === ScenarioTags.MMG_SYSTEM) {
+    return { ok: true };
+  }
+  const stage = existingRow.stage;
+  const hasStage = stage !== null && stage !== undefined && stage !== "";
+  const ho = existingRow.ho_format_tags;
+  const hasSecretHo = Array.isArray(ho) && ho.includes(ScenarioTags.SECRET_HO_TAG);
+  if (!hasStage && !hasSecretHo) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    errors: [
+      {
+        field: "system",
+        code: "mmg_incompatible_existing_classification",
+        message:
+          "マーダーミステリー（MMG）では舞台（stage）と秘匿HOを設定できません。システムをMMGに変更する前に、これらの分類を外してください。"
+      }
+    ]
+  };
+}
+
 module.exports = {
   ScenarioTags,
   CLASSIFICATION_BODY_KEYS,
   bodyTouchesClassification,
   buildValidatedClassificationForInsert,
-  buildValidatedClassificationPatch
+  buildValidatedClassificationPatch,
+  isSystemOnlyPatchToMmg,
+  validateExistingRowForSystemOnlyMmgPatch
 };

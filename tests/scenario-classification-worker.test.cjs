@@ -52,6 +52,52 @@ test("buildValidatedClassificationPatch: 送られた列だけ検証", () => {
   assert.equal(mmgBad.ok, false);
 });
 
+test("buildValidatedClassificationPatch: 空 stage は null に正規化される", () => {
+  const normalized = SC.buildValidatedClassificationPatch({ stage: "" }, "CoC7");
+  assert.equal(normalized.ok, true);
+  assert.equal(normalized.value.stage, null);
+});
+
+test("isSystemOnlyPatchToMmg: 分類列なしの MMG 変更のみ true", () => {
+  assert.equal(SC.isSystemOnlyPatchToMmg({ system: "MMG" }), true);
+  assert.equal(SC.isSystemOnlyPatchToMmg({ system: "MMG", title: "x" }), true);
+  assert.equal(SC.isSystemOnlyPatchToMmg({ system: "CoC7" }), false);
+  assert.equal(SC.isSystemOnlyPatchToMmg({ system: "MMG", stage: null }), false);
+});
+
+test("validateExistingRowForSystemOnlyMmgPatch", () => {
+  assert.equal(SC.validateExistingRowForSystemOnlyMmgPatch({ system: "MMG" }).ok, true);
+  assert.equal(
+    SC.validateExistingRowForSystemOnlyMmgPatch({
+      system: "CoC7",
+      stage: null,
+      ho_format_tags: []
+    }).ok,
+    true
+  );
+  const stageBad = SC.validateExistingRowForSystemOnlyMmgPatch({
+    system: "CoC7",
+    stage: "現代日本",
+    ho_format_tags: []
+  });
+  assert.equal(stageBad.ok, false);
+  assert.match(stageBad.errors[0].message, /舞台/);
+
+  const hoBad = SC.validateExistingRowForSystemOnlyMmgPatch({
+    system: "CoC7",
+    stage: null,
+    ho_format_tags: ["秘匿HO"]
+  });
+  assert.equal(hoBad.ok, false);
+  assert.match(hoBad.errors[0].message, /秘匿HO/);
+});
+
+test("scenarios PATCH は検証後の body を JSON.stringify して転送する", () => {
+  const workerSource = readFileSync(join(root, "worker", "index.js"), "utf8");
+  assert.match(workerSource, /patchBody = \{ \.\.\.body, \.\.\.classificationValidated\.value \}/);
+  assert.match(workerSource, /body: JSON\.stringify\(patchBody\)/);
+});
+
 test("SCENARIO_LIST_SELECT に分類6列が含まれる", () => {
   const workerSource = readFileSync(join(root, "worker", "index.js"), "utf8");
   assert.match(workerSource, /genre_tags,stage,place_format_tags,motif_tags,ho_format_tags,caution_tags/);

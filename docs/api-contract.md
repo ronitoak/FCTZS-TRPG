@@ -280,6 +280,45 @@ SQL: [`sql/session-room-2026-12.sql.md`](./sql/session-room-2026-12.sql.md)。�
 
 Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes` / `session_messages` / `session_room_statuses` / `session_room_board_images` / `session_room_panels` / `session_room_audio_tracks` を JWT + `room_id` フィルタで購読。スポットと BGM・SE の再生状態は `session_rooms` の列変更として届く（メッセージ行は作らない）。パネルと音源行の変更も `session_rooms.updated_at` を更新し、合図のあとスナップショットを再取得する（ドラッグ中の連続同期はしない）。非表示パネルは PL の SELECT に含まれない。`session_message_secrets` と `session_message_documents` は Publication に載せない。system 行は RLS で authenticated SELECT から除外。
 
+---
+
+## 公開シナリオ API（ログイン不要・静的サイト向け）
+
+実装: [`worker/public-scenarios.cjs`](../worker/public-scenarios.cjs)（ルーティングは [`worker/index.js`](../worker/index.js) で汎用 `OPTIONS` より前）。
+
+| 項目 | 内容 |
+|------|------|
+| 認証 | 不要。`Authorization` が付いていても無視する |
+| DB | Service Role（`sbServiceFetch`）。列は下記ホワイトリストのみ `select` し、返却前にも同じキーだけ `pick` する |
+| CORS | `Origin: https://fctzs-static.daruji.workers.dev` と**完全一致**のときだけ `Access-Control-Allow-Origin` にそのオリジン。常に `Vary: Origin`。他オリジン・Origin なしでは CORS 許可ヘッダを付けない（既存 `/api/*` の `*` CORS は変更しない） |
+| OPTIONS | 上記許可オリジンのみ `Access-Control-Allow-Methods: GET, OPTIONS` / `Access-Control-Allow-Headers: Content-Type` で **204** |
+| その他メソッド | **405** `{ "error": "Method not allowed" }` |
+
+### `GET /api/public/scenarios`
+
+全件配列。並びは `updated_at.desc`（部サイト一覧と同じ）。クエリでの絞り込みは受け付けない。
+
+返却列（各要素）: `id`, `title`, `author`, `system`, `description`, `notes`, `official_url`, `trend_story_chaos`, `trend_avatar_clear`, `trend_harmony_active`, `min_players`, `max_players`, `play_time_minutes`, `lost_rate`, `genre_tags`, `stage`, `place_format_tags`, `motif_tags`, `ho_format_tags`, `updated_at`
+
+**返さない列（例）**: `caution_tags`, `discord_id`, `user_id`, `image_url`（R2 カバー）, 連絡先
+
+### `GET /api/public/scenarios/:id`
+
+上記列に加え `og_image_url`（公式 `official_url` の HTML から Worker が `og:image` を取得。失敗時は `null`）。存在しなければ **404** `{ "error": "Not found" }`。`:id` が空・過長・不正なら **400**。
+
+任意 URL パラメータでの OGP 取得は不可（SSRF 対策）。`official_url` が無い・`http`/`https` 以外なら取得せず `og_image_url: null`。
+
+### `GET /api/public/scenarios/:id/cover`
+
+`{ "id": "<id>", "og_image_url": "<url|null>" }` のみ。シナリオが無ければ **404**。OGP 取得条件は詳細と同じ。
+
+### OGP 取得の制約
+
+- タイムアウト（例 3 秒）、本文は最大 512KB まで読み取り（超過分は打ち切り、その範囲で `og:image` を抽出）、`Content-Type` に `text/html` または `application/xhtml+xml` を含むとき解析
+- リダイレクトは追従。最終 URL も `http`/`https` であること
+- 結果は Cache API（`caches.default`）で、**リクエストのオリジン**上の `/_og-image-cache?url=<encodeURIComponent(official_url)>` をキーにキャッシュ（成功は長 TTL、失敗 `null` は短 TTL）。オリジンが取れない環境（単体テスト等）やキャッシュ API が無い環境ではキャッシュをスキップ
+
+---
 
 ## 互換のために残すレガシー入口
 

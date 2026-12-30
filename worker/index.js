@@ -19,6 +19,7 @@ import SessionRoom from "./session-room.cjs";
 import SessionRoomApi from "./session-room-api.cjs";
 import { filterRequiredRejection } from "./postgrest-filter-guard.cjs";
 import Feedback from "./feedback.cjs";
+import PublicScenarios from "./public-scenarios.cjs";
 import Recruitment from "./recruitment.cjs";
 import Vote from "./vote.cjs";
 import ScenarioClassification from "./scenario-classification.cjs";
@@ -1351,6 +1352,14 @@ const RETIRED_GET_ROUTES = Object.freeze({
  */
 async function handleFetch(request, env, ctx) {
   const url = new URL(request.url);
+
+  const publicScenariosResponse = await PublicScenarios.handlePublicScenariosRequest(request, env, url, {
+    sbServiceFetch,
+    scenariosTable: SUPABASE_TABLES.scenarios
+  });
+  if (publicScenariosResponse != null) {
+    return publicScenariosResponse;
+  }
 
   if (request.method === "OPTIONS") {
     return handleOptions();

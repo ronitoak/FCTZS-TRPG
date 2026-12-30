@@ -241,12 +241,89 @@ test("validateScenarioClassification: 正常系と MMG 制約", () => {
   assert.equal(mmgOk.ok, true);
 });
 
-test("SQL 手順書に JS 定数の各タグ文字列が含まれる", () => {
-  const sqlPath = path.join(
-    __dirname,
-    "../docs/sql/scenario-classification-2026-12.sql.md"
+const SCENARIO_CLASSIFICATION_SQL_PATH = path.join(
+  __dirname,
+  "../docs/sql/scenario-classification-2026-12.sql.md"
+);
+
+/** メイン SQL 手順書ブロック（## SQL 直下の ```sql）を取得 */
+function readScenarioClassificationApplySql() {
+  const md = fs.readFileSync(SCENARIO_CLASSIFICATION_SQL_PATH, "utf8");
+  const marker = "## SQL\n\n```sql\n";
+  const start = md.indexOf(marker);
+  assert.ok(start >= 0, "手順書に ## SQL ブロックがありません");
+  const from = start + marker.length;
+  const end = md.indexOf("\n```", from);
+  assert.ok(end > from, "手順書 SQL ブロックの終端が見つかりません");
+  return md.slice(from, end);
+}
+
+/** ADD CONSTRAINT … CHECK ( … ) の本文を抽出（関数定義は除外済み想定） */
+function extractCheckConstraintBodies(sqlText) {
+  const bodies = [];
+  const re = /ADD CONSTRAINT \w+ CHECK \(\s*([\s\S]*?)\s*\);/g;
+  let match;
+  while ((match = re.exec(sqlText)) !== null) {
+    bodies.push(match[1]);
+  }
+  return bodies;
+}
+
+function sqlWithoutValidateControlledTagsFunction(sqlText) {
+  const fnStart = sqlText.indexOf(
+    "CREATE OR REPLACE FUNCTION public.validate_controlled_tags"
   );
-  const sqlText = fs.readFileSync(sqlPath, "utf8");
+  if (fnStart < 0) {
+    return sqlText;
+  }
+  const fnEnd = sqlText.indexOf("$$;", fnStart);
+  assert.ok(fnEnd >= 0, "validate_controlled_tags 関数定義の終端がありません");
+  return sqlText.slice(0, fnStart) + sqlText.slice(fnEnd + 4);
+}
+
+test("SQL 手順書: 配列列 CHECK はサブクエリを使わず validate_controlled_tags を呼ぶ", () => {
+  const applySql = readScenarioClassificationApplySql();
+  assert.match(
+    applySql,
+    /CREATE OR REPLACE FUNCTION public\.validate_controlled_tags\(tags text\[\], vocab text\[\]\)/
+  );
+  const arrayColumns = [
+    "genre_tags",
+    "place_format_tags",
+    "motif_tags",
+    "ho_format_tags",
+    "caution_tags"
+  ];
+  for (const col of arrayColumns) {
+    assert.match(
+      applySql,
+      new RegExp(
+        `validate_controlled_tags\\(${col},\\s*ARRAY\\[`,
+        "s"
+      ),
+      `${col} の CHECK が validate_controlled_tags を呼んでいません`
+    );
+  }
+
+  const sqlForCheckScan = sqlWithoutValidateControlledTagsFunction(applySql);
+  const checkBodies = extractCheckConstraintBodies(sqlForCheckScan);
+  assert.ok(checkBodies.length >= 7, "CHECK 制約定義が不足しています");
+  for (const body of checkBodies) {
+    assert.doesNotMatch(
+      body,
+      /\bSELECT\b/i,
+      `CHECK 内に SELECT が残っています: ${body.slice(0, 80)}…`
+    );
+    assert.doesNotMatch(
+      body,
+      /FROM\s+unnest/i,
+      `CHECK 内に FROM unnest が残っています: ${body.slice(0, 80)}…`
+    );
+  }
+});
+
+test("SQL 手順書に JS 定数の各タグ文字列が含まれる", () => {
+  const sqlText = fs.readFileSync(SCENARIO_CLASSIFICATION_SQL_PATH, "utf8");
   const allTags = [
     ...ST.GENRE_TAGS,
     ...ST.STAGE_OPTIONS,

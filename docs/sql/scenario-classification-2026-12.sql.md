@@ -16,7 +16,7 @@ Supabase Dashboard の SQL Editor で実行してください（エージェン�
   - `motif_tags text[] NOT NULL DEFAULT '{}'`
   - `ho_format_tags text[] NOT NULL DEFAULT '{}'`
   - `caution_tags text[] NOT NULL DEFAULT '{}'`
-- 各配列列: 語彙内のみ、重複なし、NULL 要素なし（CHECK）
+- `public.validate_controlled_tags(tags, vocab)`（IMMUTABLE）で配列列を検証: 語彙内のみ・重複なし・NULL 要素なし。各配列列は CHECK からこの関数を呼ぶ（PostgreSQL の CHECK はサブクエリ不可のため）
 - `stage`: 語彙内または NULL（CHECK）
 - `system = 'MMG'` のとき `stage IS NULL` かつ `ho_format_tags` に `秘匿HO` を含まない（CHECK）
 - `scenario_summary` ビューを再作成し、上記 6 列を**既存列の後ろ**に追加（`run_count` の次）
@@ -63,6 +63,26 @@ ORDER BY ordinal_position;
 ## SQL
 
 ```sql
+-- ---------- 配列タグ検証（CHECK より前に定義） ----------
+CREATE OR REPLACE FUNCTION public.validate_controlled_tags(tags text[], vocab text[])
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT CASE
+    WHEN tags IS NULL THEN false
+    WHEN cardinality(tags) = 0 THEN true
+    ELSE
+      tags <@ vocab
+      AND cardinality(tags) = (
+        SELECT count(DISTINCT elem) FROM unnest(tags) AS elem
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM unnest(tags) AS elem WHERE elem IS NULL
+      )
+  END;
+$$;
+
 -- ---------- scenarios: 列追加 ----------
 ALTER TABLE public.scenarios
   ADD COLUMN IF NOT EXISTS genre_tags text[] NOT NULL DEFAULT '{}'::text[],
@@ -79,17 +99,12 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_genre_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_genre_tags_controlled CHECK (
-      COALESCE((SELECT bool_and(elem IS NOT NULL) FROM unnest(genre_tags) AS elem), true)
-      AND cardinality(genre_tags) = COALESCE(
-        (SELECT count(DISTINCT elem) FROM unnest(genre_tags) AS elem),
-        0
-      )
-      AND genre_tags <@ ARRAY[
+      validate_controlled_tags(genre_tags, ARRAY[
         'ホラー','コズミックホラー','心理ホラー','民俗ホラー','ゴシックホラー','B級ホラー','パニックホラー',
         'サスペンス','シリアス','ダーク','コメディ','日常','ほのぼの','エモ','ヒューマンドラマ','青春','恋愛',
         '家族','群像劇','ミステリー','探索・調査','謎解き','冒険','アクション・戦闘','脱出','生存','捜査・刑事',
         '犯罪・怪盗','陰謀・カルト','救済','復讐','成長','選択・葛藤','対立・PvP'
-      ]::text[]
+      ]::text[])
     );
   END IF;
 
@@ -97,15 +112,10 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_place_format_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_place_format_tags_controlled CHECK (
-      COALESCE((SELECT bool_and(elem IS NOT NULL) FROM unnest(place_format_tags) AS elem), true)
-      AND cardinality(place_format_tags) = COALESCE(
-        (SELECT count(DISTINCT elem) FROM unnest(place_format_tags) AS elem),
-        0
-      )
-      AND place_format_tags <@ ARRAY[
+      validate_controlled_tags(place_format_tags, ARRAY[
         'シティ','クローズド','半クローズド','因習村','孤島・無人島','館・屋敷','学校・学園','病院・施設',
         '船・列車','旅行・ロードムービー','海洋','雪山・山岳','遺跡・砂漠'
-      ]::text[]
+      ]::text[])
     );
   END IF;
 
@@ -113,15 +123,10 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_motif_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_motif_tags_controlled CHECK (
-      COALESCE((SELECT bool_and(elem IS NOT NULL) FROM unnest(motif_tags) AS elem), true)
-      AND cardinality(motif_tags) = COALESCE(
-        (SELECT count(DISTINCT elem) FROM unnest(motif_tags) AS elem),
-        0
-      )
-      AND motif_tags <@ ARRAY[
+      validate_controlled_tags(motif_tags, ARRAY[
         '怪異・都市伝説','幽霊','呪い','夢','記憶','時間ループ','並行世界','人外','天使・悪魔','神話生物',
         '邪神','魔術・魔道書','AI・電脳','医療','音楽・アイドル','スポーツ','料理・グルメ','動物','海洋生物'
-      ]::text[]
+      ]::text[])
     );
   END IF;
 
@@ -129,15 +134,10 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_ho_format_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_ho_format_tags_controlled CHECK (
-      COALESCE((SELECT bool_and(elem IS NOT NULL) FROM unnest(ho_format_tags) AS elem), true)
-      AND cardinality(ho_format_tags) = COALESCE(
-        (SELECT count(DISTINCT elem) FROM unnest(ho_format_tags) AS elem),
-        0
-      )
-      AND ho_format_tags <@ ARRAY[
+      validate_controlled_tags(ho_format_tags, ARRAY[
         '秘匿HO','公開HO','共通HO','職業HO','家族HO','人外HO','悪役HO','協力型','ソロ可','タイマン',
         'キャンペーン・複数話','ショート','周回可','継続可','新規限定','KPCあり','キーパー不要'
-      ]::text[]
+      ]::text[])
     );
   END IF;
 
@@ -145,15 +145,10 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_caution_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_caution_tags_controlled CHECK (
-      COALESCE((SELECT bool_and(elem IS NOT NULL) FROM unnest(caution_tags) AS elem), true)
-      AND cardinality(caution_tags) = COALESCE(
-        (SELECT count(DISTINCT elem) FROM unnest(caution_tags) AS elem),
-        0
-      )
-      AND caution_tags <@ ARRAY[
+      validate_controlled_tags(caution_tags, ARRAY[
         'グロ・ゴア','性的描写','自殺・自傷','虐待・暴力','差別表現','薬物','宗教・信仰',
         '高ロスト率','SAN減少多め','後遺症可能性'
-      ]::text[]
+      ]::text[])
     );
   END IF;
 
@@ -234,6 +229,13 @@ GROUP BY
 ## 適用後チェック
 
 ```sql
+-- validate_controlled_tags が存在すること
+SELECT routine_name, data_type AS return_type
+FROM information_schema.routines
+WHERE routine_schema = 'public'
+  AND routine_name = 'validate_controlled_tags'
+  AND routine_type = 'FUNCTION';
+
 SELECT column_name, data_type, is_nullable, column_default
 FROM information_schema.columns
 WHERE table_schema = 'public'
@@ -345,6 +347,8 @@ ALTER TABLE public.scenarios
   DROP CONSTRAINT IF EXISTS scenarios_motif_tags_controlled,
   DROP CONSTRAINT IF EXISTS scenarios_place_format_tags_controlled,
   DROP CONSTRAINT IF EXISTS scenarios_genre_tags_controlled;
+
+DROP FUNCTION IF EXISTS public.validate_controlled_tags(text[], text[]);
 
 ALTER TABLE public.scenarios
   DROP COLUMN IF EXISTS caution_tags,

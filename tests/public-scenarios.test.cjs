@@ -134,6 +134,113 @@ test("official_url 検証: http/https 以外は拒否", () => {
   assert.equal(PublicScenarios.isFetchableOfficialUrl("   "), false);
 });
 
+test("isFetchableOfficialUrl: SSRF ブロック対象ホストは拒否", () => {
+  const blocked = [
+    "http://localhost/",
+    "https://app.localhost/page",
+    "http://10.0.0.1/",
+    "http://10.255.255.255/",
+    "http://172.16.0.1/",
+    "http://172.31.255.255/",
+    "http://192.168.1.1/",
+    "http://127.0.0.1/",
+    "http://169.254.169.254/",
+    "http://[::1]/",
+    "http://[fd00::1]/",
+    "http://[fe80::1]/",
+    "http://evil.local/og",
+    "http://cdn.internal/x",
+    "https://publisher.example.local./",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[::]/",
+    "http://0.0.0.0/",
+    "http://0.255.255.255/",
+    "http://[::127.0.0.1]/",
+    "http://[::7f00:1]/",
+    "http://[::10.0.0.1]/",
+    "http://[::a00:1]/",
+    "http://[::ffff:192.168.1.1]/",
+    "http://local/",
+    "http://internal/"
+  ];
+  for (const url of blocked) {
+    assert.equal(PublicScenarios.isFetchableOfficialUrl(url), false, url);
+  }
+});
+
+test("isFetchableOfficialUrl: 境界値・公開ホストは許可", () => {
+  const allowed = [
+    "https://publisher.example/scenario",
+    "http://172.15.255.255/",
+    "http://172.32.0.1/",
+    "http://8.8.8.8/",
+    "http://[2606:4700:4700::1111]/",
+    "http://[::8.8.8.8]/",
+    "http://[::808:808]/"
+  ];
+  for (const url of allowed) {
+    assert.equal(PublicScenarios.isFetchableOfficialUrl(url), true, url);
+  }
+});
+
+test("OGP 抽出: og:image がプライベート・local ホストなら null", () => {
+  const base = "https://example.com/page";
+  const privateIp = `<meta property="og:image" content="http://192.168.1.1/og.png" />`;
+  assert.equal(PublicScenarios.extractOgImageUrl(privateIp, base), null);
+
+  const localHost = `<meta property="og:image" content="http://assets.corp.local/logo.png" />`;
+  assert.equal(PublicScenarios.extractOgImageUrl(localHost, base), null);
+
+  const twitterPrivate = `<meta name="twitter:image" content="http://127.0.0.1/img.png" />`;
+  assert.equal(PublicScenarios.extractOgImageUrl(twitterPrivate, base), null);
+});
+
+test("resolveOgImageUrl: ブロック official_url では fetch しない", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return {
+      ok: true,
+      url: "https://evil.example",
+      headers: { get: () => "text/html" },
+      body: null
+    };
+  };
+  const result = await PublicScenarios.resolveOgImageUrl(
+    "http://127.0.0.1/private",
+    fetchImpl,
+    null
+  );
+  assert.equal(result, null);
+  assert.equal(calls, 0);
+});
+
+test("resolveOgImageUrl: リダイレクト先がブロックホストなら null", async () => {
+  const official = "https://publisher.example/redirect";
+  const fetchImpl = async () => ({
+    ok: true,
+    url: "https://127.0.0.1/after-redirect",
+    headers: { get: () => "text/html; charset=utf-8" },
+    body: {
+      async getReader() {
+        const html = "<html></html>";
+        const bytes = new TextEncoder().encode(html);
+        let done = false;
+        return {
+          async read() {
+            if (done) return { done: true, value: undefined };
+            done = true;
+            return { done: false, value: bytes };
+          },
+          async cancel() {}
+        };
+      }
+    }
+  });
+  const result = await PublicScenarios.resolveOgImageUrl(official, fetchImpl, null);
+  assert.equal(result, null);
+});
+
 test("公開ルートは汎用 OPTIONS より前に分岐する", () => {
   const fetchStart = workerSource.indexOf("async function handleFetch");
   const optionsBranch = workerSource.indexOf('if (request.method === "OPTIONS")', fetchStart);

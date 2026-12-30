@@ -174,9 +174,136 @@ function isHttpHttpsUrlString(value) {
   }
 }
 
-/** official_url が OGP 取得対象として安全か（http/https のみ） */
+/** 検査用にホスト名を正規化（末尾ドット除去・小文字） */
+function normalizeFetchHostname(hostname) {
+  if (hostname == null) return "";
+  let host = String(hostname).trim().toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.slice(1, -1);
+  }
+  if (host.endsWith(".")) {
+    host = host.slice(0, -1);
+  }
+  return host;
+}
+
+function isIpv4OctetsPrivateOrReserved(a, b, c, d) {
+  if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 127) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+/** ドット区切り IPv4 文字列がブロック範囲か */
+function isBlockedIpv4Dotted(ipv4) {
+  const parts = String(ipv4).split(".");
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  return isIpv4OctetsPrivateOrReserved(nums[0], nums[1], nums[2], nums[3]);
+}
+
+/**
+ * IPv4射影 IPv6（::ffff:…）の埋め込み IPv4 をドット区切りに戻す。
+ * URL パーサが正規化した 16 ビット区切り形式も扱う。
+ */
+function ipv4FromIpv4MappedIpv6(host) {
+  const lower = String(host).toLowerCase();
+  if (!lower.startsWith("::ffff:")) return null;
+  const tail = lower.slice("::ffff:".length);
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(tail)) {
+    return tail;
+  }
+  const hextets = tail.split(":");
+  if (hextets.length === 2 && hextets[0] && hextets[1]) {
+    const hi = parseInt(hextets[0], 16);
+    const lo = parseInt(hextets[1], 16);
+    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
+    if (hi < 0 || hi > 0xffff || lo < 0 || lo > 0xffff) return null;
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return null;
+}
+
+/**
+ * IPv4互換 IPv6（::127.0.0.1 / ::7f00:1 等）。::ffff 射影は別関数。
+ * :: ・ ::1 はここでは扱わない。
+ */
+function ipv4FromIpv4CompatibleIpv6(host) {
+  const lower = String(host).toLowerCase();
+  if (lower === "::" || lower === "::1") return null;
+  if (!lower.startsWith("::") || lower.startsWith("::ffff:")) return null;
+  const tail = lower.slice(2);
+  if (!tail) return null;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(tail)) {
+    return tail;
+  }
+  const hextets = tail.split(":");
+  if (hextets.length === 2 && hextets[0] && hextets[1]) {
+    const hi = parseInt(hextets[0], 16);
+    const lo = parseInt(hextets[1], 16);
+    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
+    if (hi < 0 || hi > 0xffff || lo < 0 || lo > 0xffff) return null;
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return null;
+}
+
+function isBlockedIpv6Hostname(host) {
+  const h = String(host).toLowerCase();
+  if (h === "::") return true;
+  if (h === "::1") return true;
+  const embeddedMapped = ipv4FromIpv4MappedIpv6(h);
+  if (embeddedMapped) return isBlockedIpv4Dotted(embeddedMapped);
+  const embeddedCompat = ipv4FromIpv4CompatibleIpv6(h);
+  if (embeddedCompat) return isBlockedIpv4Dotted(embeddedCompat);
+  const firstSep = h.indexOf(":");
+  if (firstSep < 0) return false;
+  const firstHextet = h.slice(0, firstSep) || "0";
+  const firstNum = parseInt(firstHextet, 16);
+  if (!Number.isFinite(firstNum)) return false;
+  if ((firstNum & 0xfe00) === 0xfc00) return true;
+  if (firstNum >= 0xfe80 && firstNum <= 0xfebf) return true;
+  return false;
+}
+
+/** OGP 取得先としてブロックするホスト名（SSRF 対策） */
+function isBlockedFetchHostname(hostname) {
+  const host = normalizeFetchHostname(hostname);
+  if (!host) return true;
+
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "local" || host === "internal") return true;
+  if (host.endsWith(".local") || host.endsWith(".internal")) return true;
+
+  if (host.includes(":")) {
+    return isBlockedIpv6Hostname(host);
+  }
+
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+    return isBlockedIpv4Dotted(host);
+  }
+
+  return false;
+}
+
+/** http/https かつ取得先ホストが許可されているか */
+function isAllowedPublicFetchUrl(value) {
+  if (!isHttpHttpsUrlString(value)) return false;
+  try {
+    const parsed = new URL(String(value).trim());
+    return !isBlockedFetchHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** official_url が OGP 取得対象として安全か（http/https かつ SSRF ブロック以外） */
 function isFetchableOfficialUrl(value) {
-  return isHttpHttpsUrlString(value);
+  return isAllowedPublicFetchUrl(value);
 }
 
 function decodeHtmlEntities(text) {
@@ -196,7 +323,7 @@ function resolveAbsoluteMediaUrl(rawUrl, baseUrl) {
   if (!trimmed) return null;
   try {
     const absolute = new URL(trimmed, baseUrl).href;
-    if (!isHttpHttpsUrlString(absolute)) return null;
+    if (!isAllowedPublicFetchUrl(absolute)) return null;
     return absolute;
   } catch {
     return null;
@@ -308,7 +435,7 @@ async function fetchOgImageUrlFromNetwork(officialUrl, fetchImpl) {
       }
     });
     if (!res.ok) return null;
-    if (!isHttpHttpsUrlString(res.url)) return null;
+    if (!isAllowedPublicFetchUrl(res.url)) return null;
 
     const contentType = (res.headers.get("Content-Type") || "").toLowerCase();
     if (
@@ -340,7 +467,13 @@ async function resolveOgImageUrl(officialUrl, fetchImpl, cacheOrigin) {
       if (hit) {
         const data = await hit.json();
         if (data && Object.prototype.hasOwnProperty.call(data, "og_image_url")) {
-          return data.og_image_url ?? null;
+          const cached = data.og_image_url ?? null;
+          if (cached != null) {
+            if (isAllowedPublicFetchUrl(cached)) return cached;
+            /* ブロック対象のキャッシュは無視してネットワークへ */
+          } else {
+            return null;
+          }
         }
       }
     } catch {
@@ -509,6 +642,8 @@ module.exports = {
   validatePublicScenarioId,
   resolvePublicScenarioIdFromRaw,
   isFetchableOfficialUrl,
+  isAllowedPublicFetchUrl,
+  isBlockedFetchHostname,
   isHttpHttpsUrlString,
   decodeHtmlEntities,
   extractOgImageUrl,

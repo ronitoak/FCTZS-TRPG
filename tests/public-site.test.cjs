@@ -111,6 +111,12 @@ test("build.mjs が共有ファイルを dist へコピーする", () => {
   }
 });
 
+test("public-config.js は API Worker（fctzs-trpg）を指す", () => {
+  const text = readFileSync(join(publicSiteRoot, "js", "public-config.js"), "utf8");
+  assert.match(text, /PUBLIC_API_BASE_URL\s*=\s*"https:\/\/fctzs-trpg\.daruji\.workers\.dev"/);
+  assert.doesNotMatch(text, /fctzs\.daruji\.workers\.dev/);
+});
+
 test("公開 API 参照と excludeCaution 空固定", () => {
   const jsDir = join(publicSiteRoot, "js");
   const files = ["public-api.js", "index.js", "detail.js", "public-config.js"];

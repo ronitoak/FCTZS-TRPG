@@ -22,6 +22,8 @@ node public-site/build.mjs
 
 配信 URL の想定: `https://fctzs-static.daruji.workers.dev`（Worker 公開 API の CORS 許可オリジンと一致させること）。
 
+本番デプロイ・URL 引き継ぎの手順: [`docs/public-site-deploy.md`](../docs/public-site-deploy.md)
+
 ## 一覧ページの URL クエリ（本サイトに無い項目）
 
 分類タグは本サイトと同じパラメータ（`genre`, `genre_mode`, `stage`, `place`, `motif`, `ho`）。本サイトの分類 UI に無い除外系クエリは公開側では無視し、URL にも書き戻しません。

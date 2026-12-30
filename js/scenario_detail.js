@@ -8,6 +8,37 @@ let currentScenarioImageUrl = null;
 let currentScenario = null;
 let scenarioDetailAuthDone = false;
 let scenarioStaticBound = false;
+let scenarioClassificationFormReady = false;
+
+const ScenarioTagsApi = typeof window !== "undefined" ? window.ScenarioTags : null;
+const ScenarioFilterApi = typeof window !== "undefined" ? window.ScenarioFilter : null;
+const ScenarioClassificationUiApi =
+  typeof window !== "undefined" ? window.ScenarioClassificationUi : null;
+
+function ensureScenarioClassificationEditForm() {
+  if (scenarioClassificationFormReady || !ScenarioTagsApi || !ScenarioClassificationUiApi) return;
+  const mount = document.getElementById("scenario-classification-form-mount");
+  const editForm = document.getElementById("edit-scenario-form");
+  if (!mount || !editForm) return;
+  ScenarioClassificationUiApi.mountClassificationForm(mount, ScenarioTagsApi);
+  const systemSelect = editForm.querySelector('[name="system"]');
+  ScenarioClassificationUiApi.bindClassificationMmgOnSystemChange(systemSelect, editForm);
+  scenarioClassificationFormReady = true;
+}
+
+function buildValidatedClassificationPayload(formLike, system) {
+  if (!ScenarioTagsApi || !ScenarioClassificationUiApi) return { ok: true, value: {} };
+  const raw = ScenarioClassificationUiApi.readClassificationFromFormLike(formLike);
+  const payload = ScenarioClassificationUiApi.buildClassificationRequestPayload(raw, system || "");
+  const validated = ScenarioTagsApi.validateScenarioClassification({
+    system: system || "",
+    ...payload
+  });
+  if (!validated.ok) {
+    return validated;
+  }
+  return { ok: true, value: validated.value };
+}
 
 async function refreshScenarioDetail() {
   Utils.closeOpenDialogs();
@@ -56,6 +87,17 @@ async function main() {
     }
 
     const editBtn = `<button id="btn-open-scenario-edit" class="btn-secondary btn-edit-small">編集</button>`;
+    const classificationDetailHtml =
+      ScenarioClassificationUiApi && ScenarioFilterApi
+        ? ScenarioClassificationUiApi.renderDetailClassificationHtml(
+            ScenarioClassificationUiApi.classificationFromScenario(scenario),
+            {
+              escapeHtml: Utils.escapeHtml,
+              filterApi: ScenarioFilterApi,
+              listPath: "index.html"
+            }
+          )
+        : "";
     // 厳密な型比較(===)による不一致を防ぐため、文字列にキャストして比較
     const scenario = (Array.isArray(scenarios) ? scenarios : []).find(s => String(s.id) === String(id));
     if (!scenario) {
@@ -201,6 +243,7 @@ async function main() {
             <div><strong>プレイ時間:</strong> ${scenario.play_time_minutes ?? 180}分 (約 ${Math.round((scenario.play_time_minutes ?? 180) / 60 * 10) / 10}時間)</div>
           </div>
           ${Utils.getTrendTagsHtml(scenario, { detailed: true })}
+          ${classificationDetailHtml}
           <div class="scenario-base-info">
             ${scenario.notes ? `<div><strong>基本情報:</strong><br>${Utils.renderMultilineText(scenario.notes)}</div>` : ""}
           </div>
@@ -488,6 +531,14 @@ async function main() {
           setRadioValue("trend_avatar_clear", scenario.trend_avatar_clear);
           setRadioValue("trend_harmony_active", scenario.trend_harmony_active);
 
+          ensureScenarioClassificationEditForm();
+          if (ScenarioClassificationUiApi) {
+            const classification = ScenarioClassificationUiApi.classificationFromScenario(scenario);
+            ScenarioClassificationUiApi.fillClassificationForm(form, classification);
+            const systemSelect = form.querySelector('[name="system"]');
+            ScenarioClassificationUiApi.applyMmgFormConstraints(form, systemSelect?.value || "");
+          }
+
           modal?.showModal();
         }
 
@@ -503,6 +554,13 @@ async function main() {
 document.getElementById('edit-scenario-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const systemVal = String(fd.get("system") || "");
+    const classificationCheck = buildValidatedClassificationPayload(fd, systemVal);
+    if (!classificationCheck.ok) {
+        const first = classificationCheck.errors[0];
+        Utils.showToast(first?.message || "分類タグの入力が不正です", "error");
+        return;
+    }
 
     const payload = {
         title: fd.get("title"),
@@ -516,7 +574,8 @@ document.getElementById('edit-scenario-form')?.addEventListener('submit', async 
         trend_harmony_active: fd.get("trend_harmony_active") || null,
         min_players: fd.get("min_players") ? parseInt(fd.get("min_players"), 10) : 1,
         max_players: fd.get("max_players") ? parseInt(fd.get("max_players"), 10) : 4,
-        play_time_minutes: fd.get("play_time_minutes") ? parseInt(fd.get("play_time_minutes"), 10) : 180
+        play_time_minutes: fd.get("play_time_minutes") ? parseInt(fd.get("play_time_minutes"), 10) : 180,
+        ...classificationCheck.value
     };
 
     const fileInput = e.target.querySelector('input[name="image_file"]');
@@ -575,5 +634,8 @@ function renderRunCard(r, statusLabel, statusClass, nextByRunId, playerMapById, 
   `;
 }
 
-Utils.domReady(main);
+Utils.domReady(() => {
+  ensureScenarioClassificationEditForm();
+  main();
+});
 })();

@@ -65,6 +65,8 @@ Worker は募集・応募・予定などで `player_id` を JWT から上書き�
 | GET | `/api/scenario_interests?scenario_id=` | `{ interested, count }`。interested はログイン本人のみ |
 | POST | `/api/scenario_interests` | `{ scenario_id }`。新規ON時のみ GM可能者へ Discord DM |
 | DELETE | `/api/scenario_interests?scenario_id=` | 本人の気になる解除（通知なし） |
+| POST | `/api/scenarios` | 新規シナリオ。分類6列（`genre_tags`, `stage`, `place_format_tags`, `motif_tags`, `ho_format_tags`, `caution_tags`）は省略時は空／未設定。語彙は `js/scenario-tags.js`、MMG では `stage` と秘匿HO不可 |
+| PATCH | `/api/scenarios?id=eq.<id>` | 汎用 PATCH。分類列を含むとき Worker が同語彙で検証 |
 | GET | `/api/me` | ログイン本人の連携状態（下記「プレイヤー自己連携」） |
 | POST | `/api/me/link` | 名簿の自分の行へ自己連携（下記） |
 | POST | `/api/feedback` | バグ報告・要望（下記「バグ報告・要望」） |
@@ -190,7 +192,7 @@ SQL: [`sql/vote-quote-stage2-2026-12.sql.md`](./sql/vote-quote-stage2-2026-12.sq
 | 対象 | 経路 |
 |------|------|
 | キャラクター | `POST /api/character_full` |
-| シナリオ | `POST /api/scenarios` |
+| シナリオ | `POST /api/scenarios`（分類6列は `js/scenario-tags.js` の語彙で Worker が検証） |
 | 卓 | `POST /api/runs` |
 | セッション | `POST /api/sessions` |
 | 募集 | `POST /api/recruitments` |

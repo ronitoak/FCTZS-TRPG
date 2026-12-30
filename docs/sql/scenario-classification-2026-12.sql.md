@@ -99,7 +99,7 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_genre_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_genre_tags_controlled CHECK (
-      validate_controlled_tags(genre_tags, ARRAY[
+      public.validate_controlled_tags(genre_tags, ARRAY[
         'ホラー','コズミックホラー','心理ホラー','民俗ホラー','ゴシックホラー','B級ホラー','パニックホラー',
         'サスペンス','シリアス','ダーク','コメディ','日常','ほのぼの','エモ','ヒューマンドラマ','青春','恋愛',
         '家族','群像劇','ミステリー','探索・調査','謎解き','冒険','アクション・戦闘','脱出','生存','捜査・刑事',
@@ -112,7 +112,7 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_place_format_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_place_format_tags_controlled CHECK (
-      validate_controlled_tags(place_format_tags, ARRAY[
+      public.validate_controlled_tags(place_format_tags, ARRAY[
         'シティ','クローズド','半クローズド','因習村','孤島・無人島','館・屋敷','学校・学園','病院・施設',
         '船・列車','旅行・ロードムービー','海洋','雪山・山岳','遺跡・砂漠'
       ]::text[])
@@ -123,7 +123,7 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_motif_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_motif_tags_controlled CHECK (
-      validate_controlled_tags(motif_tags, ARRAY[
+      public.validate_controlled_tags(motif_tags, ARRAY[
         '怪異・都市伝説','幽霊','呪い','夢','記憶','時間ループ','並行世界','人外','天使・悪魔','神話生物',
         '邪神','魔術・魔道書','AI・電脳','医療','音楽・アイドル','スポーツ','料理・グルメ','動物','海洋生物'
       ]::text[])
@@ -134,7 +134,7 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_ho_format_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_ho_format_tags_controlled CHECK (
-      validate_controlled_tags(ho_format_tags, ARRAY[
+      public.validate_controlled_tags(ho_format_tags, ARRAY[
         '秘匿HO','公開HO','共通HO','職業HO','家族HO','人外HO','悪役HO','協力型','ソロ可','タイマン',
         'キャンペーン・複数話','ショート','周回可','継続可','新規限定','KPCあり','キーパー不要'
       ]::text[])
@@ -145,7 +145,7 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'scenarios_caution_tags_controlled'
   ) THEN
     ALTER TABLE public.scenarios ADD CONSTRAINT scenarios_caution_tags_controlled CHECK (
-      validate_controlled_tags(caution_tags, ARRAY[
+      public.validate_controlled_tags(caution_tags, ARRAY[
         'グロ・ゴア','性的描写','自殺・自傷','虐待・暴力','差別表現','薬物','宗教・信仰',
         '高ロスト率','SAN減少多め','後遺症可能性'
       ]::text[])

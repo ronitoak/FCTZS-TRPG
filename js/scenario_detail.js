@@ -21,8 +21,6 @@ function ensureScenarioClassificationEditForm() {
   const editForm = document.getElementById("edit-scenario-form");
   if (!mount || !editForm) return;
   ScenarioClassificationUiApi.mountClassificationForm(mount, ScenarioTagsApi);
-  const systemSelect = editForm.querySelector('[name="system"]');
-  ScenarioClassificationUiApi.bindClassificationMmgOnSystemChange(systemSelect, editForm);
   scenarioClassificationFormReady = true;
 }
 
@@ -536,8 +534,6 @@ async function main() {
           if (ScenarioClassificationUiApi) {
             const classification = ScenarioClassificationUiApi.classificationFromScenario(scenario);
             ScenarioClassificationUiApi.fillClassificationForm(form, classification);
-            const systemSelect = form.querySelector('[name="system"]');
-            ScenarioClassificationUiApi.applyMmgFormConstraints(form, systemSelect?.value || "");
           }
 
           modal?.showModal();

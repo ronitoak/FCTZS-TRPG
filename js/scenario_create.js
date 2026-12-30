@@ -20,7 +20,6 @@ Utils.domReady(async () => {
     const classificationMount = document.getElementById("scenario-create-classification-mount");
     if (classificationMount && ScenarioTagsApi && ScenarioClassificationUiApi) {
       ScenarioClassificationUiApi.mountClassificationForm(classificationMount, ScenarioTagsApi);
-      ScenarioClassificationUiApi.bindClassificationMmgOnSystemChange(systemSelect, form);
     }
 
     await Utils.initAuthAndHeader('common-nav', '../');

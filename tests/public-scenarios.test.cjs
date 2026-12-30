@@ -44,11 +44,11 @@ test("pick はホワイトリスト外・禁止列を落とす", () => {
     max_players: 4,
     play_time_minutes: 180,
     lost_rate: "low",
-    genre_tags: [],
+    genre_tags: ["ホラー"],
     stage: "現代",
-    place_format_tags: [],
-    motif_tags: [],
-    ho_format_tags: [],
+    place_format_tags: ["クローズド"],
+    motif_tags: ["呪い"],
+    ho_format_tags: ["秘匿HO"],
     updated_at: "2026-01-01T00:00:00Z",
     caution_tags: ["秘匿"],
     discord_id: "123",
@@ -64,6 +64,9 @@ test("pick はホワイトリスト外・禁止列を落とす", () => {
   assert.equal(Object.prototype.hasOwnProperty.call(picked, "extra_field"), false);
   assert.equal(picked.title, "T");
   assert.equal(picked.official_url, "https://example.com");
+  assert.deepEqual(picked.genre_tags, ["ホラー"]);
+  assert.equal(Object.prototype.hasOwnProperty.call(picked, "stage"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(picked, "caution_tags"), false);
 
   const detail = PublicScenarios.pickPublicScenarioDetail(row, "https://cdn.example/og.png");
   assert.equal(detail.og_image_url, "https://cdn.example/og.png");

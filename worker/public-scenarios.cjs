@@ -18,15 +18,15 @@ const PUBLIC_SCENARIO_FIELDS = Object.freeze([
   "play_time_minutes",
   "lost_rate",
   "genre_tags",
-  "stage",
-  "place_format_tags",
-  "motif_tags",
-  "ho_format_tags",
   "updated_at"
 ]);
 
 /** 返却・select に含めてはいけない列（テスト・レビュー用の明示リスト） */
 const PUBLIC_SCENARIO_FORBIDDEN_FIELDS = Object.freeze([
+  "stage",
+  "place_format_tags",
+  "motif_tags",
+  "ho_format_tags",
   "caution_tags",
   "discord_id",
   "user_id",

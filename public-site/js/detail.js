@@ -5,11 +5,7 @@
   const ScenarioFilterApi = window.ScenarioFilter;
 
   const DETAIL_FACETS = [
-    { column: "genre_tags", label: "ジャンル", queryKey: "genre" },
-    { column: "stage", label: "舞台", queryKey: "stage", isStage: true },
-    { column: "place_format_tags", label: "場所形式", queryKey: "place" },
-    { column: "motif_tags", label: "モチーフ", queryKey: "motif" },
-    { column: "ho_format_tags", label: "HO形式", queryKey: "ho" }
+    { column: "genre_tags", label: "ジャンル", queryKey: "genre" }
   ];
 
   function getScenarioIdFromQuery() {
@@ -19,11 +15,7 @@
 
   function buildSingleFacetFilterHref(queryKey, value) {
     const params = new URLSearchParams();
-    if (queryKey === "stage") {
-      params.set("stage", value);
-    } else {
-      params.set(queryKey, value);
-    }
+    params.set(queryKey, value);
     const q = params.toString();
     return q ? `./index.html?${q}` : "./index.html";
   }
@@ -35,18 +27,6 @@
     const blocks = [];
 
     for (const facet of DETAIL_FACETS) {
-      if (facet.isStage) {
-        if (!c.stage) continue;
-        const href = buildSingleFacetFilterHref(facet.queryKey, c.stage);
-        blocks.push(`
-          <div class="scenario-detail-classification-facet">
-            <div class="scenario-detail-classification-label">${PU.escapeHtml(facet.label)}</div>
-            <div class="scenario-classification-tags">
-              <a class="scenario-classification-tag scenario-classification-tag-link" href="${PU.escapeHtml(href)}">${PU.escapeHtml(c.stage)}</a>
-            </div>
-          </div>`);
-        continue;
-      }
       const list = ScenarioFilterApi.normalizeStringArray(c[facet.column]);
       if (list.length === 0) continue;
       const chips = list

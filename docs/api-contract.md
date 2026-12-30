@@ -65,8 +65,8 @@ Worker は募集・応募・予定などで `player_id` を JWT から上書き�
 | GET | `/api/scenario_interests?scenario_id=` | `{ interested, count }`。interested はログイン本人のみ |
 | POST | `/api/scenario_interests` | `{ scenario_id }`。新規ON時のみ GM可能者へ Discord DM |
 | DELETE | `/api/scenario_interests?scenario_id=` | 本人の気になる解除（通知なし） |
-| POST | `/api/scenarios` | 新規シナリオ。分類6列（`genre_tags`, `stage`, `place_format_tags`, `motif_tags`, `ho_format_tags`, `caution_tags`）は省略時は空／未設定。語彙は `js/scenario-tags.js`、MMG では `stage` と秘匿HO不可 |
-| PATCH | `/api/scenarios?id=eq.<id>` | 汎用 PATCH。分類列を含むとき Worker が同語彙で検証 |
+| POST | `/api/scenarios` | 新規シナリオ。分類は `genre_tags` のみ（省略時は空配列）。語彙は `js/scenario-tags.js`。廃止列（`stage`, `place_format_tags`, `motif_tags`, `ho_format_tags`, `caution_tags`）を送ると 400 |
+| PATCH | `/api/scenarios?id=eq.<id>` | 汎用 PATCH。`genre_tags` を含むとき Worker が同語彙で検証。廃止列は受け付けず保存しない |
 | GET | `/api/me` | ログイン本人の連携状態（下記「プレイヤー自己連携」） |
 | POST | `/api/me/link` | 名簿の自分の行へ自己連携（下記） |
 | POST | `/api/feedback` | バグ報告・要望（下記「バグ報告・要望」） |
@@ -298,9 +298,9 @@ Realtime（クライアント向けメモ）: `session_rooms` / `session_scenes`
 
 全件配列。並びは `updated_at.desc`（部サイト一覧と同じ）。クエリでの絞り込みは受け付けない。
 
-返却列（各要素）: `id`, `title`, `author`, `system`, `description`, `notes`, `official_url`, `trend_story_chaos`, `trend_avatar_clear`, `trend_harmony_active`, `min_players`, `max_players`, `play_time_minutes`, `lost_rate`, `genre_tags`, `stage`, `place_format_tags`, `motif_tags`, `ho_format_tags`, `updated_at`
+返却列（各要素）: `id`, `title`, `author`, `system`, `description`, `notes`, `official_url`, `trend_story_chaos`, `trend_avatar_clear`, `trend_harmony_active`, `min_players`, `max_players`, `play_time_minutes`, `lost_rate`, `genre_tags`, `updated_at`
 
-**返さない列（例）**: `caution_tags`, `discord_id`, `user_id`, `image_url`（R2 カバー）, 連絡先
+**返さない列（例）**: `stage`, `place_format_tags`, `motif_tags`, `ho_format_tags`, `caution_tags`, `discord_id`, `user_id`, `image_url`（R2 カバー）, 連絡先
 
 ### `GET /api/public/scenarios/:id`
 

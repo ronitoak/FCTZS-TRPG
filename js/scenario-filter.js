@@ -1,32 +1,17 @@
 "use strict";
 
 /**
- * シナリオ一覧の分類ファセット絞り込み（Issue #140 ステップ3）
+ * シナリオ一覧の分類ファセット絞り込み（Issue #149: ジャンルのみ）
  * ブラウザでは ScenarioFilter、Node テストでは module.exports。
  */
 
 (function (global) {
-  const MODERN_JAPAN_STAGE = "現代日本";
-
-  const CLASSIFICATION_QUERY_KEYS = Object.freeze([
-    "genre",
-    "genre_mode",
-    "stage",
-    "place",
-    "motif",
-    "ho",
-    "exclude_caution"
-  ]);
+  const CLASSIFICATION_QUERY_KEYS = Object.freeze(["genre", "genre_mode"]);
 
   /**
    * @typedef {object} ScenarioClassificationFilterState
    * @property {string[]} genre
    * @property {"and"|"or"} genreMode
-   * @property {string[]} stage
-   * @property {string[]} place
-   * @property {string[]} motif
-   * @property {string[]} ho
-   * @property {string[]} excludeCaution
    */
 
   /**
@@ -35,12 +20,7 @@
   function emptyClassificationFilterState() {
     return {
       genre: [],
-      genreMode: "or",
-      stage: [],
-      place: [],
-      motif: [],
-      ho: [],
-      excludeCaution: []
+      genreMode: "or"
     };
   }
 
@@ -54,26 +34,11 @@
   }
 
   /**
-   * @param {unknown} value
-   * @returns {string | null}
-   */
-  function normalizeStageValue(value) {
-    if (typeof value !== "string") return null;
-    const trimmed = value.trim();
-    return trimmed === "" ? null : trimmed;
-  }
-
-  /**
    * @param {Record<string, unknown>} scenario
    */
   function getScenarioClassification(scenario) {
     return {
-      genre_tags: normalizeStringArray(scenario.genre_tags),
-      stage: normalizeStageValue(scenario.stage),
-      place_format_tags: normalizeStringArray(scenario.place_format_tags),
-      motif_tags: normalizeStringArray(scenario.motif_tags),
-      ho_format_tags: normalizeStringArray(scenario.ho_format_tags),
-      caution_tags: normalizeStringArray(scenario.caution_tags)
+      genre_tags: normalizeStringArray(scenario.genre_tags)
     };
   }
 
@@ -108,14 +73,7 @@
 
   /**
    * @param {URLSearchParams | Record<string, string>} input
-   * @param {{
-   *   genre: Set<string>,
-   *   stage: Set<string>,
-   *   place: Set<string>,
-   *   motif: Set<string>,
-   *   ho: Set<string>,
-   *   excludeCaution: Set<string>
-   * }} vocabulary
+   * @param {{ genre: Set<string> }} vocabulary
    * @returns {ScenarioClassificationFilterState}
    */
   function parseClassificationFromSearchParams(input, vocabulary) {
@@ -134,27 +92,7 @@
         splitCommaSeparatedParam(params.get("genre") || ""),
         vocabulary.genre
       ),
-      genreMode,
-      stage: filterByVocabulary(
-        splitCommaSeparatedParam(params.get("stage") || ""),
-        vocabulary.stage
-      ),
-      place: filterByVocabulary(
-        splitCommaSeparatedParam(params.get("place") || ""),
-        vocabulary.place
-      ),
-      motif: filterByVocabulary(
-        splitCommaSeparatedParam(params.get("motif") || ""),
-        vocabulary.motif
-      ),
-      ho: filterByVocabulary(
-        splitCommaSeparatedParam(params.get("ho") || ""),
-        vocabulary.ho
-      ),
-      excludeCaution: filterByVocabulary(
-        splitCommaSeparatedParam(params.get("exclude_caution") || ""),
-        vocabulary.excludeCaution
-      )
+      genreMode
     };
   }
 
@@ -168,6 +106,11 @@
     for (const key of CLASSIFICATION_QUERY_KEYS) {
       params.delete(key);
     }
+    params.delete("stage");
+    params.delete("place");
+    params.delete("motif");
+    params.delete("ho");
+    params.delete("exclude_caution");
 
     const setList = (key, values) => {
       if (Array.isArray(values) && values.length > 0) {
@@ -179,11 +122,6 @@
     if (state.genreMode === "and") {
       params.set("genre_mode", "and");
     }
-    setList("stage", state.stage);
-    setList("place", state.place);
-    setList("motif", state.motif);
-    setList("ho", state.ho);
-    setList("exclude_caution", state.excludeCaution);
 
     return params;
   }
@@ -192,14 +130,7 @@
    * @param {ScenarioClassificationFilterState} state
    */
   function hasActiveClassificationFilters(state) {
-    return (
-      state.genre.length > 0 ||
-      state.stage.length > 0 ||
-      state.place.length > 0 ||
-      state.motif.length > 0 ||
-      state.ho.length > 0 ||
-      state.excludeCaution.length > 0
-    );
+    return state.genre.length > 0;
   }
 
   /**
@@ -217,60 +148,12 @@
   }
 
   /**
-   * @param {string[]} scenarioTags
-   * @param {string[]} selected
-   */
-  function matchesOrTagFacet(scenarioTags, selected) {
-    if (selected.length === 0) return true;
-    if (scenarioTags.length === 0) return false;
-    return selected.some((tag) => scenarioTags.includes(tag));
-  }
-
-  /**
-   * @param {string | null} stage
-   * @param {string[]} selected
-   */
-  function matchesStageFacet(stage, selected) {
-    if (selected.length === 0) return true;
-    if (stage === null) return false;
-    return selected.includes(stage);
-  }
-
-  /**
-   * @param {string[]} cautionTags
-   * @param {string[]} exclude
-   */
-  function matchesExcludeCautionFacet(cautionTags, exclude) {
-    if (exclude.length === 0) return true;
-    return !exclude.some((tag) => cautionTags.includes(tag));
-  }
-
-  /**
    * @param {Record<string, unknown>} scenario
    * @param {ScenarioClassificationFilterState} filters
    */
   function matchesClassificationFilters(scenario, filters) {
     const c = getScenarioClassification(scenario);
-
-    if (!matchesGenreFacet(c.genre_tags, filters.genre, filters.genreMode)) {
-      return false;
-    }
-    if (!matchesStageFacet(c.stage, filters.stage)) {
-      return false;
-    }
-    if (!matchesOrTagFacet(c.place_format_tags, filters.place)) {
-      return false;
-    }
-    if (!matchesOrTagFacet(c.motif_tags, filters.motif)) {
-      return false;
-    }
-    if (!matchesOrTagFacet(c.ho_format_tags, filters.ho)) {
-      return false;
-    }
-    if (!matchesExcludeCautionFacet(c.caution_tags, filters.excludeCaution)) {
-      return false;
-    }
-    return true;
+    return matchesGenreFacet(c.genre_tags, filters.genre, filters.genreMode);
   }
 
   /**
@@ -372,21 +255,6 @@
   }
 
   /**
-   * @param {Record<string, unknown>[]} scenarios
-   */
-  function countStageFrequency(scenarios) {
-    /** @type {Map<string, number>} */
-    const counts = new Map();
-    for (const scenario of Array.isArray(scenarios) ? scenarios : []) {
-      const stage = normalizeStageValue(scenario.stage);
-      if (stage) {
-        counts.set(stage, (counts.get(stage) || 0) + 1);
-      }
-    }
-    return counts;
-  }
-
-  /**
    * @param {readonly string[]} vocabularyOrder
    * @param {Map<string, number>} counts
    */
@@ -404,11 +272,7 @@
    */
   function getClassificationCardTagsHtml(scenario, escapeHtml) {
     const c = getScenarioClassification(scenario);
-    /** @type {string[]} */
     const labels = c.genre_tags.slice(0, 3);
-    if (c.stage && c.stage !== MODERN_JAPAN_STAGE) {
-      labels.push(c.stage);
-    }
     if (labels.length === 0) return "";
     const chips = labels
       .map(
@@ -420,11 +284,9 @@
   }
 
   const api = {
-    MODERN_JAPAN_STAGE,
     CLASSIFICATION_QUERY_KEYS,
     emptyClassificationFilterState,
     normalizeStringArray,
-    normalizeStageValue,
     getScenarioClassification,
     splitCommaSeparatedParam,
     filterByVocabulary,
@@ -432,14 +294,10 @@
     serializeClassificationToSearchParams,
     hasActiveClassificationFilters,
     matchesGenreFacet,
-    matchesOrTagFacet,
-    matchesStageFacet,
-    matchesExcludeCautionFacet,
     matchesClassificationFilters,
     matchesScenarioListLegacyFilters,
     filterScenarios,
     countArrayTagFrequency,
-    countStageFrequency,
     sortTagsByFrequency,
     getClassificationCardTagsHtml
   };

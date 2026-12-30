@@ -10,7 +10,7 @@
   /** @type {ReturnType<ScenarioFilterApi["emptyClassificationFilterState"]>} */
   let classificationFilterState = ScenarioFilterApi
     ? ScenarioFilterApi.emptyClassificationFilterState()
-    : { genre: [], genreMode: "or", stage: [], place: [], motif: [], ho: [], excludeCaution: [] };
+    : { genre: [], genreMode: "or" };
 
   let genreFacetExpanded = false;
   const GENRE_FACET_INITIAL_VISIBLE = 12;
@@ -23,31 +23,14 @@
     trend: "trend"
   });
 
-  function forceEmptyExcludeCaution(state) {
-    if (state && typeof state === "object") {
-      state.excludeCaution = [];
-    }
-    return state;
-  }
-
   function getClassificationVocabulary() {
     if (!ScenarioTagsApi) {
       return {
-        genre: new Set(),
-        stage: new Set(),
-        place: new Set(),
-        motif: new Set(),
-        ho: new Set(),
-        excludeCaution: new Set()
+        genre: new Set()
       };
     }
     return {
-      genre: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.genre_tags,
-      stage: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.stage,
-      place: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.place_format_tags,
-      motif: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.motif_tags,
-      ho: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.ho_format_tags,
-      excludeCaution: new Set()
+      genre: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.genre_tags
     };
   }
 
@@ -77,15 +60,10 @@
     const genreModeInput = document.querySelector('input[name="filter-genre-mode"]:checked');
     const genreMode = genreModeInput?.value === "and" ? "and" : "or";
 
-    classificationFilterState = forceEmptyExcludeCaution({
+    classificationFilterState = {
       genre: readSelected("genre"),
-      genreMode,
-      stage: readSelected("stage"),
-      place: readSelected("place"),
-      motif: readSelected("motif"),
-      ho: readSelected("ho"),
-      excludeCaution: []
-    });
+      genreMode
+    };
     return classificationFilterState;
   }
 
@@ -142,7 +120,7 @@
     let params = new URLSearchParams();
     params = mergeLegacyIntoSearchParams(params);
     params = ScenarioFilterApi.serializeClassificationToSearchParams(
-      forceEmptyExcludeCaution({ ...classificationFilterState }),
+      { ...classificationFilterState },
       params
     );
     const query = params.toString();
@@ -155,8 +133,9 @@
   function applyFiltersFromUrl() {
     const params = new URLSearchParams(window.location.search);
     if (ScenarioFilterApi) {
-      classificationFilterState = forceEmptyExcludeCaution(
-        ScenarioFilterApi.parseClassificationFromSearchParams(params, getClassificationVocabulary())
+      classificationFilterState = ScenarioFilterApi.parseClassificationFromSearchParams(
+        params,
+        getClassificationVocabulary()
       );
     }
     applyLegacyFiltersFromUrl(params);
@@ -171,18 +150,13 @@
 
   function reflectClassificationStateOnFacetChips() {
     const selectedByFacet = {
-      genre: new Set(classificationFilterState.genre),
-      stage: new Set(classificationFilterState.stage),
-      place: new Set(classificationFilterState.place),
-      motif: new Set(classificationFilterState.motif),
-      ho: new Set(classificationFilterState.ho)
+      genre: new Set(classificationFilterState.genre)
     };
 
     document.querySelectorAll("button.scenario-facet-chip").forEach((button) => {
       const facet = button.getAttribute("data-facet");
       const value = button.getAttribute("data-value");
-      const allowedFacets = new Set(["genre", "stage", "place", "motif", "ho"]);
-      if (!facet || !value || !allowedFacets.has(facet)) return;
+      if (!facet || !value || facet !== "genre") return;
       const selected = selectedByFacet[facet]?.has(value);
       button.classList.toggle("scenario-facet-chip--selected", Boolean(selected));
       button.setAttribute("aria-pressed", selected ? "true" : "false");
@@ -253,33 +227,16 @@
     if (!ScenarioTagsApi || !ScenarioFilterApi) return;
 
     const genreCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "genre_tags");
-    const stageCounts = ScenarioFilterApi.countStageFrequency(allScenarios);
-    const placeCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "place_format_tags");
-    const motifCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "motif_tags");
-    const hoCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "ho_format_tags");
 
     renderFacetChipGroup("facet-genre-chips", "genre", ScenarioTagsApi.GENRE_TAGS, genreCounts, {
       limit: GENRE_FACET_INITIAL_VISIBLE,
       expandable: true
     });
-    renderFacetChipGroup("facet-stage-chips", "stage", ScenarioTagsApi.STAGE_OPTIONS, stageCounts);
-    renderFacetChipGroup(
-      "facet-place-chips",
-      "place",
-      ScenarioTagsApi.PLACE_FORMAT_TAGS,
-      placeCounts
-    );
-    renderFacetChipGroup("facet-motif-chips", "motif", ScenarioTagsApi.MOTIF_TAGS, motifCounts);
-    renderFacetChipGroup("facet-ho-chips", "ho", ScenarioTagsApi.HO_FORMAT_TAGS, hoCounts);
   }
 
   function classificationSummaryLabel(facetKey, value) {
     const labels = {
-      genre: "ジャンル",
-      stage: "舞台",
-      place: "場所形式",
-      motif: "モチーフ",
-      ho: "HO形式"
+      genre: "ジャンル"
     };
     const prefix = labels[facetKey] || facetKey;
     return `${prefix}: ${value}`;
@@ -294,7 +251,6 @@
         (v) => v !== value
       );
     }
-    forceEmptyExcludeCaution(classificationFilterState);
     reflectClassificationStateOnFacetChips();
     renderClassificationFilterSummary();
     syncFiltersToUrl();
@@ -302,9 +258,7 @@
   }
 
   function clearAllClassificationFilters() {
-    classificationFilterState = forceEmptyExcludeCaution(
-      ScenarioFilterApi.emptyClassificationFilterState()
-    );
+    classificationFilterState = ScenarioFilterApi.emptyClassificationFilterState();
     reflectClassificationStateOnFacetChips();
     renderClassificationFilterSummary();
     syncFiltersToUrl();
@@ -327,19 +281,6 @@
     if (classificationFilterState.genre.length > 0 && classificationFilterState.genreMode === "and") {
       items.push({ facetKey: "genre_mode", value: "and", label: "ジャンル: すべて含む" });
     }
-    for (const value of classificationFilterState.stage) {
-      items.push({ facetKey: "stage", value, label: classificationSummaryLabel("stage", value) });
-    }
-    for (const value of classificationFilterState.place) {
-      items.push({ facetKey: "place", value, label: classificationSummaryLabel("place", value) });
-    }
-    for (const value of classificationFilterState.motif) {
-      items.push({ facetKey: "motif", value, label: classificationSummaryLabel("motif", value) });
-    }
-    for (const value of classificationFilterState.ho) {
-      items.push({ facetKey: "ho", value, label: classificationSummaryLabel("ho", value) });
-    }
-
     if (items.length === 0) {
       root.hidden = true;
       root.innerHTML = "";
@@ -503,7 +444,7 @@
   function applyFilters() {
     const legacy = readLegacyFiltersFromDom();
     readClassificationStateFromDom();
-    const classState = forceEmptyExcludeCaution({ ...classificationFilterState });
+    const classState = { ...classificationFilterState };
 
     const hasActiveClassification = ScenarioFilterApi
       ? ScenarioFilterApi.hasActiveClassificationFilters(classState)

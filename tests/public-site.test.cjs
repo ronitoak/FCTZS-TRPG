@@ -117,7 +117,7 @@ test("public-config.js は API Worker（fctzs-trpg）を指す", () => {
   assert.doesNotMatch(text, /fctzs\.daruji\.workers\.dev/);
 });
 
-test("公開 API 参照と excludeCaution 空固定", () => {
+test("公開 API 参照とジャンル絞り込みのみ", () => {
   const jsDir = join(publicSiteRoot, "js");
   const files = ["public-api.js", "index.js", "detail.js", "public-config.js"];
   const combined = files.map((f) => readFileSync(join(jsDir, f), "utf8")).join("\n");
@@ -127,6 +127,6 @@ test("公開 API 参照と excludeCaution 空固定", () => {
   assert.match(combined, /\/cover/);
 
   const indexJs = readFileSync(join(jsDir, "index.js"), "utf8");
-  assert.match(indexJs, /excludeCaution:\s*\[\]/);
-  assert.match(indexJs, /forceEmptyExcludeCaution/);
+  assert.match(indexJs, /facet-genre-chips/);
+  assert.doesNotMatch(indexJs, /facet-stage-chips/);
 });

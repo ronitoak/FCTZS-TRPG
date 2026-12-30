@@ -13,7 +13,7 @@ const ScenarioTagsApi = window.ScenarioTags;
 /** @type {ReturnType<ScenarioFilterApi["emptyClassificationFilterState"]>} */
 let classificationFilterState = ScenarioFilterApi
   ? ScenarioFilterApi.emptyClassificationFilterState()
-  : { genre: [], genreMode: "or", stage: [], place: [], motif: [], ho: [], excludeCaution: [] };
+  : { genre: [], genreMode: "or" };
 
 let genreFacetExpanded = false;
 
@@ -22,21 +22,11 @@ const GENRE_FACET_INITIAL_VISIBLE = 12;
 function getClassificationVocabulary() {
   if (!ScenarioTagsApi) {
     return {
-      genre: new Set(),
-      stage: new Set(),
-      place: new Set(),
-      motif: new Set(),
-      ho: new Set(),
-      excludeCaution: new Set()
+      genre: new Set()
     };
   }
   return {
-    genre: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.genre_tags,
-    stage: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.stage,
-    place: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.place_format_tags,
-    motif: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.motif_tags,
-    ho: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.ho_format_tags,
-    excludeCaution: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.caution_tags
+    genre: ScenarioTagsApi.VOCABULARY_SET_BY_COLUMN.genre_tags
   };
 }
 
@@ -67,12 +57,7 @@ function readClassificationStateFromDom() {
 
   classificationFilterState = {
     genre: readSelected("genre"),
-    genreMode,
-    stage: readSelected("stage"),
-    place: readSelected("place"),
-    motif: readSelected("motif"),
-    ho: readSelected("ho"),
-    excludeCaution: readSelected("exclude_caution")
+    genreMode
   };
   return classificationFilterState;
 }
@@ -107,12 +92,7 @@ function setGenreModeInDom(mode) {
 
 function reflectClassificationStateOnFacetChips() {
   const selectedByFacet = {
-    genre: new Set(classificationFilterState.genre),
-    stage: new Set(classificationFilterState.stage),
-    place: new Set(classificationFilterState.place),
-    motif: new Set(classificationFilterState.motif),
-    ho: new Set(classificationFilterState.ho),
-    exclude_caution: new Set(classificationFilterState.excludeCaution)
+    genre: new Set(classificationFilterState.genre)
   };
 
   document.querySelectorAll("button.scenario-facet-chip").forEach((button) => {
@@ -156,11 +136,7 @@ function renderFacetChipGroup(containerId, facetKey, vocabulary, counts, options
   if (!container) return;
 
   const { limit, expandable = false } = options;
-  const selectedSet = new Set(
-    facetKey === "exclude_caution"
-      ? classificationFilterState.excludeCaution
-      : classificationFilterState[facetKey] || []
-  );
+  const selectedSet = new Set(classificationFilterState[facetKey] || []);
 
   container.innerHTML = "";
   const sorted = ScenarioFilterApi
@@ -193,52 +169,23 @@ function buildClassificationFacetUI() {
   if (!ScenarioTagsApi || !ScenarioFilterApi) return;
 
   const genreCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "genre_tags");
-  const stageCounts = ScenarioFilterApi.countStageFrequency(allScenarios);
-  const placeCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "place_format_tags");
-  const motifCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "motif_tags");
-  const hoCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "ho_format_tags");
-  const cautionCounts = ScenarioFilterApi.countArrayTagFrequency(allScenarios, "caution_tags");
 
   renderFacetChipGroup("facet-genre-chips", "genre", ScenarioTagsApi.GENRE_TAGS, genreCounts, {
     limit: GENRE_FACET_INITIAL_VISIBLE,
     expandable: true
   });
-  renderFacetChipGroup("facet-stage-chips", "stage", ScenarioTagsApi.STAGE_OPTIONS, stageCounts);
-  renderFacetChipGroup(
-    "facet-place-chips",
-    "place",
-    ScenarioTagsApi.PLACE_FORMAT_TAGS,
-    placeCounts
-  );
-  renderFacetChipGroup("facet-motif-chips", "motif", ScenarioTagsApi.MOTIF_TAGS, motifCounts);
-  renderFacetChipGroup("facet-ho-chips", "ho", ScenarioTagsApi.HO_FORMAT_TAGS, hoCounts);
-  renderFacetChipGroup(
-    "facet-exclude-caution-chips",
-    "exclude_caution",
-    ScenarioTagsApi.CAUTION_TAGS,
-    cautionCounts
-  );
 }
 
 function classificationSummaryLabel(facetKey, value) {
   const labels = {
-    genre: "ジャンル",
-    stage: "舞台",
-    place: "場所形式",
-    motif: "モチーフ",
-    ho: "HO形式",
-    exclude_caution: "除外"
+    genre: "ジャンル"
   };
   const prefix = labels[facetKey] || facetKey;
   return `${prefix}: ${value}`;
 }
 
 function removeClassificationFacetValue(facetKey, value) {
-  if (facetKey === "exclude_caution") {
-    classificationFilterState.excludeCaution = classificationFilterState.excludeCaution.filter(
-      (v) => v !== value
-    );
-  } else if (facetKey === "genre_mode") {
+  if (facetKey === "genre_mode") {
     classificationFilterState.genreMode = "or";
     setGenreModeInDom("or");
   } else if (Array.isArray(classificationFilterState[facetKey])) {
@@ -276,26 +223,6 @@ function renderClassificationFilterSummary() {
   if (classificationFilterState.genre.length > 0 && classificationFilterState.genreMode === "and") {
     items.push({ facetKey: "genre_mode", value: "and", label: "ジャンル: すべて含む" });
   }
-  for (const value of classificationFilterState.stage) {
-    items.push({ facetKey: "stage", value, label: classificationSummaryLabel("stage", value) });
-  }
-  for (const value of classificationFilterState.place) {
-    items.push({ facetKey: "place", value, label: classificationSummaryLabel("place", value) });
-  }
-  for (const value of classificationFilterState.motif) {
-    items.push({ facetKey: "motif", value, label: classificationSummaryLabel("motif", value) });
-  }
-  for (const value of classificationFilterState.ho) {
-    items.push({ facetKey: "ho", value, label: classificationSummaryLabel("ho", value) });
-  }
-  for (const value of classificationFilterState.excludeCaution) {
-    items.push({
-      facetKey: "exclude_caution",
-      value,
-      label: classificationSummaryLabel("exclude_caution", value)
-    });
-  }
-
   if (items.length === 0) {
     root.hidden = true;
     root.innerHTML = "";

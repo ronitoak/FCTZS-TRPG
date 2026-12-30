@@ -187,7 +187,8 @@ const CHARACTER_LIST_SELECT = "id,name,job,player_id,system,state,image_url,play
 const RUN_LIST_SELECT = "id,title,scenario_id,gm_id,status,image_url,updated_at,discord_channel_id";
 const SESSION_LIST_SELECT = "id,run_id,start,status,title";
 const PLAYER_LIST_SELECT = "player_id,player_name,user_id,discord_id";
-const SCENARIO_LIST_SELECT = "id,title,system,author,image_url,updated_at,trend_story_chaos,trend_avatar_clear,trend_harmony_active,min_players,max_players,play_time_minutes,genre_tags,stage,place_format_tags,motif_tags,ho_format_tags,caution_tags";
+const SCENARIO_LIST_SELECT = "id,title,system,author,image_url,updated_at,trend_story_chaos,trend_avatar_clear,trend_harmony_active,min_players,max_players,play_time_minutes,genre_tags";
+const SCENARIO_DETAIL_SELECT = `${SCENARIO_LIST_SELECT},description,notes,official_url,lost_rate`;
 const RECRUITMENT_LIST_SELECT = "id,owner_player_id,owner_player_name,scenario_id,scenario_title,scenario_image_url,owner_role,target_count,min_count,deadline,selection_mode,lottery_drawn_at,memo,status,created_at,applicant_count";
 const SCENARIO_SUMMARY_SELECT = `${SCENARIO_LIST_SELECT},run_count`;
 const PLAYER_DETAIL_SUMMARY_SELECT = "player_id,player_name,memo,icon_url,profile_text,tier_list_first,tier_list_second,tier_list_third,desire_avatar,desire_story,desire_clear,desire_chaos,desire_active,desire_harmony,character_count";
@@ -3199,12 +3200,19 @@ async function handleGet(request, env, url) {
         queryParams.push(`or=(title.ilike.${kw},author.ilike.${kw})`);
       }
 
-      queryParams.push(id ? "select=*" : `select=${SCENARIO_LIST_SELECT}`);
+      queryParams.push(id ? `select=${SCENARIO_DETAIL_SELECT}` : `select=${SCENARIO_LIST_SELECT}`);
       queryParams.push("order=updated_at.desc");
 
       const apiUrl = `/rest/v1/${SUPABASE_TABLES.scenarios}?${queryParams.join("&")}`;
       const { res, text } = await sbFetch(env, request,apiUrl);
-      return proxyJson(res, text);
+      if (!res.ok) return proxyJson(res, text);
+      try {
+        const parsed = JSON.parse(text);
+        const sanitized = ScenarioClassification.sanitizeScenarioClassificationResponse(parsed);
+        return new Response(JSON.stringify(sanitized), { status: res.status, headers: jsonHeaders });
+      } catch {
+        return proxyJson(res, text);
+      }
     }
 
     if (request.method === "GET" && url.pathname === "/api/scenario_summary") {
@@ -5248,7 +5256,12 @@ async function handlePost(request, env, ctx, url) {
       } catch (err) {
         console.warn("シナリオ作成通知の準備に失敗:", err);
       }
-      return new Response(text, { status: 201, headers: jsonHeaders });
+      try {
+        const insertedOut = ScenarioClassification.sanitizeScenarioClassificationResponse(JSON.parse(text));
+        return new Response(JSON.stringify(insertedOut), { status: 201, headers: jsonHeaders });
+      } catch {
+        return new Response(text, { status: 201, headers: jsonHeaders });
+      }
     }
 
     if (url.pathname === "/api/runs/discord-channel" || url.pathname === "/api/runs/discord-channel/access") {
@@ -5924,24 +5937,24 @@ async function handlePatch(request, env, ctx, url) {
                 errors: classificationValidated.errors
               });
             }
-            patchBody = { ...body, ...classificationValidated.value };
-          } else if (ScenarioClassification.isSystemOnlyPatchToMmg(body) && scenarioId) {
-            const { res: lookupRes, text: lookupText } = await sbFetch(
-              env,
-              request,
-              `/rest/v1/${SUPABASE_TABLES.scenarios}?select=system,stage,ho_format_tags&id=eq.${encodeURIComponent(scenarioId)}&limit=1`
+            patchBody = ScenarioClassification.omitRemovedClassificationKeysFromPatchBody({
+              ...body,
+              ...classificationValidated.value
+            });
+          } else {
+            const removedOnly = ScenarioClassification.REMOVED_CLASSIFICATION_BODY_KEYS.some((key) =>
+              Object.prototype.hasOwnProperty.call(body, key)
             );
-            if (lookupRes.ok) {
-              const rows = JSON.parse(lookupText);
-              const existingRow = Array.isArray(rows) ? rows[0] : null;
-              const mmgCheck = ScenarioClassification.validateExistingRowForSystemOnlyMmgPatch(existingRow);
-              if (!mmgCheck.ok) {
-                const msg = mmgCheck.errors.map((e) => e.message).join("; ");
+            if (removedOnly) {
+              const removedCheck = ScenarioClassification.buildValidatedClassificationPatch(body);
+              if (!removedCheck.ok) {
+                const msg = removedCheck.errors.map((e) => e.message).join("; ");
                 return jsonErr(msg || "Invalid scenario classification", 400, {
-                  errors: mmgCheck.errors
+                  errors: removedCheck.errors
                 });
               }
             }
+            patchBody = ScenarioClassification.omitRemovedClassificationKeysFromPatchBody(body);
           }
         }
         const { res, text } = await sbFetch(env, request, `/rest/v1/${resource}${url.search}`, {
@@ -5950,6 +5963,14 @@ async function handlePatch(request, env, ctx, url) {
           body: JSON.stringify(patchBody)
         });
         if (!res.ok) return jsonErr(`${resource} update failed`, res.status, { detail: text });
+        if (resource === SUPABASE_TABLES.scenarios) {
+          try {
+            const sanitized = ScenarioClassification.sanitizeScenarioClassificationResponse(JSON.parse(text));
+            return new Response(JSON.stringify(sanitized), { status: 200, headers: jsonHeaders });
+          } catch {
+            /* fall through */
+          }
+        }
         return new Response(text, { status: 200, headers: jsonHeaders });
       } catch (e) {
         return jsonErr(e.message, 500);

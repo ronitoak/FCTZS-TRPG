@@ -188,7 +188,7 @@ curl -sS -D - -o /dev/null -X OPTIONS \
 - [ ] 詳細ページで次が表示される: タイトル・作者・システム・説明・メモ・公式 URL・傾向3軸・人数・プレイ時間・ロスト率・分類タグ
 - [ ] カバー画像: 公式 URL の OGP 画像が表示され、出典表示と公式 URL リンクがある。一覧カードでも遅延取得される
 - [ ] OGP が取れないシナリオでは `assets/default-scenario-cover.svg` が表示される
-- [ ] **注意要素（`caution_tags`）** が一覧・詳細・絞り込み UI のどこにも出ない（API レスポンスにも含まれない）
+- [ ] **廃止分類（`stage` / `place_format_tags` / `motif_tags` / `ho_format_tags` / `caution_tags`）** が一覧・詳細・絞り込み UI のどこにも出ない（API レスポンスにも含まれない）
 - [ ] ログイン導線・共通ナビ・Runs/Characters へのリンク・本サイトへの導線・新規作成・権利/削除依頼窓口が出ない
 - [ ] 存在しない ID の詳細でエラー表示になる（例: `detail.html?id=__no_such_scenario__`）
 

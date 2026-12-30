@@ -26,7 +26,7 @@ node public-site/build.mjs
 
 ## 一覧ページの URL クエリ（本サイトに無い項目）
 
-分類タグは本サイトと同じパラメータ（`genre`, `genre_mode`, `stage`, `place`, `motif`, `ho`）。本サイトの分類 UI に無い除外系クエリは公開側では無視し、URL にも書き戻しません。
+分類タグの URL クエリは `genre` と `genre_mode` のみ。旧パラメータ（`stage`, `place`, `motif`, `ho` 等）は無視され、URL にも書き戻しません。
 
 その他の絞り込み（本サイトは URL 未同期のため、公開側で次の名前を使用）:
 

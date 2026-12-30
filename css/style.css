@@ -937,6 +937,145 @@ dialog.modal::backdrop {
   overflow-x: visible;
 }
 
+.scenario-filter-summary {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background: #f8fafc;
+}
+
+.scenario-filter-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.scenario-filter-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scenario-facet-section {
+  margin-top: 16px;
+}
+
+.scenario-facet-section--caution {
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.scenario-facet-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.scenario-facet-title {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.scenario-genre-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.85rem;
+  font-weight: normal;
+}
+
+.scenario-genre-mode-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.scenario-facet-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scenario-facet-chip {
+  border: 1px solid var(--border-color);
+  background: #fff;
+  color: var(--text-main);
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+  line-height: 1.35;
+  max-width: 100%;
+  text-align: left;
+}
+
+.scenario-facet-chip:hover {
+  border-color: var(--primary-color);
+}
+
+.scenario-facet-chip--selected {
+  border-color: var(--primary-color);
+  background: #ebf8ff;
+  color: var(--primary-color);
+  font-weight: 600;
+}
+
+.scenario-facet-chip-count {
+  opacity: 0.75;
+  font-size: 0.75rem;
+  margin-left: 2px;
+}
+
+.scenario-facet-expand {
+  margin-top: 6px;
+  font-size: 0.85rem;
+}
+
+.btn-link {
+  border: none;
+  background: transparent;
+  color: var(--primary-color);
+  cursor: pointer;
+  padding: 0;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.scenario-caution-disclaimer {
+  font-size: 0.8rem;
+  margin: 0 0 8px;
+}
+
+.scenario-result-count {
+  margin: 0 0 12px;
+  font-size: 0.9rem;
+}
+
+.scenario-classification-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.scenario-classification-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-radius: 12px;
+  background-color: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
 /* ---- カレンダーUI ---- */
 .calendar-wrapper {
   max-width: 1000px;

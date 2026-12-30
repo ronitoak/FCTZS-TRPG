@@ -88,7 +88,61 @@
                 </div>
             </div>
         </details>
+
+        <details class="search-details scenario-classification-details" style="border-top: 1px solid #eee; padding-top: 15px; margin-top: 10px;">
+            <summary style="cursor: pointer; font-weight: bold; color: var(--primary-color); outline: none; margin-bottom: 10px; user-select: none;">
+                分類タグで絞り込む
+            </summary>
+
+            <div id="scenario-filter-summary" class="scenario-filter-summary" hidden></div>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-genre-heading">
+                <div class="scenario-facet-header">
+                    <h4 id="facet-genre-heading" class="scenario-facet-title">ジャンル</h4>
+                    <div class="scenario-genre-mode" role="group" aria-label="ジャンルの結合条件">
+                        <label class="scenario-genre-mode-option">
+                            <input type="radio" name="filter-genre-mode" value="or" checked> いずれか
+                        </label>
+                        <label class="scenario-genre-mode-option">
+                            <input type="radio" name="filter-genre-mode" value="and"> すべて
+                        </label>
+                    </div>
+                </div>
+                <div id="facet-genre-chips" class="scenario-facet-chips"></div>
+                <button type="button" id="facet-genre-expand" class="btn-link scenario-facet-expand" hidden>もっと見る</button>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-stage-heading">
+                <h4 id="facet-stage-heading" class="scenario-facet-title">舞台</h4>
+                <div id="facet-stage-chips" class="scenario-facet-chips"></div>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-place-heading">
+                <h4 id="facet-place-heading" class="scenario-facet-title">場所形式</h4>
+                <div id="facet-place-chips" class="scenario-facet-chips"></div>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-motif-heading">
+                <h4 id="facet-motif-heading" class="scenario-facet-title">モチーフ</h4>
+                <div id="facet-motif-chips" class="scenario-facet-chips"></div>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-ho-heading">
+                <h4 id="facet-ho-heading" class="scenario-facet-title">HO形式</h4>
+                <div id="facet-ho-chips" class="scenario-facet-chips"></div>
+            </section>
+
+            <section class="scenario-facet-section scenario-facet-section--caution" aria-labelledby="facet-caution-heading">
+                <h4 id="facet-caution-heading" class="scenario-facet-title">含めない注意要素</h4>
+                <p class="u-muted scenario-caution-disclaimer">
+                    公開情報で確認できた注意要素のみ。記載のないシナリオの安全は保証されません。
+                </p>
+                <div id="facet-exclude-caution-chips" class="scenario-facet-chips"></div>
+            </section>
+        </details>
     </div>
+
+    <p id="scenario-result-count" class="scenario-result-count u-muted" hidden></p>
 
     <!-- シナリオカード一覧：scenarios.js の主要な描画先 -->
     <section id="scenarios-list">
@@ -118,6 +172,8 @@
   <script src="../js/init-supabase.js"></script>
   <script src="../js/site-config.js"></script>
     <script src="../js/utils.js"></script>
+  <script src="../js/scenario-tags.js"></script>
+  <script src="../js/scenario-filter.js"></script>
   <script src="../js/scenarios.js"></script>
 </body>
 </html>

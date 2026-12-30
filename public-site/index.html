@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>シナリオ一覧</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="container">
+    <h1>シナリオ一覧</h1>
+    <p class="u-muted">公開シナリオの閲覧専用サイトです。</p>
+
+    <div class="search-filter-panel">
+        <h3 style="margin-top: 0; margin-bottom: 10px; font-size: 16px;">検索・絞り込み</h3>
+
+        <div class="filter-controls" style="margin-bottom: 15px;">
+            <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 200px;">
+                <label style="display: block; font-weight: bold; margin-bottom: 5px;">キーワード (タイトル・作者名)</label>
+                <input type="text" id="filter-keyword" placeholder="キーワードを入力" class="form-control" style="width: 100%;">
+            </div>
+            <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 200px;">
+                <label style="display: block; font-weight: bold; margin-bottom: 5px;">システム</label>
+                <select id="filter-system" class="form-control" style="width: 100%;">
+                    <option value="">すべて</option>
+                </select>
+            </div>
+        </div>
+
+        <details class="search-details" style="border-top: 1px solid #eee; padding-top: 15px; margin-top: 10px;">
+            <summary style="cursor: pointer; font-weight: bold; color: var(--primary-color); outline: none; margin-bottom: 10px; user-select: none;">
+                詳細検索を開く
+            </summary>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 15px; margin-top: 15px;">
+                <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 200px;">
+                    <label style="display: block; font-weight: bold; margin-bottom: 5px;">プレイ人数</label>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <input type="number" id="filter-target-players" min="1" placeholder="例: 3" class="form-control" style="width: 100px;">
+                        <span>人がプレイ可能</span>
+                    </div>
+                </div>
+                <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 200px;">
+                    <label style="display: block; font-weight: bold; margin-bottom: 5px;">プレイ時間</label>
+                    <select id="filter-play-time" class="form-control">
+                        <option value="">制限なし</option>
+                        <option value="120">2時間以内</option>
+                        <option value="240">4時間以内</option>
+                        <option value="360">6時間以内</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 15px; margin-top: 15px;">
+                <div class="form-group" style="margin-bottom: 0; flex: 1;">
+                    <label style="display: block; font-weight: bold; margin-bottom: 5px;">プレイスタイル傾向 (いずれかを含むOR検索)</label>
+                    <div style="display: flex; gap: 15px; flex-wrap: wrap;">
+                        <label style="font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <input type="checkbox" name="filter-trend" value="story"> 物語重視
+                        </label>
+                        <label style="font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <input type="checkbox" name="filter-trend" value="chaos"> 混沌歓迎
+                        </label>
+                        <label style="font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <input type="checkbox" name="filter-trend" value="avatar"> RP・没入
+                        </label>
+                        <label style="font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <input type="checkbox" name="filter-trend" value="clear"> 攻略重視
+                        </label>
+                        <label style="font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <input type="checkbox" name="filter-trend" value="harmony"> 協調重視
+                        </label>
+                        <label style="font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <input type="checkbox" name="filter-trend" value="active"> 主体推奨
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </details>
+
+        <details class="search-details scenario-classification-details" style="border-top: 1px solid #eee; padding-top: 15px; margin-top: 10px;">
+            <summary style="cursor: pointer; font-weight: bold; color: var(--primary-color); outline: none; margin-bottom: 10px; user-select: none;">
+                分類タグで絞り込む
+            </summary>
+
+            <div id="scenario-filter-summary" class="scenario-filter-summary" hidden></div>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-genre-heading">
+                <div class="scenario-facet-header">
+                    <h4 id="facet-genre-heading" class="scenario-facet-title">ジャンル</h4>
+                    <div class="scenario-genre-mode" role="group" aria-label="ジャンルの結合条件">
+                        <label class="scenario-genre-mode-option">
+                            <input type="radio" name="filter-genre-mode" value="or" checked> いずれか
+                        </label>
+                        <label class="scenario-genre-mode-option">
+                            <input type="radio" name="filter-genre-mode" value="and"> すべて
+                        </label>
+                    </div>
+                </div>
+                <div id="facet-genre-chips" class="scenario-facet-chips"></div>
+                <button type="button" id="facet-genre-expand" class="btn-link scenario-facet-expand" hidden>もっと見る</button>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-stage-heading">
+                <h4 id="facet-stage-heading" class="scenario-facet-title">舞台</h4>
+                <div id="facet-stage-chips" class="scenario-facet-chips"></div>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-place-heading">
+                <h4 id="facet-place-heading" class="scenario-facet-title">場所形式</h4>
+                <div id="facet-place-chips" class="scenario-facet-chips"></div>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-motif-heading">
+                <h4 id="facet-motif-heading" class="scenario-facet-title">モチーフ</h4>
+                <div id="facet-motif-chips" class="scenario-facet-chips"></div>
+            </section>
+
+            <section class="scenario-facet-section" aria-labelledby="facet-ho-heading">
+                <h4 id="facet-ho-heading" class="scenario-facet-title">HO形式</h4>
+                <div id="facet-ho-chips" class="scenario-facet-chips"></div>
+            </section>
+        </details>
+    </div>
+
+    <p id="scenario-result-count" class="scenario-result-count u-muted" hidden></p>
+
+    <section id="scenarios-list">
+      <p>読み込み中…</p>
+    </section>
+  </div>
+
+  <script src="js/scenario-tags.js"></script>
+  <script src="js/scenario-filter.js"></script>
+  <script src="js/public-config.js"></script>
+  <script src="js/public-utils.js"></script>
+  <script src="js/public-api.js"></script>
+  <script src="js/index.js"></script>
+</body>
+</html>

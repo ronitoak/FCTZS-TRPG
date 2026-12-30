@@ -87,6 +87,13 @@ async function main() {
     }
 
     const editBtn = `<button id="btn-open-scenario-edit" class="btn-secondary btn-edit-small">編集</button>`;
+    // 厳密な型比較(===)による不一致を防ぐため、文字列にキャストして比較
+    const scenario = (Array.isArray(scenarios) ? scenarios : []).find(s => String(s.id) === String(id));
+    if (!scenario) {
+      root.innerHTML = "<p>シナリオが見つかりません</p>";
+      return;
+    }
+
     const classificationDetailHtml =
       ScenarioClassificationUiApi && ScenarioFilterApi
         ? ScenarioClassificationUiApi.renderDetailClassificationHtml(
@@ -98,12 +105,6 @@ async function main() {
             }
           )
         : "";
-    // 厳密な型比較(===)による不一致を防ぐため、文字列にキャストして比較
-    const scenario = (Array.isArray(scenarios) ? scenarios : []).find(s => String(s.id) === String(id));
-    if (!scenario) {
-      root.innerHTML = "<p>シナリオが見つかりません</p>";
-      return;
-    }
 
     currentScenarioId = scenario.id;
     currentScenario = scenario;

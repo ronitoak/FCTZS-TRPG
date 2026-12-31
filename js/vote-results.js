@@ -2,7 +2,15 @@
 "use strict";
 
 (() => {
-  function renderRankedSection(containerId, rows, { imageFor }) {
+  // 順位は実集計どおり。票数はネタとして巨大な数字で表示する。
+  function jokeVotes(rank, seed) {
+    const r = Math.max(1, Number(rank) || 1);
+    const base = 57328957 * seed;
+    const value = Math.floor(base / Math.pow(r, 1.25)) + ((seed * 7919 + r * 104729) % 90000);
+    return value.toLocaleString("ja-JP");
+  }
+
+  function renderRankedSection(containerId, rows, { imageFor, seed }) {
     const el = document.getElementById(containerId);
     if (!el) return;
     el.replaceChildren();
@@ -39,7 +47,7 @@
       const title = document.createElement("strong");
       title.textContent = row.name || row.title || row.id || "";
       const stats = document.createElement("small");
-      stats.textContent = `順位点 ${row.points}・票数 ${row.votes}`;
+      stats.textContent = `${jokeVotes(row.rank, seed)}票`;
       label.append(title, stats);
       li.append(label);
       ol.appendChild(li);
@@ -81,7 +89,7 @@
       const nm = String(row.npc_name || "").trim();
       title.textContent = sc && nm ? `${sc} — ${nm}` : (sc || nm || "（名称なし）");
       const stats = document.createElement("small");
-      stats.textContent = `票数 ${row.votes}`;
+      stats.textContent = `${jokeVotes(index + 1, 0.83)}票`;
       label.append(title, stats);
       li.append(rank, label);
       ol.appendChild(li);
@@ -124,7 +132,7 @@
       body.className = "vote-results-quote-body";
       body.textContent = row.body || "";
       const stats = document.createElement("small");
-      stats.textContent = `票数 ${row.votes}`;
+      stats.textContent = `${jokeVotes(row.rank, 1.37)}票`;
       label.append(title, body, stats);
       li.append(rank, img, label);
       ol.appendChild(li);
@@ -141,8 +149,8 @@
       const data = await Utils.apiGet("vote/results");
       if (gateEl) gateEl.replaceChildren();
       if (mainEl) mainEl.hidden = false;
-      renderRankedSection("vote-results-characters", data?.characters || [], { imageFor: characterImage });
-      renderRankedSection("vote-results-scenarios", data?.scenarios || [], { imageFor: scenarioImage });
+      renderRankedSection("vote-results-characters", data?.characters || [], { imageFor: characterImage, seed: 1 });
+      renderRankedSection("vote-results-scenarios", data?.scenarios || [], { imageFor: scenarioImage, seed: 1.61 });
       renderNpcSection(data?.npc || []);
       renderQuotesSection(data?.quotes || []);
     } catch (err) {

@@ -87,7 +87,44 @@ Pages 付与の `https://<project>.pages.dev` はこの許可リストに**入�
 - Cloudflare Pages の `*.pages.dev` には **同じ workers.dev ホスト名を引き継げない**。
 - 既存の旧クローンが Worker プロジェクト `fctzs-static` としてデプロイされている前提で、**同じ Worker 名の中身だけ**を `public-site/dist` に差し替える。
 
-### 手順 A: Wrangler（Workers Static Assets）でデプロイ（推奨）
+Wrangler 設定はリポジトリ直下の [`wrangler.public-static.toml`](../wrangler.public-static.toml)（本サイト用 [`wrangler.frontend.toml`](../wrangler.frontend.toml) と同様の Static Assets 構成）。
+
+### 手順 A: Workers Builds（Cloudflare Git 連携）で自動デプロイ（正規・推奨）
+
+**main** への push（およびマージ）をトリガーに、ビルドと `fctzs-static` へのデプロイを Cloudflare 側で実行する。GitHub Actions の公開サイト用ワークフローは不要（API Worker の main デプロイとは別経路）。
+
+#### ダッシュボード設定値（そのまま入力）
+
+| 設定項目 | 値 |
+|----------|-----|
+| リポジトリ | `ronitoak/FCTZS-TRPG` |
+| プロダクションブランチ（Production branch） | `main` |
+| ルートディレクトリ（Root directory） | リポジトリルート（空欄または `/`） |
+| ビルドコマンド（Build command） | `node public-site/build.mjs` |
+| デプロイコマンド（Deploy command） | `npx wrangler deploy --config wrangler.public-static.toml` |
+
+環境変数は **不要**（API URL は `public-config.js` 固定）。
+
+#### ダッシュボードでの接続・設定手順（概要）
+
+UI のラベルやメニュー名は Cloudflare の更新で変わることがある。以下は 2025 年末時点の想定である。
+
+1. **Cloudflare ダッシュボード** にログインする。
+2. **Workers & Pages** を開く。
+3. 既存 Worker **`fctzs-static`** を選ぶ（無い場合は **Create** から Worker を作成し、名前を `fctzs-static` にする。Static Assets 用の初回デプロイは別途 Wrangler または下記手順 C で一度成功させておく）。
+4. **`fctzs-static`** の **Settings**（設定）を開く。
+5. **Builds**（または **Workers Builds** / **Git 連携** に相当するセクション）で **Connect to Git**（Git に接続）を選び、GitHub の `ronitoak/FCTZS-TRPG` を authorize して接続する。
+6. 上記表の **Production branch**・**Root directory**・**Build command**・**Deploy command** を設定して保存する。
+7. **Save and deploy** または同等の操作で、連携後の初回ビルドが走ることを確認する（以降は **main** 更新のたびに自動実行）。
+
+#### 運用上の注意
+
+- 新サイトで動作確認が終わるまで、ダッシュボードで **直前のデプロイへロールバックできる状態**を保つ。確認後に不要な旧版デプロイを削除する。**Worker 名 `fctzs-static` 自体は削除しない**（削除すると `fctzs-static.daruji.workers.dev` が失われる）。
+- 本リポジトリの `.cursorrules` にある「Workers Builds: fctzs」の 0 秒失敗は、本サイト Worker `fctzs` 側 Git 連携の既知ノイズであり、`fctzs-static` のビルドログと混同しないこと。
+
+### 手順 B: ローカルから Wrangler で手動デプロイ（予備）
+
+CI／Git 連携を使わず手元から反映する場合:
 
 1. ビルド:
 
@@ -95,35 +132,17 @@ Pages 付与の `https://<project>.pages.dev` はこの許可リストに**入�
    node public-site/build.mjs
    ```
 
-2. Wrangler 設定例（**リポジトリには今回含めない**。ローカルまたは手元の運用用ファイルとして使う）:
-
-   [`wrangler.frontend.toml`](../wrangler.frontend.toml)（本サイト静的 Worker `fctzs`）の書き方に倣い、名前だけ `fctzs-static`、アセットディレクトリを公開サイトの dist にする:
-
-   ```toml
-   # 例: wrangler.public-static.toml（ファイル名・配置は未決定）
-   name = "fctzs-static"
-   compatibility_date = "2024-11-12"
-
-   [assets]
-   directory = "./public-site/dist"
-   # 一覧 index.html・詳細 detail.html は実ファイルとして存在する。
-   # 存在しないパスは 404 扱いでよい（SPA フォールバックは不要）。
-   not_found_handling = "404-page"
-   ```
-
-   詳細 URL は `detail.html?id=...` 形式のため、`not_found_handling` を `single-page-application` にする必要はない。
-
-3. デプロイ（設定ファイルのパスは手元の名前に合わせる）:
+2. デプロイ（リポジトリルートで）:
 
    ```bash
    npx wrangler deploy --config wrangler.public-static.toml
    ```
 
-   **未決定事項**: 上記 toml をリポジトリにコミットするかは別途判断（CI からデプロイするなら置く、ダッシュボード手動のみなら不要、など）。
+   詳細 URL は `detail.html?id=...` 形式のため、[`wrangler.public-static.toml`](../wrangler.public-static.toml) の `not_found_handling` を `single-page-application` にする必要はない。
 
-4. 旧デプロイの整理: 新サイトで動作確認が終わるまで、ダッシュボードで **直前のデプロイへロールバックできる状態**を保つ。確認後に不要な旧版デプロイを削除する。**Worker 名 `fctzs-static` 自体は削除しない**（削除すると `fctzs-static.daruji.workers.dev` が失われる）。
+3. ロールバック・旧版整理は手順 A の「運用上の注意」と同様。
 
-### 手順 B: ダッシュボードからアップロード
+### 手順 C: ダッシュボードからアップロード（予備）
 
 1. `node public-site/build.mjs` で `public-site/dist/` を生成。
 2. **Workers & Pages** → プロジェクト **`fctzs-static`** を開く。
@@ -219,4 +238,8 @@ curl -sS -D - -o /dev/null -X OPTIONS \
 ## 未決定事項（PR / Issue で決める）
 
 - 本番配信を **Workers Static Assets（`fctzs-static`）** に固定するか、**Cloudflare Pages** の URL（＋カスタムドメイン）を正とするか。
-- Wrangler 設定ファイル（例: `wrangler.public-static.toml`）をリポジトリに置き、GitHub Actions から `public-site` をデプロイするか、ダッシュボード手動のみとするか。
+
+### 決定済み（Issue #152）
+
+- **`wrangler.public-static.toml` はリポジトリ直下に置く**（[`wrangler.public-static.toml`](../wrangler.public-static.toml)）。
+- 公開版の本番デプロイの正規経路は **Workers Builds（Cloudflare Git 連携）**（上記手順 A）。GitHub Actions による `public-site` 専用デプロイは行わない。

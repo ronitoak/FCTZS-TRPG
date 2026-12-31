@@ -1,0 +1,12 @@
+# 公開シナリオサイト用 Worker（静的アセットのみ）
+# シナリオ一覧・詳細（`public-site/dist`）を `fctzs-static.daruji.workers.dev` で配信する。
+# API 用の worker/wrangler.toml（fctzs-trpg）および本サイト静的 Worker の
+# wrangler.frontend.toml（fctzs）とは別ファイル。
+name = "fctzs-static"
+compatibility_date = "2024-11-12"
+
+[assets]
+directory = "./public-site/dist"
+# 一覧 index.html・詳細 detail.html は実ファイルとして存在する。
+# 存在しないパスは dist 内の 404 ページ扱い（SPA フォールバックは不要）。
+not_found_handling = "404-page"

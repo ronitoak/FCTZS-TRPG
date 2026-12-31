@@ -243,3 +243,4 @@ curl -sS -D - -o /dev/null -X OPTIONS \
 
 - **`wrangler.public-static.toml` はリポジトリ直下に置く**（[`wrangler.public-static.toml`](../wrangler.public-static.toml)）。
 - 公開版の本番デプロイの正規経路は **Workers Builds（Cloudflare Git 連携）**（上記手順 A）。GitHub Actions による `public-site` 専用デプロイは行わない。
+- **Workers Builds の Git 連携は設定済み**（2026-12-31、Cloudflare ダッシュボードで `fctzs-static` に接続）。以降は `main` へのマージで自動ビルド・自動デプロイされる。

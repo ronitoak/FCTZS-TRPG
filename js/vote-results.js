@@ -6,7 +6,7 @@
   function jokeVotes(rank, seed) {
     const r = Math.max(1, Number(rank) || 1);
     const base = 57328957 * seed;
-    const value = Math.floor(base / Math.pow(r, 1.25)) + ((seed * 7919 + r * 104729) % 90000);
+    const value = Math.floor(base / Math.pow(r, 1.25) + ((Math.round(seed * 7919) + r * 104729) % 90000));
     return value.toLocaleString("ja-JP");
   }
 
